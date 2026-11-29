@@ -74,10 +74,16 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
   if (path === '/ppm/cage-event' && req.method === 'POST') {
     const key = str(body.key, 80), kind = str(body.kind, 10), amount = Number(body.amount);
     if (!key || !['buyin', 'cashout', 'adjust'].includes(kind) || !Number.isSafeInteger(amount) || (kind !== 'adjust' && amount < 0)) return reply({ error: 'Invalid cage event.' }, 400);
-    const seen = await env.DB.prepare('SELECT result FROM ppm_events WHERE key=?').bind(key).first();
-    if (seen) return reply({ ok: true, repeated: true, result: JSON.parse(seen.result || '{}') });
+    // Claim the key first, in one step: two copies of the same event arriving together (a resend while the first is still running)
+    // cannot both change PPM. The claim is dropped again if this run fails, so a later resend can still do it.
+    const claim = await env.DB.prepare("INSERT OR IGNORE INTO ppm_events(key,at,result) VALUES(?,?,'{\"action\":\"working\"}')").bind(key, nowSec).run();
+    if (!claim.meta || !claim.meta.changes) {
+      const seen = await env.DB.prepare('SELECT result FROM ppm_events WHERE key=?').bind(key).first();
+      return reply({ ok: true, repeated: true, result: JSON.parse((seen && seen.result) || '{}') });
+    }
+    try {
     const m = await memberRow(env, str(body.member_no, 20));
-    if (!m) return reply({ ok: true, result: { action: 'no_member' } }); // a name without a member number: PPM is not changed
+    if (!m) { await env.DB.prepare('UPDATE ppm_events SET result=? WHERE key=?').bind('{"action":"no_member"}', key).run(); return reply({ ok: true, result: { action: 'no_member' } }); } // a name without a member number: PPM is not changed
     const name = m.nickname || displayName(m);
     let result;
     // The member already left the seat (for example a second cash-out, or a correction after Leave):
@@ -134,11 +140,12 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       result = out.action === 'left' ? { action: 'left', table: out.table, seat: out.seat } : ls ? { action: 'session_updated' } : { action: 'not_seated' };
     }
     await env.DB.batch([
-      env.DB.prepare('INSERT OR IGNORE INTO ppm_events(key,at,result) VALUES(?,?,?)').bind(key, nowSec, JSON.stringify(result)),
+      env.DB.prepare('UPDATE ppm_events SET result=? WHERE key=?').bind(JSON.stringify(result), key),
       env.DB.prepare('DELETE FROM ppm_events WHERE at<?').bind(nowSec - 7 * 86400),
-      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : 'not seated in PPM'}`, m.id),
+      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : result.action === 'adjusted' ? 'buy-in total changed at ' + result.table + ' #' + result.seat : result.action === 'adjusted_waiting' ? 'waiting amount changed' : result.action === 'session_updated' ? 'last game session updated' : 'not seated in PPM'}`, m.id),
     ]);
     return reply({ ok: true, result });
+    } catch (e) { await env.DB.prepare("DELETE FROM ppm_events WHERE key=? AND result LIKE '%working%'").bind(key).run().catch(() => {}); throw e; }
   }
 
   if (path === '/ppm/seat' && req.method === 'POST') {

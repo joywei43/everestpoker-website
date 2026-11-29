@@ -35,6 +35,11 @@ assert.equal(ppm.tables[0].seats[6].buyInAmount, 15000); assert.equal(ppm.versio
 r = await call('/ppm/cage-event', 'POST', { key: 'e1', kind: 'buyin', member_no: A, amount: 5000 }, mary);
 assert.equal(r.body.repeated, true);
 assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buyInAmount, 15000);
+// The same event sent twice at the same moment (a resend while the first is still running): applied once.
+await Promise.all([1, 2, 3].map(() => call('/ppm/cage-event', 'POST', { key: 'e1x', kind: 'buyin', member_no: A, amount: 1000 }, mary)));
+assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buyInAmount, 16000, 'concurrent copies applied once');
+await call('/ppm/cage-event', 'POST', { key: 'e1y', kind: 'adjust', member_no: A, amount: -1000 }, mary);
+assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buyInAmount, 15000);
 // Cash Out Request (clock stopped), then an add-on: the request is cancelled and the clock runs again.
 { const cur = (await call('/ppm', 'GET', null, mary)).body; const st = cur.tables[0].seats[6];
   Object.assign(st, { status: 'rest', lastActiveStart: null, lastRestStart: Date.now() - 60000, activeSeconds: 3600, cashoutAsked: { at: Date.now(), by: 'Phoebe' } });

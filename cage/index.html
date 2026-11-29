@@ -221,8 +221,8 @@ function ppmSend(kind,no,amount,key0){if(TESTMODE||MEM||!TOKEN)return;const key=
  const done=()=>ppmQset(ppmQ().filter(x=>x.key!==key));
  const go=n=>api('/ppm/cage-event','POST',{key,kind,member_no:no,amount}).then(r=>{done();const a=r&&r.result&&r.result.action;if(a&&PPM_ACT[a])setTimeout(()=>flash(PPM_ACT[a]+(r.result.table?` (${r.result.table} · Seat ${r.result.seat})`:'')),2700);ppmLinkLoad(true)}).catch(e=>{if(e&&e.status&&e.status<500&&e.status!==409){done();PL.err='PPM refused it: '+errMsg(e);if(canRender())render();return}if(n<3)setTimeout(()=>go(n+1),1500*(n+1));else{PL.err='PPM did not answer yet: '+errMsg(e)+' · it will be sent again automatically';if(canRender())render()}});go(0)}
 // Send again what did not reach PPM (on load and with every PPM refresh); give up after 12 hours.
-let ppmFlushing=false;function ppmFlush(){if(ppmFlushing||TESTMODE||MEM||!TOKEN)return;const q=ppmQ().filter(x=>Date.now()-x.at<12*3600e3);ppmQset(q);if(!q.length)return;ppmFlushing=true;
- Promise.all(q.map(x=>api('/ppm/cage-event','POST',{key:x.key,kind:x.kind,member_no:x.no,amount:x.amount}).then(()=>x.key).catch(e=>e&&e.status&&e.status<500&&e.status!==409?x.key:null)))
+let ppmFlushing=false;function ppmFlush(){if(ppmFlushing||TESTMODE||MEM||!TOKEN)return;const q=ppmQ().filter(x=>Date.now()-x.at<12*3600e3);ppmQset(q);const due=q.filter(x=>Date.now()-x.at>20000);if(!due.length)return;ppmFlushing=true; // only events the first send has had time to deliver
+ Promise.all(due.map(x=>api('/ppm/cage-event','POST',{key:x.key,kind:x.kind,member_no:x.no,amount:x.amount}).then(()=>x.key).catch(e=>e&&e.status&&e.status<500&&e.status!==409?x.key:null)))
   .then(keys=>{ppmQset(ppmQ().filter(x=>!keys.includes(x.key)));ppmFlushing=false;if(keys.some(Boolean)){PL.err='';ppmLinkLoad(true)}})}
 // A cage cash-out after the player sat down, while PPM still shows them seated: the seat was not freed.
 function ppmStuck(){const out=[];const loc=iso=>{const d=new Date(new Date(iso).getTime()+8*3600e3);return d.toISOString().slice(0,19).replace('T',' ')};
@@ -1335,7 +1335,9 @@ function qaBuild(){const q=S.qa,a=num(q.amount),day=bizDay();const E={legs:[],su
   case 'ins_close':{const x=round2(balances().ins_chips||0);if(!x)fail('No insurance chips to change.');E.legs=[{a:'ins',m:'chips',v:-x},{a:'chip',m:'chips',v:x},{a:'day',m:'cash',v:-x},{a:'cf',m:'cash',v:x}];E.summary=`Insurance chips ${pesoE(x)} → cash into Cash float`;E.amountOverride=Math.abs(x);break}
  }
  return E}
-async function qaSave(){const q=S.qa,E=qaBuild(),now=new Date(),day=(['fx_back','fx_sell'].includes(q.k)&&q.bday&&q.bday<=bizDay()&&q.bday>=settings().openDate?q.bday:null)||bizDay();let p=findPlayer(q.player);
+// One save at a time: a double tap (or Enter plus a click) must not record the same buy-in twice.
+let qaSaving=false;async function qaSave(){if(qaSaving)return false;qaSaving=true;try{return await qaSave0()}finally{qaSaving=false}}
+async function qaSave0(){const q=S.qa,E=qaBuild(),now=new Date(),day=(['fx_back','fx_sell'].includes(q.k)&&q.bday&&q.bday<=bizDay()&&q.bday>=settings().openDate?q.bday:null)||bizDay();let p=findPlayer(q.player);
  if(['buyin','cashout'].includes(q.k)&&!q.player.trim()){S.qaMsg={kind:'bad',text:'Pick the player first: tap the member card or type the name / number in the box at the top. 請先在最上方刷卡或輸入玩家。'};render();const c=$('card-q');c&&c.focus();return false}
  {const mn0=q.member?(q.member.nickname||q.member.name):'',mm0=q.member&&[mn0,q.member.name||'',`${mn0} #${q.member.member_no}`].map(lname).includes(lname(q.player));
   if(['buyin','cashout'].includes(q.k)&&!mm0&&!(p&&(p.no||isAcct(p)||acctOf(p)))){S.newGuest=q.player.trim()||'?';render();return false}}
