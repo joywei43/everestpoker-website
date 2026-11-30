@@ -99,4 +99,39 @@ assert.equal((await call('/ppm/cage-event', 'POST', { key: 'e9', kind: 'nope', m
 // PPM's own saves keep working after server changes (version moved on).
 ppm = (await call('/ppm', 'GET', null, mary)).body;
 assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tables }, mary)).status, 200);
+// Chips on hold (Hee stands up): seat left, waiting marked HOLD, cage gets chip_hold; seating gives the chips back (chip_release).
+{
+  const D = await mk('Hee'), E = await mk('Patrick');
+  sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('players','hee',?,0,1,0,0,'t')").run(JSON.stringify({ name: 'Hee', no: D, hold: true }));
+  sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('players','pat',?,0,1,0,0,'t')").run(JSON.stringify({ name: 'Patrick', no: E }));
+  let cur = (await call('/ppm', 'GET', null, mary)).body;
+  cur.tables[0].seats[1] = seat(2, { memberId: D, status: 'seated', lastActiveStart: Date.now() - 600e3, sessionStart: '2026-11-30 20:00:00', buyInAmount: 5000 });
+  cur.tables[0].seats[2] = seat(3, { memberId: 'Patrick', status: 'seated', lastActiveStart: Date.now(), sessionStart: '2026-11-30 20:00:00', buyInAmount: 5000 });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);
+  assert.equal((await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 3, amount: 4000 }, mary)).status, 403, 'only allowed players');
+  assert.equal((await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 2, amount: 0 }, mary)).status, 400);
+  r = await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 2, amount: 7000 }, mary);
+  assert.equal(r.status, 200); assert.equal(r.body.result.action, 'hold');
+  assert.equal(r.body.tables[0].seats[1].status, 'idle');
+  const sess = r.body.tables[0].sessions.at(-1); assert.equal(sess.cashOutAmount, 7000); assert.equal(sess.buyInAmount, 5000);
+  let w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === D);
+  assert.equal(w.amount, 7000); assert.equal(w.hold_amount, 7000);
+  const ent = (k) => sql.prepare("SELECT id,data FROM cage_docs WHERE coll='entries' AND json_extract(data,'$.type')=?").all(k).map((x) => ({ id: x.id, ...JSON.parse(x.data) }));
+  assert.equal(ent('chip_hold').length, 1); assert.equal(ent('chip_hold')[0].player, 'hee'); assert.equal(ent('chip_hold')[0].amount, 7000); assert.deepEqual(ent('chip_hold')[0].legs, []);
+  assert.equal((await call(`/ppm/waiting/${w.id}/remove`, 'POST', { reason: 'left' }, mary)).status, 409, 'held chips: settle at the cage');
+  await call('/ppm/cage-event', 'POST', { key: 'h-co', kind: 'cashout', member_no: D, amount: 100 }, mary);
+  assert.ok((await call('/ppm/waiting', 'GET', null, mary)).body.waiting.some((x) => x.id === w.id), 'a cash-out does not drop the hold');
+  const free = (await call('/ppm', 'GET', null, mary)).body.tables[0].seats.find((x) => x.status === 'idle' && x.id !== 2).id;
+  r = await call('/ppm/seat', 'POST', { id: w.id, table_id: 1, seat_id: free }, mary);
+  assert.equal(r.status, 200); assert.equal(r.body.tables[0].seats[free - 1].buyInAmount, 7000);
+  const rel = ent('chip_release'); assert.equal(rel.length, 1); assert.equal(rel[0].id, 'rel-' + w.id); assert.equal(rel[0].amount, 7000); assert.equal(rel[0].player, 'hee');
+  // From the cage: hold (the cage wrote its own entry), then settled at the cage → off the list.
+  r = await call('/ppm/cage-event', 'POST', { key: 'hcage1', kind: 'hold', member_no: D, amount: 3000 }, mary);
+  assert.equal(r.body.result.action, 'hold'); assert.equal(ent('chip_hold').length, 1, 'cage path writes no second entry');
+  assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[free - 1].status, 'idle');
+  w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === D); assert.equal(w.hold_amount, 3000);
+  r = await call('/ppm/cage-event', 'POST', { key: 'hset1', kind: 'hold_settle', member_no: D, amount: 3000 }, mary);
+  assert.equal(r.body.result.action, 'hold_settled');
+  assert.ok(!(await call('/ppm/waiting', 'GET', null, mary)).body.waiting.some((x) => x.member_no === D));
+}
 console.log('PASS ppm link: add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');
