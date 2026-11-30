@@ -5,6 +5,9 @@
 //   GET  /ppm/waiting     players waiting for a seat (shown in PPM as a pop-up and on the cage desk)
 //   POST /ppm/seat        {id, table_id, seat_id} seat a waiting player (PPM or the cage desk)
 //   POST /ppm/waiting/:id/remove   take someone off the waiting list (e.g. left without playing)
+//   POST /ppm/hold        {table_id, seat_id, amount} PPM "Hold chips": the seat is left (cash-out = the chips), the player waits for a seat
+//                         marked HOLD, and the cage gets a chip_hold entry. Cage events: kind 'hold' (same, the cage wrote its entry),
+//                         'hold_settle' (the cage cashed out the held chips: off the waiting list). Seating a HOLD player → cage chip_release.
 import { ingestPpm, matchRefs, normNo, str, displayName } from './members.mjs';
 import { auditStmt } from './audit.mjs';
 import { recordTableRuns } from './operation.mjs';
@@ -60,20 +63,61 @@ async function findSeat(env, ts, memberId) {
 }
 const memberRow = (env, no) => env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(no)).first();
 
-export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || /^\/ppm\/waiting\/\d+\/remove$/.test(path);
+export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || path === '/ppm/hold' || /^\/ppm\/waiting\/\d+\/remove$/.test(path);
+
+// Cage business day turns at noon (Manila).
+const cageDay = (ms) => ppmLocal(ms - 12 * 3600e3).slice(0, 10);
+// The cage player for a member number, and whether Joy allows him to hold chips.
+async function cagePlayerOf(env, memberNo) {
+  const rows = (await env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND deleted=0").all()).results || [];
+  const want = normNo(memberNo).toLowerCase();
+  for (const r of rows) { let d; try { d = JSON.parse(r.data); } catch { continue; } if (d && d.no && normNo(String(d.no)).toLowerCase() === want) return { id: r.id, name: d.name || '', hold: d.hold === true }; }
+  return null;
+}
+const cageEntryStmts = (env, id, data, nowSec, by) => [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
+  env.DB.prepare("INSERT OR IGNORE INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind(id, JSON.stringify(data), nowSec, by)];
+const cageEntry = (nowMs, type, player, amount, summary, by, extra) => ({ type, date: cageDay(nowMs), time: ppmLocal(nowMs).slice(11, 16), createdAt: new Date(nowMs).toISOString(), voided: false,
+  player, medium: 'chips', method: null, amount, legs: [], summary, by, ...extra });
+
+// Stand up with chips on hold: leave the seat (session cash-out = the chips), wait for a seat marked HOLD.
+async function holdMember(env, nowSec, user, m, amount, cp, holdEntry, writeCage) {
+  const nowMs = nowSec * 1000, name = m.nickname || displayName(m), by = str(user || 'cage', 60);
+  const out = await changePpm(env, nowMs, user, async (ts) => {
+    const at = await findSeat(env, ts, m.id);
+    if (!at) return { changed: false, action: 'not_seated' };
+    at.t.sessions = [...(at.t.sessions || []), sessionRow(at.t, at.s, nowMs, amount)];
+    const i = at.t.seats.findIndex((x) => x.id === at.s.id); at.t.seats[i] = emptySeat(at.s.id);
+    return { changed: true, action: 'left', table: at.t.name, seat: at.s.id };
+  });
+  // Already waiting with chips on hold (stood up again before sitting): add to the same hold.
+  const open = await env.DB.prepare("SELECT h.waiting_id FROM ppm_holds h JOIN ppm_waiting w ON w.id=h.waiting_id WHERE h.member_id=? AND h.release_entry IS NULL AND w.status='waiting'").bind(m.id).first();
+  let wid;
+  if (open) {
+    wid = open.waiting_id;
+    await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=amount+? WHERE id=?').bind(amount, wid), env.DB.prepare('UPDATE ppm_holds SET amount=amount+? WHERE waiting_id=?').bind(amount, wid)]);
+  } else {
+    wid = (await env.DB.prepare("INSERT INTO ppm_waiting(member_id,member_no,name,amount,status,created_at,created_by) VALUES(?,?,?,?,'waiting',?,?) RETURNING id").bind(m.id, m.member_no, name, amount, nowSec, by).first()).id;
+    await env.DB.prepare('INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(?,?,?,?,?,?,?,?)').bind(wid, m.id, m.member_no, cp.id, amount, holdEntry, nowSec, by).run();
+  }
+  const stmts = [auditStmt(env, nowSec, by, 'ppm.hold', `Chips on hold ₱${amount} ${name} #${m.member_no}${out.action === 'left' ? ' · left ' + out.table + ' #' + out.seat : ''} · waiting for a seat (HOLD)`, m.id)];
+  if (writeCage) stmts.push(...cageEntryStmts(env, holdEntry, cageEntry(nowMs, 'chip_hold', cp.id, amount,
+    `Chips on hold ${amount.toLocaleString('en-US')} · ${cp.name || name} stood up${out.action === 'left' ? ' at ' + out.table + ' seat ' + out.seat : ''} · chips kept in the hold tray (from PPM, no cash)`, by, { holdWaitId: wid, fromPpm: true }), nowSec, by));
+  await env.DB.batch(stmts);
+  return { action: 'hold', table: out.table, seat: out.seat, waiting_id: wid };
+}
 
 export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
   const nowMs = nowSec * 1000;
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : null;
 
   if (path === '/ppm/waiting' && req.method === 'GET') {
-    const rows = (await env.DB.prepare("SELECT w.id,w.member_no,w.name,w.amount,w.created_at,w.created_by,m.nationality,m.nickname FROM ppm_waiting w LEFT JOIN members m ON m.id=w.member_id WHERE w.status='waiting' ORDER BY w.created_at,w.id LIMIT 50").all()).results || [];
+    const rows = (await env.DB.prepare("SELECT w.id,w.member_no,w.name,w.amount,w.created_at,w.created_by,m.nationality,m.nickname,h.amount AS hold_amount FROM ppm_waiting w LEFT JOIN members m ON m.id=w.member_id LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL WHERE w.status='waiting' ORDER BY w.created_at,w.id LIMIT 50").all()).results || [];
     return reply({ waiting: rows });
   }
 
   if (path === '/ppm/cage-event' && req.method === 'POST') {
-    const key = str(body.key, 80), kind = str(body.kind, 10), amount = Number(body.amount);
-    if (!key || !['buyin', 'cashout', 'adjust'].includes(kind) || !Number.isSafeInteger(amount) || (kind !== 'adjust' && amount < 0)) return reply({ error: 'Invalid cage event.' }, 400);
+    const key = str(body.key, 80), kind = str(body.kind, 12), amount = Number(body.amount);
+    if (!key || !['buyin', 'cashout', 'adjust', 'hold', 'hold_settle'].includes(kind) || !Number.isSafeInteger(amount) || (kind !== 'adjust' && amount < 0) || (kind === 'hold' && amount <= 0)) return reply({ error: 'Invalid cage event.' }, 400);
     // Claim the key first, in one step: two copies of the same event arriving together (a resend while the first is still running)
     // cannot both change PPM. The claim is dropped again if this run fails, so a later resend can still do it.
     const claim = await env.DB.prepare("INSERT OR IGNORE INTO ppm_events(key,at,result) VALUES(?,?,'{\"action\":\"working\"}')").bind(key, nowSec).run();
@@ -89,7 +133,16 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
     // The member already left the seat (for example a second cash-out, or a correction after Leave):
     // change their last finished game session of the last 12 hours instead.
     const lastSession = async () => env.DB.prepare('SELECT id FROM play_sessions WHERE member_id=? AND end_at>=? ORDER BY end_at DESC LIMIT 1').bind(m.id, nowSec - 12 * 3600).first();
-    if (kind === 'adjust') {
+    if (kind === 'hold') {
+      const cp = await cagePlayerOf(env, m.member_no);
+      result = cp ? await holdMember(env, nowSec, user, m, amount, cp, key, false) : { action: 'no_cage_player' };
+    } else if (kind === 'hold_settle') {
+      // Settled at the cage (cash or account): the held chips are gone, so he no longer waits for a seat.
+      const rows = (await env.DB.prepare('SELECT waiting_id FROM ppm_holds WHERE member_id=? AND release_entry IS NULL').bind(m.id).all()).results || [];
+      for (const h of rows) await env.DB.batch([env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=?,seated_by=? WHERE id=? AND status='waiting'").bind(nowSec, str(user || 'cage', 60), h.waiting_id),
+        env.DB.prepare('UPDATE ppm_holds SET release_entry=? WHERE waiting_id=? AND release_entry IS NULL').bind('settled:' + key, h.waiting_id)]);
+      result = { action: rows.length ? 'hold_settled' : 'not_on_hold' };
+    } else if (kind === 'adjust') {
       // A cage correction changed a buy-in: change the seat's total (or the waiting amount). Never below 0; the seat is not freed.
       const out = await changePpm(env, nowMs, user, async (ts) => {
         const at = await findSeat(env, ts, m.id);
@@ -131,7 +184,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
         return { changed: true, action: 'left', table: at.t.name, seat: at.s.id };
       });
       // Bought in but never seated, then cashed out: off the waiting list.
-      await env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=? WHERE member_id=? AND status='waiting'").bind(nowSec, m.id).run();
+      await env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=? WHERE member_id=? AND status='waiting' AND id NOT IN (SELECT waiting_id FROM ppm_holds WHERE release_entry IS NULL)").bind(nowSec, m.id).run();
       let ls = null;
       if (out.action !== 'left' && (ls = await lastSession())) await env.DB.batch([
         env.DB.prepare("INSERT OR IGNORE INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,0,0,'cage',?)").bind(ls.id, nowSec),
@@ -142,10 +195,26 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
     await env.DB.batch([
       env.DB.prepare('UPDATE ppm_events SET result=? WHERE key=?').bind(JSON.stringify(result), key),
       env.DB.prepare('DELETE FROM ppm_events WHERE at<?').bind(nowSec - 7 * 86400),
-      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : result.action === 'adjusted' ? 'buy-in total changed at ' + result.table + ' #' + result.seat : result.action === 'adjusted_waiting' ? 'waiting amount changed' : result.action === 'session_updated' ? 'last game session updated' : 'not seated in PPM'}`, m.id),
+      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : kind === 'hold' ? 'Chips on hold' : kind === 'hold_settle' ? 'Held chips settled' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : result.action === 'adjusted' ? 'buy-in total changed at ' + result.table + ' #' + result.seat : result.action === 'adjusted_waiting' ? 'waiting amount changed' : result.action === 'session_updated' ? 'last game session updated' : result.action === 'hold' ? 'waiting for a seat (HOLD)' + (result.table ? ', left ' + result.table + ' #' + result.seat : '') : result.action === 'hold_settled' ? 'off the waiting list' : 'not seated in PPM'}`, m.id),
     ]);
     return reply({ ok: true, result });
     } catch (e) { await env.DB.prepare("DELETE FROM ppm_events WHERE key=? AND result LIKE '%working%'").bind(key).run().catch(() => {}); throw e; }
+  }
+
+  if (path === '/ppm/hold' && req.method === 'POST') {
+    const tableId = Number(body.table_id), seatId = Number(body.seat_id), amount = Number(body.amount);
+    if (!Number.isSafeInteger(amount) || amount <= 0 || amount > 100000000) return reply({ error: 'Enter the chips on hold (whole pesos).' }, 400);
+    const row = await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first();
+    const t = JSON.parse(row.data).find((x) => x.id === tableId), s = t && t.seats.find((x) => x.id === seatId);
+    if (!s || s.status === 'idle' || !s.memberId) return reply({ error: 'Nobody is in this seat.' }, 409);
+    const mid = (await matchRefs(env, [s.memberId]))(s.memberId);
+    const m = mid ? await env.DB.prepare('SELECT * FROM members WHERE id=?').bind(mid).first() : null;
+    if (!m) return reply({ error: `${s.memberId} is not a member. Type the member number in the seat first.` }, 409);
+    const cp = await cagePlayerOf(env, m.member_no);
+    if (!cp || !cp.hold) return reply({ error: `Only players Joy allows can hold chips (${m.nickname || displayName(m)}). 只有 Joy 允許的玩家可以暫存籌碼。` }, 403);
+    const result = await holdMember(env, nowSec, user, m, amount, cp, 'hold-' + nowSec + '-' + m.id, true);
+    const ppm = await env.DB.prepare('SELECT version,data FROM ppm WHERE id=1').first();
+    return reply({ ok: true, result, version: ppm.version, tables: JSON.parse(ppm.data) });
   }
 
   if (path === '/ppm/seat' && req.method === 'POST') {
@@ -167,6 +236,13 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       env.DB.prepare("UPDATE ppm_waiting SET status='seated',seated_at=?,seated_by=?,table_name=?,seat=? WHERE id=? AND status='waiting'").bind(nowSec, str(user || '', 60), out.table, seatId, id),
       auditStmt(env, nowSec, user || 'staff', 'ppm.seat', `${w.name} #${w.member_no} seated at ${out.table} #${seatId} (buy-in ₱${w.amount} from the cage)`, w.member_id),
     ]);
+    // Back from hold: the chips leave the hold tray (cage chip_release, written once).
+    const h = await env.DB.prepare('SELECT * FROM ppm_holds WHERE waiting_id=? AND release_entry IS NULL').bind(id).first();
+    if (h) {
+      const by = str(user || 'staff', 60), rid = 'rel-' + id;
+      await env.DB.batch([env.DB.prepare('UPDATE ppm_holds SET release_entry=? WHERE waiting_id=? AND release_entry IS NULL').bind(rid, id),
+        ...cageEntryStmts(env, rid, cageEntry(nowMs, 'chip_release', h.cage_player, h.amount, `Held chips back ${h.amount.toLocaleString('en-US')} · ${w.name} sat back at ${out.table} seat ${seatId} · from the hold tray (PPM, no cash)`, by, { holdWaitId: id, fromPpm: true }), nowSec, by)]);
+    }
     return reply({ ok: true, version: out.version, tables: out.tables });
   }
 
@@ -174,6 +250,8 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
   if (rm && req.method === 'POST') {
     const w = await env.DB.prepare('SELECT * FROM ppm_waiting WHERE id=?').bind(Number(rm[1])).first();
     if (!w || w.status !== 'waiting') return reply({ ok: true, unchanged: true });
+    if (await env.DB.prepare('SELECT 1 FROM ppm_holds WHERE waiting_id=? AND release_entry IS NULL').bind(w.id).first())
+      return reply({ error: `${w.name}'s chips are on hold at the cage. Settle them at the cage (cash out from the hold tray). 籌碼暫存在帳房，請在帳房結算。` }, 409);
     await env.DB.batch([
       env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=?,seated_by=? WHERE id=?").bind(nowSec, str(user || '', 60), w.id),
       auditStmt(env, nowSec, user || 'staff', 'ppm.waiting_removed', `${w.name} #${w.member_no} taken off the waiting-for-a-seat list${body.reason ? ': ' + str(body.reason, 120) : ''}`, w.member_id),
