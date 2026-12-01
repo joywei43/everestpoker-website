@@ -43,6 +43,8 @@ jobs:
             echo ',"settings":'; q "SELECT data FROM cage_docs WHERE coll='config' AND id='settings'"
             echo ',"players":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='players'"
             echo ',"shifts":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='shifts'"
+            echo ',"ppm":'; q "SELECT version, data FROM ppm WHERE id=1"
+            echo ',"room":'; q "SELECT version, data FROM room WHERE id=1"
             echo '}'
           } > /tmp/out.json
           openssl rand -hex 32 > /tmp/k
