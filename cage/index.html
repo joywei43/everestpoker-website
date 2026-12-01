@@ -133,7 +133,10 @@ const FX_CUR=['TWD','USD'];const fxRate=(c,st=settings())=>Number(((st.fxRates)|
 const fxLine=f=>FX_CUR.filter(c=>Math.abs((f[c]||{}).amt||0)>0.001).map(c=>`${c} ${f[c].amt.toLocaleString('en-US')} (${pesoE(f[c].php)})`).join(' · ')||'None';
 const settings=()=>({...DEFAULT_SETTINGS,...(S.settings||{}),open:{...DEFAULT_SETTINGS.open,...((S.settings||{}).open||{})}});
 const pouchName=k=>(POUCHES.find(p=>p.k===k)||{}).l||k;
-const playerName=id=>(S.players.find(p=>p.id===id)||{}).name||'(deleted player)';
+const playerName=id=>{const p=S.players.find(p=>p.id===id);return p?p.name+pTag(p):'(deleted player)'};
+/* Same name twice (Joshua, Joshua): show the nationality, e.g. "Joshua (US)". */
+let _dupK='',_dup={};function dupNames(){const k=S.players.length+':'+S.players.map(x=>x.name).join('|').length;if(k!==_dupK){_dupK=k;_dup={};for(const x of S.players){const n=nkey(x.name);if(n)_dup[n]=(_dup[n]||0)+1}}return _dup}
+const pTag=p=>p&&dupNames()[nkey(p.name)]>1?` (${p.nat||(p.no?'#'+p.no:'?')})`:'';
 
 /* ---------- money logic ---------- */
 function liveEntries(){return S.entries.filter(e=>!e.voided)}
@@ -991,8 +994,8 @@ function bindCounts(){const q=$;
 /* ---------- quick actions: buy-in / cash-out, player account, operation, float swaps, insurance ---------- */
 const lname=s=>String(s||'').trim().toLowerCase();
 const normNo=x=>String(x||'').trim().replace(/^#/,'').replace(/^EV-/i,'').replace(/^0+(?=\d)/,'');
-const pLabel=p=>p.name+(p.no?' #'+p.no:'');
-function findPlayer(name){const r=findPlayer0(name);if(r)return r;const k=nkey(String(name||'').replace(/\s*#\s*\S+$/,''));if(!k)return null;const L=S.players.filter(p=>nkey(p.name)===k);return L.find(p=>p.no)||L[0]||null}
+const pLabel=p=>p.name+pTag(p)+(p.no?' #'+p.no:'');
+function findPlayer(name){const r=findPlayer0(name);if(r)return r;const hasNo=/#\s*\S+$/.test(String(name||''));const k=nkey(String(name||'').replace(/\s*#\s*\S+$/,'').replace(/\s*\([^)]*\)\s*$/,''));if(!k)return null;const L=S.players.filter(p=>nkey(p.name)===k&&!(hasNo&&p.no));return L.find(p=>p.no)||L[0]||null}
 function findPlayer0(name){const n=lname(name).replace(/\s*#\s*/,' #');const m=n.match(/#(\S+)$/);return S.players.find(p=>lname(p.name)===n||lname(pLabel(p))===n)||(m?(S.players.find(p=>p.no&&normNo(p.no)===normNo(m[1]))||S.players.find(p=>!p.no&&lname(p.name)===n.replace(/\s*#\S+$/,''))):null)}
 const isAcct=p=>!!(p&&p.account);
 /* Only 1,000 and 100 chips have value in the chip float. The part of an amount under 100 (e.g. 48,175 → 75) is paid in house 25 chips, which have no value, so it is left out of the chip float (from 2026-11-24; count differences stay exact). */
@@ -1362,8 +1365,8 @@ async function qaSave0(){const q=S.qa,E=qaBuild(),now=new Date(),day=(['fx_back'
  if(q.k==='buyin'&&!q.credit&&!q.acctAck){const h=p?acctOf(p):null,bal=h?pBal(h.id):0;if(bal>0.001){S.qaMsg={kind:'warn',text:`${h.name} has ${pesoE(bal)} in the account. Buy in from the account, or with ${q.method==='mass'?'mass chips':q.method==='fx'?'foreign cash':'cash'} anyway? 帳卡有餘額，要用帳卡還是${q.method==='mass'?'Mass chip':q.method==='fx'?'外幣':'現金'}買入？`,ack:`${q.method==='mass'?'Mass chip':q.method==='fx'?'Foreign cash':'Cash'} anyway 仍用${q.method==='mass'?'Mass chip':q.method==='fx'?'外幣':'現金'}`,ackFlag:'acctAck',alt:'Use account 用帳卡'};render();return false}}
  const mnick=q.member?(q.member.nickname||q.member.name):'';const mm=q.member&&[mnick,q.member.name||'',`${mnick} #${q.member.member_no}`].map(lname).includes(lname(q.player))?q.member:null;
  if(['buyin','cashout'].includes(q.k)&&!mm&&!(p&&(p.no||isAcct(p)||acctOf(p)))){S.newGuest=q.player.trim()||'?';render();return false}
- if(['buyin','cashout'].includes(q.k)&&!p){const id=await savePlayer({name:mm?mnick:q.player.trim(),...(mm?{no:mm.member_no,group:mm.group_name||''}:{}),note:'',openDep:0,openLoan:0,account:false,createdAt:now.toISOString()});p={id,name:mm?mnick:q.player.trim()}}
- else if(p&&mm&&!p.no&&!MEM){try{await DB.doc('players/'+p.id).update({no:mm.member_no,group:mm.group_name||''})}catch(e){}}
+ if(['buyin','cashout'].includes(q.k)&&!p){const id=await savePlayer({name:mm?mnick:q.player.trim(),...(mm?{no:mm.member_no,group:mm.group_name||'',nat:mm.nationality||''}:{}),note:'',openDep:0,openLoan:0,account:false,createdAt:now.toISOString()});p={id,name:mm?mnick:q.player.trim()}}
+ else if(p&&mm&&!p.no&&!MEM){try{await DB.doc('players/'+p.id).update({no:mm.member_no,group:mm.group_name||'',nat:mm.nationality||''})}catch(e){}}
  if(E.forNew){const ex=S.players.find(x=>x.no&&normNo(x.no)===normNo(E.forNew.no));E.forPlayer=ex?ex.id:await savePlayer({name:E.forNew.name,no:E.forNew.no,group:E.forNew.group||'',note:'',openDep:0,openLoan:0,account:false,createdAt:now.toISOString()})}
  if(E.toNew){E.to=await savePlayer({...E.toNew,note:'',openDep:0,openLoan:0,account:false,createdAt:now.toISOString()})}
  if(q.k==='buyin'&&E.method==='account'&&p&&!q.limitOk){const h=acctOf(p),L=Number(h&&h.creditLimit||0);if(h&&L>0){const after=round2(pBal(h.id)-(E.amountOverride||num(q.amount)));if(-after>L){S.limitModal={holder:h.id,player:p.id,amount:E.amountOverride||num(q.amount),limit:L,after};render();return false}}}
@@ -1503,7 +1506,7 @@ function bindQA(){const q=$;
    S.limitModal=null;S.qa=null;render();flash('Recorded: no chips given')}catch(e){q('lim-err').textContent=errMsg(e)}};
  if(q('ng-ok'))q('ng-ok').onclick=()=>{S.newGuest=null;render();const el=q('qa-player');if(el){el.focus();el.select()}};
  document.querySelectorAll('[data-fxrel]').forEach(x=>x.onclick=async()=>{if(x.dataset.sure!=='1'){x.dataset.sure='1';x.textContent='Tap again to release 再按一次確認';return}const g=fxByGuest().find(z=>z.key===x.dataset.fxrel);if(!g)return;try{await fxRelease(g);render();flash('Lock released')}catch(e){flash(errMsg(e))}});
- document.querySelectorAll('[data-desk]').forEach(x=>x.onclick=()=>{const k=x.dataset.desk,keep=S.qa&&(x.dataset.keep||(S.qa.player&&['buyin','cashout'].includes(S.qa.k)))?{player:S.qa.player,amount:S.qa.amount,member:S.qa.member}:null;S.deskKind=k;qaNew(k==='credit_in'?'buyin':k==='credit_out'?'cashout':k);if(k.startsWith('credit_')){S.qa.credit=true;S.qa.method='account'}if(keep)Object.assign(S.qa,keep);else if(S.cardM&&S.cardM.state==='ok'&&['buyin','cashout'].includes(S.qa.k)){/* the tapped member stays the player after a save */const m=S.cardM.m,ex=cagePlayerOf(m);S.qa.member={member_no:m.member_no,name:m.name,nickname:m.nickname,group_name:m.group_name};S.qa.player=ex?pLabel(ex):`${m.nickname||m.name} #${m.member_no}`}S.qa.isDefault=!S.qa.player;render();const f=S.qa.player?q('qa-amt'):q('qa-player');f&&f.focus()});
+ document.querySelectorAll('[data-desk]').forEach(x=>x.onclick=()=>{const k=x.dataset.desk,keep=S.qa&&(x.dataset.keep||(S.qa.player&&['buyin','cashout'].includes(S.qa.k)))?{player:S.qa.player,amount:S.qa.amount,member:S.qa.member}:null;S.deskKind=k;qaNew(k==='credit_in'?'buyin':k==='credit_out'?'cashout':k);if(k.startsWith('credit_')){S.qa.credit=true;S.qa.method='account'}if(keep)Object.assign(S.qa,keep);else if(S.cardM&&S.cardM.state==='ok'&&['buyin','cashout'].includes(S.qa.k)){/* the tapped member stays the player after a save */const m=S.cardM.m,ex=cagePlayerOf(m);S.qa.member={member_no:m.member_no,name:m.name,nickname:m.nickname,group_name:m.group_name,nationality:m.nationality||''};S.qa.player=ex?pLabel(ex):`${m.nickname||m.name} #${m.member_no}`}S.qa.isDefault=!S.qa.player;render();const f=S.qa.player?q('qa-amt'):q('qa-player');f&&f.focus()});
  document.querySelectorAll('[data-qa]').forEach(x=>x.onclick=()=>{qaNew(x.dataset.qa);render();const fh=q('form-here');if(fh)fh.scrollIntoView({block:'nearest',behavior:'smooth'});const f=q('qa-player')||q('qa-amt');f&&f.focus({preventScroll:!!fh})});
  document.querySelectorAll('[data-buyback]').forEach(b=>b.onclick=()=>{qaNew('op_out');S.qa.cat0=BUYBACK;S.qa.cat=BUYBACK;render()});
  document.querySelectorAll('[data-plink]').forEach(b=>b.onclick=async()=>{const [pid,no,name]=b.dataset.plink.split('|');b.disabled=true;try{if(MEM){const p=S.players.find(x=>x.id===pid);p.no=no;p.name=name}else await DB.doc('players/'+pid).update({no,name});render();flash('Linked to member #'+no)}catch(e){b.disabled=false;flash(errMsg(e))}});
@@ -1765,7 +1768,7 @@ function acctLine(m){const p=cagePlayerOf(m),h=p?acctOf(p):null;if(!h)return '<s
 /* Put the tapped member into the buy-in form; credit players go straight to Credit OUT. */
 function deskSelect(m){const ex=cagePlayerOf(m),h=ex?acctOf(ex):null,credit=!!h&&!isCashAcct(h);
  S.deskKind=credit?'credit_in':'buyin';qaNew('buyin');if(credit){S.qa.credit=true;S.qa.method='account'}
- S.qa.member={member_no:m.member_no,name:m.name,nickname:m.nickname,group_name:m.group_name};S.qa.player=ex?pLabel(ex):`${m.nickname||m.name} #${m.member_no}`;S.qa.isDefault=false}
+ S.qa.member={member_no:m.member_no,name:m.name,nickname:m.nickname,group_name:m.group_name,nationality:m.nationality||''};S.qa.player=ex?pLabel(ex):`${m.nickname||m.name} #${m.member_no}`;S.qa.isDefault=false}
 function vCardPanel(viewOnly){const c=S.cardM,x=`<button class="link" data-card-x>✕ Close</button>`;
  const box=`<div class="mc-tap" style="border-style:solid"><div style="flex:1;min-width:260px"><label for="card-q" style="margin-top:0"><b style="font-size:15px;color:var(--ink)">Tap member card, or type member name / number</b> <span class="sub">刷會員卡，或輸入名字／號碼</span></label><input id="card-q" autocomplete="off" placeholder="Tap card here · or type e.g. 128 / Erwin" value="${esc(S.cardQ||'')}" style="font-size:17px"><div class="sugg" id="card-sugg"></div></div>${viewOnly?'':`<button class="o-chip" data-rw-open style="padding:10px 16px;white-space:nowrap;align-self:flex-end">Rewards 獎勵</button>`}</div>`;
  if(!c)return box;
