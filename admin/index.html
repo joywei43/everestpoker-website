@@ -638,9 +638,11 @@ function statTiles(st) {
 const tile = (k, v, s) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${s}</div></div>`;
 
 // ---------- Player groups ----------
+// First and last day of this month (0) or last month (-1), as [from, to]; this month ends today.
+const monthRange = (off = 0) => { const t = today(); if (!off) return [t.slice(0, 8) + '01', t]; const d = new Date(Date.UTC(+t.slice(0, 4), +t.slice(5, 7) - 1, 0)); const e = d.toISOString().slice(0, 10); return [e.slice(0, 8) + '01', e]; };
 async function viewGroups(view) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
-  const from = params.get('from') || daysAgo(29), to = params.get('to') || today();
+  const from = params.get('from') || monthRange(0)[0], to = params.get('to') || today();
   const sel = params.get('g') || 'hee';
   const data = await api(`/groups/summary?from=${from}&to=${to}`);
   const max = Math.max(1, ...data.groups.map((g) => g.seconds));
@@ -648,7 +650,7 @@ async function viewGroups(view) {
   const setParams = (p) => { const n = new URLSearchParams({ from, to, g: sel, ...p }); location.hash = '#/playergroups?' + n.toString(); };
   view.innerHTML = `<div class="row between" style="align-items:flex-end"><div><h1>Player groups</h1><p class="sub">Playing hours from PPM (rest excluded), credited to the group the player belonged to when they sat down. Players still at a table are included with their time so far.</p></div>
       <form id="rangeF" class="row"><label class="f">From<input type="date" name="from" value="${from}"></label><label class="f">To<input type="date" name="to" value="${to}"></label>
-        <button class="btn" style="align-self:flex-end">Apply</button><button type="button" class="btn" data-days="30" style="align-self:flex-end">30 days</button><button type="button" class="btn" data-month style="align-self:flex-end">This month</button></form></div>
+        <button class="btn" style="align-self:flex-end">Apply</button><button type="button" class="btn" data-month="0" style="align-self:flex-end">This month</button><button type="button" class="btn" data-month="-1" style="align-self:flex-end">Last month</button></form></div>
     <div class="grid">
       ${tile('Total play time', hm(data.total_seconds), data.from + ' → ' + data.to)}
       ${tile('Reward cost', peso(data.total_rewards), perHour(data.total_rewards, data.total_seconds) + ' per play hour')}
@@ -676,8 +678,7 @@ async function viewGroups(view) {
   view.querySelectorAll('tr.click').forEach((tr) => tr.onclick = () => location.hash = '#/member/' + encodeURIComponent(tr.dataset.no));
   const rf = view.querySelector('#rangeF');
   rf.onsubmit = (e) => { e.preventDefault(); setParams({ from: rf.from.value, to: rf.to.value }); };
-  rf.querySelector('[data-days]').onclick = () => setParams({ from: daysAgo(29), to: today() });
-  rf.querySelector('[data-month]').onclick = () => setParams({ from: today().slice(0, 8) + '01', to: today() });
+  rf.querySelectorAll('[data-month]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.month)); setParams({ from: f, to: t }); });
   view.querySelector('#csv').onclick = () => {
     const lines = [['Group', 'Member no', 'Name', 'Nickname', 'Visit days', 'Play hours', 'Rewards PHP', 'Last visit', 'Now in']]
       .concat(current.players.map((p) => [current.name, p.member_no, p.name, p.nickname, p.days, (p.seconds / 3600).toFixed(2), p.rewards, p.last ? day(p.last) : '', p.moved_to || '']));
@@ -1472,7 +1473,7 @@ async function viewApprovals(view) {
 // ---------- Rewards: issue comps (record only; the cage records its own payouts) ----------
 async function viewRewards(view) {
   const approvers = isManager() ? await loadApprovers() : [];
-  const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || to.slice(0, 8) + '01';
+  const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || monthRange(0)[0];
   const data = await api(`/rewards/list?from=${from}&to=${to}`);
   const live = data.rewards.filter((r) => !r.voided), tot = live.reduce((a, r) => a + r.amount, 0), byType = {};
   for (const r of live) { const k = TYPES[r.type] || r.type; byType[k] = (byType[k] || 0) + r.amount; }
@@ -1488,7 +1489,7 @@ async function viewRewards(view) {
       ${isManager() ? `<label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>` : '<div class="small muted">A manager approves it before it counts in cost totals.</div>'}
       <div style="align-self:end"><button class="btn primary">Issue comp</button></div></form><div id="rwMsg"></div></section>
     <div class="grid">${tile('Comps ' + from + ' – ' + to, peso(tot), live.length + ' rewards')}${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => tile(esc(k), peso(v), '')).join('')}</div>
-    <section class="card"><div class="row between"><h2>Issued</h2><div class="row"><input type="date" id="rwFrom" value="${from}"> – <input type="date" id="rwTo" value="${to}"><button class="btn sm" id="rwGo">Show</button></div></div>
+    <section class="card"><div class="row between"><h2>Issued</h2><div class="row"><input type="date" id="rwFrom" value="${from}"> – <input type="date" id="rwTo" value="${to}"><button class="btn sm" id="rwGo">Show</button><button type="button" class="btn sm" data-rwm="0">This month</button><button type="button" class="btn sm" data-rwm="-1">Last month</button></div></div>
     <div class="tbl"><table><thead><tr><th>Date</th><th>Member</th><th>Type</th><th>Detail</th><th class="num">Value</th><th>Recorded · approved</th><th></th></tr></thead><tbody>
     ${data.rewards.map((r) => `<tr style="${r.voided ? 'opacity:.5;text-decoration:line-through' : ''}"><td>${day(r.given_at)}</td><td><a href="#/member/${encodeURIComponent(r.member_no)}"><b>${esc(r.nickname || r.name)}</b></a><div class="small muted mono">${esc(r.member_no)}</div></td>
       <td><span class="chip ${TYPE_CHIP[r.type]}">${TYPES[r.type]}</span></td><td>${esc(r.detail)}${r.voided ? `<div class="small muted">Voided: ${esc(r.void_reason)}</div>` : ''}</td><td class="num">${peso(r.amount)}</td>
@@ -1510,6 +1511,7 @@ async function viewRewards(view) {
   const sync = () => {};
   type.onchange = sync; sync();
   $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
+  view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
   $('rwForm').onsubmit = async (e) => {
     e.preventDefault(); const msg = $('rwMsg');
     const typed = $('rwMember').value.trim(), members = [...picked];
