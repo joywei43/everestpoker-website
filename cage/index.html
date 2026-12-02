@@ -880,7 +880,17 @@ function vCountHome(){const op=cageOpen(),l=lastCount(),b=balances();if(op)retur
  <td class="r num">${c.kind==='close'?pesoE(c.short||0):''}</td><td class="r num">${c.kind==='close'?(()=>{const x=chipDiffs().find(y=>y.d===c.day);return !x||x.bought<0.005?'<span class="sub">not bought back yet</span>':Math.abs(x.diff)<0.005?'0':`<span class="${x.big?'pill bad':''}">${x.diff>0?'lost':'extra'} ${pesoE(Math.abs(x.diff))}</span>`})():''}</td><td>${c.photo?'<span class="pill cash">Filed</span>':'<span class="pill warn">Missing</span>'}</td><td><button class="link" data-viewcnt="${c.id}">Report / PDF 報表</button></td></tr>`}).join('')||'<tr><td colspan="9" class="sub">No counts yet.</td></tr>'}</table></div>`}
 async function makePDF(c){const host=document.createElement('div');host.style.cssText='position:absolute;left:-10000px;top:0';host.innerHTML=repHTML(c);document.body.appendChild(host);
  try{const {jsPDF}=window.jspdf;const pdf=new jsPDF({unit:'pt',format:'a4'});const pages=host.querySelectorAll('.rep');
-  for(let i=0;i<pages.length;i++){const cv=await html2canvas(pages[i],{scale:2,backgroundColor:'#ffffff'});if(i)pdf.addPage();pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',0,0,595.28,841.89)}
+  /* A page longer than A4 is not squeezed: it continues on the next page, cut between rows. */
+  const W=595.28,H=841.89,MT=34,MB=30;let n=0;
+  for(const pg of pages){const cv=await html2canvas(pg,{scale:2,backgroundColor:'#ffffff'}),wCss=pg.offsetWidth,hCss=pg.scrollHeight,k=W/wCss,sc=cv.width/wCss;
+   if(hCss*k<=H*1.1){const f=Math.min(1,H/(hCss*k));if(n++)pdf.addPage();pdf.addImage(cv.toDataURL('image/jpeg',0.92),'JPEG',(W-W*f)/2,0,W*f,hCss*k*f);continue}/* a little over one page: shrink evenly (no stretch) */
+   const t0=pg.getBoundingClientRect().top,cuts=[...pg.querySelectorAll('tr,h3,.note,.sig,p,table,div')].map(e=>e.getBoundingClientRect().top-t0).filter(y=>y>0).sort((a,b)=>a-b);
+   let y=0,first=true;
+   while(y<hCss-2){const top=first?0:MT,room=(H-top-MB)/k;let end=y+room;
+    if(end>=hCss)end=hCss;else{const c=cuts.filter(v=>v>y+60&&v<=end).pop();if(c)end=c}
+    const part=document.createElement('canvas');part.width=cv.width;part.height=Math.ceil((end-y)*sc);
+    part.getContext('2d').drawImage(cv,0,Math.floor(y*sc),cv.width,part.height,0,0,cv.width,part.height);
+    if(n++)pdf.addPage();pdf.addImage(part.toDataURL('image/jpeg',0.92),'JPEG',0,top,W,(end-y)*k);y=end;first=false}}
   return pdf.output('blob')}finally{host.remove()}}
 async function downloadReport(c,msgEl){const set=t=>{if(msgEl)msgEl.textContent=t};set('Making the PDF…');
  try{const dl={save:async({filename,data})=>{const blob=data instanceof Blob?data:new Blob([data],{type:'text/html'});const u=URL.createObjectURL(blob);const a=document.createElement('a');a.href=u;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)}};
