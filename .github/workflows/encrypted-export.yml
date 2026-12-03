@@ -42,7 +42,7 @@ jobs:
             echo ',"insurance":'; q "SELECT id, day, created_at, created_by, table_name, blinds, street, pot, outs, odds, amount, payout, result, result_card FROM insurance_tickets WHERE created_at >= $SINCE ORDER BY id"
             echo ',"staff_roles":'; q "SELECT role, active, COUNT(*) n FROM staff GROUP BY role, active"
             echo ',"tables":'; q "SELECT name, tbl_name, sql FROM sqlite_master WHERE tbl_name IN ('staff','rewards') OR sql LIKE '%rewards%'"
-            echo ',"rewards":'; q "SELECT id, type, detail, amount, given_at, voided FROM rewards ORDER BY id"
+            echo ',"rewards":'; q "SELECT r.id, r.type, r.detail, r.amount, r.given_at, r.voided, r.approved_at, r.group_id, m.group_id AS member_group FROM rewards r LEFT JOIN members m ON m.id=r.member_id ORDER BY r.id"
             echo ',"cage_settings":'; q "SELECT version, json_extract(data,'\$.tipStaff') AS tipStaff, json_extract(data,'\$.tipFix') AS tipFix, json_extract(data,'\$.tipPeople') AS tipPeople FROM cage_docs WHERE coll='config' AND id='settings'"
             echo ',"cage_player":'; q "SELECT coll, id, data, deleted, updated FROM cage_docs WHERE updated >= $SINCE AND coll IN ('players','entries','corrections')"
             echo ',"ppm_waiting":'; q "SELECT * FROM ppm_waiting WHERE created_at >= $SINCE ORDER BY id"
