@@ -130,7 +130,12 @@ assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tabl
   assert.equal(r.body.result.action, 'hold'); assert.equal(ent('chip_hold').length, 1, 'cage path writes no second entry');
   assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[free - 1].status, 'idle');
   w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === D); assert.equal(w.hold_amount, 3000);
-  r = await call('/ppm/cage-event', 'POST', { key: 'hset1', kind: 'hold_settle', member_no: D, amount: 3000 }, mary);
+  r = await call('/ppm/cage-event', 'POST', { key: 'hpart1', kind: 'hold_settle', member_no: D, amount: 1000 }, mary);
+  assert.equal(r.body.result.action, 'hold_part_settled');
+  w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === D); assert.equal(w.amount, 2000); assert.equal(w.hold_amount, 2000);
+  r = await call('/ppm/cage-event', 'POST', { key: 'hadj1', kind: 'adjust', member_no: D, amount: 500 }, mary);
+  w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === D); assert.equal(w.amount, 2500); assert.equal(w.hold_amount, 2500, 'a corrected hold changes the held amount too');
+  r = await call('/ppm/cage-event', 'POST', { key: 'hset1', kind: 'hold_settle', member_no: D, amount: 2500 }, mary);
   assert.equal(r.body.result.action, 'hold_settled');
   assert.ok(!(await call('/ppm/waiting', 'GET', null, mary)).body.waiting.some((x) => x.member_no === D));
 }
