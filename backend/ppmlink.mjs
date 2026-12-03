@@ -138,10 +138,16 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       result = cp ? await holdMember(env, nowSec, user, m, amount, cp, key, false) : { action: 'no_cage_player' };
     } else if (kind === 'hold_settle') {
       // Settled at the cage (cash or account): the held chips are gone, so he no longer waits for a seat.
-      const rows = (await env.DB.prepare('SELECT waiting_id FROM ppm_holds WHERE member_id=? AND release_entry IS NULL').bind(m.id).all()).results || [];
+      const rows = (await env.DB.prepare('SELECT waiting_id,amount FROM ppm_holds WHERE member_id=? AND release_entry IS NULL').bind(m.id).all()).results || [];
+      // Only part settled: the rest stays on hold (smaller waiting amount).
+      if (rows.length === 1 && amount > 0 && amount < rows[0].amount) {
+        await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=MAX(0,amount-?) WHERE id=?').bind(amount, rows[0].waiting_id), env.DB.prepare('UPDATE ppm_holds SET amount=amount-? WHERE waiting_id=?').bind(amount, rows[0].waiting_id)]);
+        result = { action: 'hold_part_settled' };
+      } else {
       for (const h of rows) await env.DB.batch([env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=?,seated_by=? WHERE id=? AND status='waiting'").bind(nowSec, str(user || 'cage', 60), h.waiting_id),
         env.DB.prepare('UPDATE ppm_holds SET release_entry=? WHERE waiting_id=? AND release_entry IS NULL').bind('settled:' + key, h.waiting_id)]);
       result = { action: rows.length ? 'hold_settled' : 'not_on_hold' };
+      }
     } else if (kind === 'adjust') {
       // A cage correction changed a buy-in: change the seat's total (or the waiting amount). Never below 0; the seat is not freed.
       const out = await changePpm(env, nowMs, user, async (ts) => {
@@ -152,7 +158,8 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       });
       if (out.action === 'not_seated') {
         const w = await env.DB.prepare("SELECT id FROM ppm_waiting WHERE member_id=? AND status='waiting'").bind(m.id).first();
-        if (w) await env.DB.prepare('UPDATE ppm_waiting SET amount=MAX(0,amount+?) WHERE id=?').bind(amount, w.id).run();
+        if (w) await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=MAX(0,amount+?) WHERE id=?').bind(amount, w.id),
+          env.DB.prepare('UPDATE ppm_holds SET amount=MAX(0,amount+?) WHERE waiting_id=? AND release_entry IS NULL').bind(amount, w.id)]);
         let ls = null;
         if (!w && (ls = await lastSession())) await env.DB.prepare('UPDATE play_sessions SET buy_in=MAX(0,COALESCE(buy_in,0)+?) WHERE id=?').bind(amount, ls.id).run();
         result = { action: w ? 'adjusted_waiting' : ls ? 'session_updated' : 'not_seated' };
@@ -195,7 +202,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
     await env.DB.batch([
       env.DB.prepare('UPDATE ppm_events SET result=? WHERE key=?').bind(JSON.stringify(result), key),
       env.DB.prepare('DELETE FROM ppm_events WHERE at<?').bind(nowSec - 7 * 86400),
-      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : kind === 'hold' ? 'Chips on hold' : kind === 'hold_settle' ? 'Held chips settled' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : result.action === 'adjusted' ? 'buy-in total changed at ' + result.table + ' #' + result.seat : result.action === 'adjusted_waiting' ? 'waiting amount changed' : result.action === 'session_updated' ? 'last game session updated' : result.action === 'hold' ? 'waiting for a seat (HOLD)' + (result.table ? ', left ' + result.table + ' #' + result.seat : '') : result.action === 'hold_settled' ? 'off the waiting list' : 'not seated in PPM'}`, m.id),
+      auditStmt(env, nowSec, user || 'cage', 'ppm.cage', `${kind === 'buyin' ? 'Buy-in' : kind === 'adjust' ? 'Buy-in correction' : kind === 'hold' ? 'Chips on hold' : kind === 'hold_settle' ? 'Held chips settled' : 'Cash-out'} ₱${amount} ${name} #${m.member_no} → ${result.action === 'addon' ? 'add-on at ' + result.table + ' #' + result.seat : result.action === 'left' ? 'left ' + result.table + ' #' + result.seat : result.action === 'waiting' ? 'waiting for a seat' : result.action === 'adjusted' ? 'buy-in total changed at ' + result.table + ' #' + result.seat : result.action === 'adjusted_waiting' ? 'waiting amount changed' : result.action === 'session_updated' ? 'last game session updated' : result.action === 'hold' ? 'waiting for a seat (HOLD)' + (result.table ? ', left ' + result.table + ' #' + result.seat : '') : result.action === 'hold_settled' ? 'off the waiting list' : result.action === 'hold_part_settled' ? 'part settled, the rest still on hold' : 'not seated in PPM'}`, m.id),
     ]);
     return reply({ ok: true, result });
     } catch (e) { await env.DB.prepare("DELETE FROM ppm_events WHERE key=? AND result LIKE '%working%'").bind(key).run().catch(() => {}); throw e; }
