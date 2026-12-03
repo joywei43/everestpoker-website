@@ -11,6 +11,16 @@ async function equal(a, b) { const x = await digest(a), y = await digest(b); let
 const isMaster = (env, u) => !!u && (env.MASTER_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean).includes(String(u).toLowerCase());
 
 // Returns { name } of the approving manager, or { error, status } when it cannot approve.
+// The cage picks the supervisor who approved from its own list (cage settings: supervisors). No password: the cashier is signed in.
+export async function cageSupervisor(env, name) {
+  const n = typeof name === 'string' ? name.trim().toLowerCase() : '';
+  if (!n) return null;
+  const row = await env.DB.prepare("SELECT data FROM cage_docs WHERE coll='settings' AND deleted=0 LIMIT 1").first();
+  let list = ['Joy', 'Geraldine', 'Cey', 'Phoebe', 'Wilmer'];
+  try { const d = row && JSON.parse(row.data); if (d && Array.isArray(d.supervisors) && d.supervisors.length) list = d.supervisors; } catch {}
+  return list.find((x) => String(x).trim().toLowerCase() === n) || null;
+}
+
 export async function managerApproval(env, username, password, now = Math.floor(Date.now() / 1000)) {
   const u = typeof username === 'string' ? username.trim() : '';
   if (!u || u.length > 60 || typeof password !== 'string' || !password || password.length > 200) return { error: 'A manager types their Admin username and password.', status: 403 };

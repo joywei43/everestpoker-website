@@ -1,4 +1,4 @@
-import { managerApproval } from './cardauth.mjs';
+import { managerApproval, cageSupervisor } from './cardauth.mjs';
 import { businessDay, runsAround, dayOpenFromRuns } from './operation.mjs';
 // Everest member system — staff API (phase 1).
 // Members, player groups, group history, PPM play time and rewards.
@@ -892,7 +892,8 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     const fullDetail = (sub ? sub + ': ' : '') + detail;
     // At the cage a manager approves by typing their own Admin username + password; a manager account approves by itself.
     let cageApprover = null;
-    if (!manager && b.approver_user) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return bad(reply, a.error, a.status); cageApprover = a.name; }
+    if (!manager && b.approved_by_name) { cageApprover = await cageSupervisor(env, b.approved_by_name); if (!cageApprover) return bad(reply, 'Choose who approved.', 403); }
+    else if (!manager && b.approver_user) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return bad(reply, a.error, a.status); cageApprover = a.name; }
     const approved = manager || !!cageApprover;
     const approver = manager ? (str(b.approved_by, 60) || who(b)) : cageApprover || '';
     const row = await env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')

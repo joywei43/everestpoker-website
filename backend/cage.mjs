@@ -3,7 +3,7 @@
 // POST /cage/doc          → {coll, id, op:'set'|'update'|'delete', data?, ifVersion?}
 import { auditStmt } from './audit.mjs';
 import { handleOperation } from './operation.mjs';
-import { managerApproval } from './cardauth.mjs';
+import { managerApproval, cageSupervisor } from './cardauth.mjs';
 import { str, normNo, displayName } from './members.mjs';
 
 const COLLS = ['entries', 'players', 'midori', 'ppm', 'manpower', 'counts', 'config', 'photos', 'corrections', 'shifts'];
@@ -43,6 +43,7 @@ async function handleCards(req, env, path, now, reply, user, role) {
     if (!uid) return reply({ error: 'Tap the card first.' }, 400);
     // Cards are given and replaced with a manager's approval: signed in as a manager, or a manager types their Admin username + password.
     let approver = manager ? String(user || '') : null;
+    if (!approver && b.approved_by_name) { approver = await cageSupervisor(env, b.approved_by_name); if (!approver) return reply({ error: 'Choose who approved.' }, 403); }
     if (!approver) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return reply({ error: a.error }, a.status); approver = a.name; }
     const cur = await env.DB.prepare('SELECT * FROM member_cards WHERE uid=?').bind(uid).first();
     if (path === '/cage/card/off') {

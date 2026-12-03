@@ -136,6 +136,11 @@ console.log('cage insurance ok');
   assert.ok(e && e.data.type === 'comp_chips' && e.data.approver === 'Phoebe', 'reward is in the cage');
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'promo_cash', amount: 500, detail: 'Birthday', pay: 'cash' }, maria);
   assert.equal(rw.body.approved, false, 'without a manager it waits for approval');
+  // Or the cashier picks the supervisor from the cage list (no password).
+  rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'wilmer' }, maria);
+  assert.equal(rw.status, 200); assert.equal(rw.body.approved, true); assert.equal(rw.body.approved_by, 'Wilmer');
+  assert.equal((await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'Nobody' }, maria)).status, 403);
+  assert.equal((await call('/cage/card/off', 'POST', { uid: '3912374512', approved_by_name: 'Cey' }, maria)).status, 200, 'card off with a picked supervisor');
 }
 // Staff schedule: days off saved per day, read back with the tip roster.
 assert.equal((await call('/cage/doc', 'POST', { coll: 'shifts', id: '2026-11-27', op: 'set', data: { off: ['Lhen'], src: 'upload' } }, boss)).status, 200);

@@ -1837,10 +1837,12 @@ function bindCardPanel(){bindCardBox();document.querySelectorAll('[data-card-x]'
  document.querySelectorAll('[data-card-mc]').forEach(b=>b.onclick=()=>{const uid=S.cardM&&S.cardM.uid;S.cardM=null;S.tab='cards';mcReset();render();if(uid)mcSetCard(uid)});
  document.querySelectorAll('[data-rw-open]').forEach(b=>b.onclick=()=>openRewards(S.cardM&&S.cardM.state==='ok'?S.cardM.m:(S.qa&&S.qa.member)||null))}
 
-/* ----- manager approval: the manager types their own Admin username + password (the cashier stays signed in) ----- */
+/* ----- manager approval: pick the supervisor who approved (same list as the other cage approvals) ----- */
 function apprBlock(st,prefix){if(isManagerLogin())return `<div class="sub" style="margin-top:10px">Approved by you (${esc(S.user?S.user.name:'manager')}, manager account).</div>`;
- return `<label>Approved by 主管核准 · manager's Admin login</label><div class="flex" style="gap:8px;flex-wrap:wrap"><input id="${prefix}-au" autocomplete="off" placeholder="Admin username" value="${esc(st.approver||'')}" style="max-width:200px"><input id="${prefix}-ap" type="password" autocomplete="new-password" placeholder="Password" value="${esc(st.pin||'')}" style="max-width:200px"></div><div class="sub" style="margin-top:4px">Manager or Master account. Not saved on this computer.</div>`}
-const apprBody=st=>isManagerLogin()?{}:{approver_user:(st.approver||'').trim(),approver_password:st.pin||''};
+ return `<label>Approved by 主管核准</label><div class="seg" style="flex-wrap:wrap">${approvers().map(n=>`<button type="button" class="${st.approver===n?'on':''}" data-apprpick="${prefix}" data-n="${esc(n)}">${esc(n)}</button>`).join('')}</div>`}
+const apprBody=st=>isManagerLogin()?{}:{approved_by_name:st.approver||''};
+document.addEventListener('click',ev=>{const b=ev.target.closest&&ev.target.closest('[data-apprpick]');if(!b)return;const st=b.dataset.apprpick==='rw'?S.rw:S.mc;if(!st)return;st.approver=b.dataset.n;st.err='';
+ b.parentElement.querySelectorAll('[data-apprpick]').forEach(x=>x.classList.toggle('on',x===b))});
 
 /* ----- Rewards at the cage: promo chip or promo cash, approved by a supervisor ----- */
 /* Same reward types as Admin → Rewards (backend REWARD_TYPES); the cage pays some of them from the float. */
@@ -1868,7 +1870,7 @@ function drawRewards(){const r=S.rw;if(!r)return;let el=$('rw-modal');if(!el){el
  const qi=$('rw-q');if(qi)qi.oninput=()=>{r.q=qi.value;memberSearch(qi.value,list=>{const box=$('rw-sugg');if(!box)return;box.innerHTML=list.map((m,i)=>`<button type="button" data-rwm="${i}"><b>#${esc(m.member_no)}</b> ${esc(m.nickname||m.name)}</button>`).join('');
   box.querySelectorAll('[data-rwm]').forEach(b=>b.onclick=()=>{keep();r.m=list[Number(b.dataset.rwm)];drawRewards()})})};
  $('rw-go').onclick=async()=>{keep();r.err='';const amt=Number(String(r.amount).replace(/[,\s]/g,''));
-  if(!r.m)r.err='Choose the member.';else if(!r.detail.trim())r.err='Write the reason.';else if(!Number.isSafeInteger(amt)||amt<=0)r.err='Enter the amount in whole pesos.';else if(!isManagerLogin()&&(!r.approver.trim()||!r.pin))r.err='A manager types their Admin username and password.';
+  if(!r.m)r.err='Choose the member.';else if(!r.detail.trim())r.err='Write the reason.';else if(!Number.isSafeInteger(amt)||amt<=0)r.err='Enter the amount in whole pesos.';else if(!isManagerLogin()&&!r.approver)r.err='Choose who approved. 請選擇核准主管。';
   if(r.err){drawRewards();return}
   r.busy=true;drawRewards();
   if(TESTMODE){if(!r.pay){closeRewards();flash('Test: not paid at the cage, nothing recorded');return}const cash=r.pay==='cash',label=(RW_TYPES.find(t=>t[0]===r.type)||['',r.type])[1],nick=r.m.nickname||r.m.name;try{await saveEntry({type:cash?'op_out':'comp_chips',date:bizDay(),time:new Date().toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),createdAt:new Date().toISOString(),voided:false,player:null,medium:cash?'cash':'chips',method:null,amount:amt,cat:'Player comps · '+label,note:r.detail.trim(),approver:(isManagerLogin()?S.user&&S.user.name:r.approver)||null,compPaid:cash?'cash':'chips',memberNo:r.m.member_no,legs:cash?[{a:'cf',m:'cash',v:-amt}]:[{a:'chip',m:'chips',v:-amt}],pl:{cat:'Player comps · '+label,v:-amt},summary:`Comp · ${label} · ${nick} #${r.m.member_no} · ${r.detail.trim()} (TEST)`});closeRewards();flash('Test reward recorded (not saved)')}catch(e){r.busy=false;r.err=errMsg(e);drawRewards()}return}
@@ -1940,7 +1942,7 @@ function bindCards(){if(S.tab!=='cards'){bindCardPanel();return}const c=S.mc;if(
  const natOf=()=>(c.natSel==='other'?c.natOther:c.natSel).trim();
  const fi=$('mc-find');if(fi)fi.oninput=()=>{c.q=fi.value;memberSearch(fi.value,list=>{c.list=list;const box=$('mc-findsugg');if(!box)return;box.innerHTML=list.map((m,i)=>`<button type="button" data-mcfind="${i}"><b>#${esc(m.member_no)}</b> ${esc(m.nickname||m.name)}${m.nationality?' <span class="sub">· '+esc(m.nationality)+'</span>':''}</button>`).join('');
   box.querySelectorAll('[data-mcfind]').forEach(b=>b.onclick=()=>{c.err='';mcPick(c.list[Number(b.dataset.mcfind)])})})};
- document.querySelectorAll('[data-mcoff]').forEach(b=>b.onclick=async()=>{keep();c.err='';if(!isManagerLogin()&&(!String(c.approver||'').trim()||!c.pin)){c.err='A manager types their Admin username and password.';render();return}c.busy=true;render();
+ document.querySelectorAll('[data-mcoff]').forEach(b=>b.onclick=async()=>{keep();c.err='';if(!isManagerLogin()&&!c.approver){c.err='Choose who approved. 請選擇核准主管。';render();return}c.busy=true;render();
   try{await api('/cage/card/off','POST',{uid:b.dataset.mcoff,...apprBody(c)});const who=c.pick;c.busy=false;c.pin='';c.ok=`Card ${b.dataset.mcoff} turned off for ${who.nickname||who.name}. Tap a new card to replace it.`;await mcPick(who)}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}});
  if($('mc-uid-go'))$('mc-uid-go').onclick=()=>{const u=cardUid($('mc-uid').value);if(u)mcSetCard(u);else flash('Not a card number')};
  if($('mc-clear'))$('mc-clear').onclick=()=>{mcReset();render()};
@@ -1955,12 +1957,12 @@ function bindCards(){if(S.tab!=='cards'){bindCardPanel();return}const c=S.mc;if(
  if($('mc-dupok'))$('mc-dupok').onclick=()=>{keep();c.forceNew=true;c.dups=null;$('mc-go')&&$('mc-go').click()};
  if($('mc-cam'))$('mc-cam').onclick=()=>{keep();openCamera(d=>{c.photo=d;render()})};
  if($('mc-file'))$('mc-file').onchange=async e=>{const f=e.target.files[0];if(!f)return;keep();try{c.photo=await readPhotoFile(f);render()}catch(x){flash(errMsg(x))}};
- const needAppr=()=>!isManagerLogin()&&(!String(c.approver||'').trim()||!c.pin);
+ const needAppr=()=>!isManagerLogin()&&!c.approver;
  const link=async no=>api('/cage/card/link','POST',{uid:c.uid,member_no:no,...apprBody(c)});
- if($('mc-off'))$('mc-off').onclick=async()=>{keep();c.err='';if(needAppr()){c.err='A manager types their Admin username and password.';render();return}c.busy=true;render();
+ if($('mc-off'))$('mc-off').onclick=async()=>{keep();c.err='';if(needAppr()){c.err='Choose who approved. 請選擇核准主管。';render();return}c.busy=true;render();
   try{await api('/cage/card/off','POST',{uid:c.uid,...apprBody(c)});const was=c.look.member;mcReset();S.mc.ok=`Card turned off${was?' for '+(was.nickname||was.name):''}.`;render()}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}};
  if($('mc-go'))$('mc-go').onclick=async()=>{keep();c.err='';
-  if(c.mode==='exist'&&!c.pick)c.err='Choose the member.';else if(c.mode==='new'&&!c.name.trim())c.err='Write the name.';else if(c.mode==='new'&&!natOf())c.err='Choose the nationality.';else if(needAppr())c.err='A manager types their Admin username and password.';
+  if(c.mode==='exist'&&!c.pick)c.err='Choose the member.';else if(c.mode==='new'&&!c.name.trim())c.err='Write the name.';else if(c.mode==='new'&&!natOf())c.err='Choose the nationality.';else if(needAppr())c.err='Choose who approved. 請選擇核准主管。';
   if(c.err){render();return}c.busy=true;render();
   try{let m=c.pick;
    if(c.mode==='new'){let r;try{r=await api('/members','POST',{nickname:c.name.trim(),nationality:natOf(),staff_notes:'Added at the cage (Member Card)',confirm_duplicate:!!c.forceNew})}
