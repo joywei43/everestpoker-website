@@ -25,7 +25,6 @@ export const DEFAULT_TEMPLATES = [
 // Everest's shift codes (from the Excel schedule): each is a time slot; who works is set per person per day.
 export const SHIFT_CODES = [
   { id: 'A', name: 'A', start: '13:00', end: '21:00', open: true },
-  { id: 'AF', name: 'AF', start: '13:00', end: '21:00', open: true, tbc: true },
   { id: 'B', name: 'B', start: '15:00', end: '23:00', open: true },
   { id: 'E', name: 'E', start: '17:00', end: '01:00', open: true },
   { id: 'DS', name: 'DS', start: '18:00', end: '02:00', open: true },

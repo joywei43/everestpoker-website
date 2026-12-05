@@ -2,10 +2,10 @@
 // so the planner can be tried without touching the live system. Nothing is sent anywhere.
 import { SHIFT_CODES, DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
 
-const KEY = 'everest-staffing-demo-v2';
+const KEY = 'everest-staffing-demo-v3';
 // Staff and the Dec 1–15 schedule Geraldine prepared (Charles left out for now; Geraldine works Dec 7–11).
 const SEED_PEOPLE = [
-  ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception'], []], ['Wilmer', ['floor', 'dealer'], []],
+  ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception'], []], ['Wilmer', ['dealer', 'floor'], []],
   ['Phoebe', ['reception', 'floor'], ['PB']], ['JD', ['reception', 'floor'], []],
   ['Jhianna', ['cage', 'reception', 'floor'], ['Jhiana']], ['Cay', ['cage'], []],
   ['Oliver', ['service'], []], ['Shout', ['service'], []], ['Regene', ['service'], []],
@@ -22,7 +22,7 @@ const SHEET = {
   Regene: 'OFF OFF N N M E E A A A A E E OFF OFF',
   Oliver: 'N N OFF OFF N N N M M M M N N N N',
   Shout: 'E E E E E OFF OFF E E E E OFF OFF E E',
-  Wilmer: 'OFF E E E E AF E M M M M E E OFF AF',
+  Wilmer: 'OFF E E E E - E M M M M E E OFF -', // AF (acting floor when Cey is off) left out for now
   Mhaiy: 'OFF OFF DS DS DS E DS B B B B DS DS E E',
   Lhen: 'E DS N N OFF DS N DS DS DS DS N OFF DS DS',
   Ysay: 'DS - - - N N - A A A A - - N -',
