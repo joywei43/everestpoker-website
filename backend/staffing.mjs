@@ -49,6 +49,8 @@ const shiftText = (t) => {
 export async function syncTips(env, day, now, user) {
   const plan = await getDoc(env, 'day', day);
   if (!plan) return { synced: false };
+  const settings = await getDoc(env, 'settings', 'main');
+  if (!settings || settings.tipSync !== true) return { synced: false, reason: 'tip sync is off' }; // turned on in Shifts & rules once the plan is trusted
   const [attend, people, templates, groups] = [await getDoc(env, 'attend', day), await listKind(env, 'person'), await listKind(env, 'template'), await tipRoster(env, day)];
   const roster = groups.flatMap((g) => g.names);
   if (!roster.length) return { synced: false, reason: 'no tip roster' };

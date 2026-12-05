@@ -262,6 +262,16 @@ export function personCode(plan, name) {
 // ---------- Excel / Google Sheets paste ----------
 // Header row: the first row with two or more dates (12/1, 2026-12-01, Dec 1…). Each later row: the cell that names a person
 // (name or alias) and one shift code per date column. Codes that are not shifts (OFF, -, empty…) mean off.
+// A main role guessed from the DEPT column of the Excel schedule.
+export function roleFromDept(dept) {
+  const d = String(dept || '');
+  if (/dealer/i.test(d)) return ['dealer'];
+  if (/cage|cashier/i.test(d)) return ['cage'];
+  if (/service|fnb|f&b/i.test(d)) return ['service'];
+  if (/admin|recep/i.test(d)) return ['reception', 'floor'];
+  if (/floor|mgr|manager|sup/i.test(d)) return ['floor'];
+  return ['floor'];
+}
 export function parseSheet(rows, people, templates, year) {
   const dateOf = (v) => { const s = String(v || '').trim(); let m;
     if ((m = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
@@ -273,14 +283,14 @@ export function parseSheet(rows, people, templates, year) {
   const cols = rows[hi].map(dateOf), days = cols.filter(Boolean);
   const names = new Map(); for (const p of people) for (const n of [p.name, ...(p.aliases || [])]) if (n) names.set(lc(n), p);
   const codes = new Map((templates || []).map((t) => [lc(t.id), t.id]));
-  const entries = [], unknownNames = [], unknownCodes = new Set();
+  const entries = [], unknownNames = [], unknownRows = [], unknownCodes = new Set();
   for (const r of rows.slice(hi + 1)) {
     const ci = r.findIndex((c, i) => !cols[i] && names.has(lc(c)));
-    if (ci < 0) { const label = r.filter((c, i) => !cols[i] && String(c).trim()).pop(); if (label && !/count|total/i.test(label)) unknownNames.push(String(label).trim()); continue; }
+    if (ci < 0) { const label = r.filter((c, i) => !cols[i] && String(c).trim()).pop(); if (label && !/count|total/i.test(label)) { unknownNames.push(String(label).trim()); const li = r.findIndex((c, i) => !cols[i] && String(c).trim() === String(label).trim()); const dept = li > 0 ? String(r[li - 1] || '').trim() : ''; unknownRows.push({ name: String(label).trim(), dept, codes: cols.map((d, i) => d ? [d, codes.get(lc(String(r[i] == null ? '' : r[i]).trim())) || ''] : null).filter(Boolean) }); } continue; }
     const p = names.get(lc(r[ci]));
     cols.forEach((d, i) => { if (!d) return; const v = String(r[i] == null ? '' : r[i]).trim(), code = codes.get(lc(v)) || '';
       if (v && !code && !/^(off|-|–|—|x|休|rd|leave)$/i.test(v)) unknownCodes.add(v);
       entries.push({ person: p, day: d, code }); });
   }
-  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownCodes: [...unknownCodes] };
+  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes] };
 }

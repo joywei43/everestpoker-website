@@ -138,7 +138,7 @@ async function vToday(view) {
     }).join('')}
     ${issues.length ? `<section class="card"><h2>Check</h2><div class="issues">${issues.map((x) => `<div class="${x.level === 'error' ? 'e' : 'w'}">• ${esc(x.text)}</div>`).join('')}</div></section>` : ''}
     <section class="card"><h2>Not working today</h2><p class="sub">${offToday.length ? offToday.map((p) => { const a = C.availability(p, day, D.leaves); return `<span class="chip ${a.block ? 'red' : ''}">${esc(p.name)}${a.block ? ' · ' + esc(a.block) : ''}</span>`; }).join(' ') : 'Everyone is working.'}</p>
-    <p class="small muted">Attendance is saved straight away. Someone marked Absent is taken off the day for shared tips in the cage.</p></section>`;
+    <p class="small muted">Attendance is saved straight away. ${D.settings.tipSync ? 'Someone marked Absent is taken off the day for shared tips in the cage.' : ''}</p></section>`;
   const go = (d) => { location.hash = '#/today?d=' + d; };
   document.getElementById('prev').onclick = () => go(C.addDays(day, -1));
   document.getElementById('next').onclick = () => go(C.addDays(day, 1));
@@ -186,7 +186,7 @@ async function vGrid(view, mon, days) {
   const issues = Object.fromEntries(days.map((d) => [d, C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error')]));
   let lastRole = null;
   view.innerHTML = `${setupBanner()}
-    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today and the cage tip schedule.</p></div>
+    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
       <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
     ${edit ? `<div class="row noprint"><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button></div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="card" style="padding:10px"><div class="tbl"><table class="pgrid"><thead><tr><th>Name</th>${days.map((d) => { const p = plans[d]; return `<th class="${p.type === 'tournament' ? 'tour' : p.type === 'closed' ? 'closed' : ''}"><div><a href="#/today?d=${d}" title="Open the hour-by-hour chart">${C.WD[C.weekday(d)]} ${+d.slice(5, 7)}/${+d.slice(8)}</a></div>${dirty[d] ? '<div><span class="chip blue">changed</span></div>' : D.days[d] ? '' : '<div><span class="chip amber">not saved</span></div>'}
@@ -233,14 +233,19 @@ function importDialog(view) {
     try {
       parsed = C.parseSheet(rows, D.people, D.templates, year); const ppl = new Set(parsed.entries.map((x) => x.person.name));
       dlg.querySelector('#iv').innerHTML = `<div class="msg ok">${parsed.days.length} days (${fmtDay(parsed.days[0])} → ${fmtDay(parsed.days[parsed.days.length - 1])}), ${ppl.size} people.</div>
-        ${parsed.unknownNames.length ? `<div class="msg warn">Not in the staff list (skipped): ${parsed.unknownNames.map(esc).join(', ')}. Add them in Staff, or add the spelling as an alias.</div>` : ''}
+        ${parsed.unknownRows.length ? `<div class="msg warn">Not in the staff list yet. Tick who to add (role from the DEPT column; untick anyone who should be left out):<div class="row" style="margin-top:6px">${parsed.unknownRows.map((u, k) => `<label><input type="checkbox" data-new="${k}" ${u.codes.some(([, c]) => c) ? 'checked' : ''}> ${esc(u.name)} <span class="small">(${esc(roleName(C.roleFromDept(u.dept)[0]))})</span></label>`).join('')}</div></div>` : ''}
         ${parsed.unknownCodes.length ? `<div class="msg warn">Unknown codes (counted as off): ${parsed.unknownCodes.map(esc).join(', ')}. Add them in Shifts &amp; rules first.</div>` : ''}
         <p class="small muted">Only the people in the paste are changed on those days; everyone else stays as planned.</p>`;
-      dlg.querySelector('#iok').disabled = !parsed.entries.length;
+      dlg.querySelector('#iok').disabled = !parsed.entries.length && !parsed.unknownRows.length;
     } catch (er) { parsed = null; dlg.querySelector('#iv').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; dlg.querySelector('#iok').disabled = true; }
   };
   dlg.querySelector('#iok').onclick = async () => {
     const from = parsed.days[0], to = parsed.days[parsed.days.length - 1];
+    for (const cb of dlg.querySelectorAll('[data-new]:checked')) { // add the new people first, then put them on the plan
+      const u = parsed.unknownRows[+cb.dataset.new], person = { name: u.name, roles: C.roleFromDept(u.dept), employer: 'Everest', fixedOff: [], status: 'active', note: u.dept ? 'From the schedule: ' + u.dept : '', aliases: [] };
+      try { await save('person', slug(u.name), person, 0); } catch (er) { toast(u.name + ': ' + er.message, 'err'); continue; }
+      for (const [d, code] of u.codes) parsed.entries.push({ person, day: d, code });
+    }
     const cur = await api('/staffing?' + new URLSearchParams({ from, to })), have = Object.fromEntries(cur.days.map((x) => [x.id, x]));
     const errs = [];
     for (const d of parsed.days) {
@@ -261,7 +266,7 @@ async function vSlots(view, mon, days) {
   const issueCount = days.reduce((a, d) => a + C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error').length, 0);
   const tplOptions = (cur) => D.templates.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} ${esc(t.start)}–${esc(t.end)}</option>`).join('');
   view.innerHTML = `${setupBanner()}
-    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. Saving a day also updates the cage tip schedule.</p></div>
+    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. ${D.settings.tipSync ? 'Saving a day also updates the cage tip schedule.' : ''}</p></div>
       <div class="row noprint">${modeSwitch(mon, 'shift')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
     ${edit ? `<div class="row noprint"><button class="btn" id="auto">Auto-fill empty places</button><button class="btn" id="copy">Copy last week's people</button><button class="btn" id="tables">Suggest tables from history</button><span class="small muted" id="sugmsg"></span></div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="${issueCount ? 'msg err' : 'msg ok'}">${issueCount ? `${issueCount} problem(s) this week — shown in red under each day.` : 'Every place this week is covered.'}</div>
@@ -437,6 +442,7 @@ async function vShifts(view) {
     <section class="card"><h2>Rules</h2><form id="rf" class="form" style="margin-top:10px">
       <label class="f">Dealers per shift = tables +<input type="number" name="dealerExtra" min="0" max="5" value="${S.dealerExtra}" ${edit ? '' : 'disabled'}></label>
       <label class="f">Most days in a row<input type="number" name="maxDaysInRow" min="1" max="14" value="${S.maxDaysInRow}" ${edit ? '' : 'disabled'}></label>
+      <label style="grid-column:1/-1"><input type="checkbox" name="tipSync" ${S.tipSync ? 'checked' : ''} ${edit ? '' : 'disabled'}> <b>Send saved plans and Absent marks to the cage tip schedule.</b> <span class="small muted">Leave off while testing; turn on when the plan is the real schedule.</span></label>
       <label class="f">Most hours a week<input type="number" name="maxWeekHours" min="8" max="84" value="${S.maxWeekHours}" ${edit ? '' : 'disabled'}></label>
       <fieldset style="grid-column:1/-1;border:1px solid var(--line);border-radius:10px"><legend class="small">While dealers are on, at least this many every hour</legend><div class="row">${S.roles.filter((r) => r.id !== 'dealer').map((r) => `<label class="f" style="width:150px">${esc(r.name)}<input type="number" min="0" max="10" name="hm_${esc(r.id)}" value="${(S.hourlyMin || {})[r.id] || 0}" ${edit ? '' : 'disabled'}></label>`).join('')}</div></fieldset>
       <label class="f" style="grid-column:1/-1">Roles (one per line; the first word before ":" is the code, e.g. <span class="mono">runner: Chip runner</span>)<textarea name="roles" rows="${S.roles.length + 1}" ${edit ? '' : 'disabled'}>${S.roles.map((r) => `${r.id}: ${r.name}`).join('\n')}</textarea></label>
@@ -447,7 +453,7 @@ async function vShifts(view) {
     e.preventDefault(); const f = e.target;
     const roles = f.roles.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [a, ...b] = l.split(':'); const id = slug(a).toLowerCase(); return { id, name: (b.join(':').trim() || a.trim()) }; });
     if (!roles.some((r) => r.id === 'dealer')) return document.getElementById('rm').innerHTML = '<div class="msg err">Keep a role with the code "dealer" — dealers are counted from the tables.</div>';
-    try { await save('settings', 'main', { ...(D.rawSettings || {}), roles, dealerExtra: +f.dealerExtra.value, maxDaysInRow: +f.maxDaysInRow.value, maxWeekHours: +f.maxWeekHours.value, hourlyMin: Object.fromEntries(S.roles.filter((r) => r.id !== 'dealer' && f['hm_' + r.id]).map((r) => [r.id, +f['hm_' + r.id].value || 0])) }, D.rawSettings ? D.rawSettings._v : 0); toast('Rules saved'); vShifts(view); } catch (er) { document.getElementById('rm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
+    try { await save('settings', 'main', { ...(D.rawSettings || {}), roles, dealerExtra: +f.dealerExtra.value, maxDaysInRow: +f.maxDaysInRow.value, maxWeekHours: +f.maxWeekHours.value, tipSync: f.tipSync.checked, hourlyMin: Object.fromEntries(S.roles.filter((r) => r.id !== 'dealer' && f['hm_' + r.id]).map((r) => [r.id, +f['hm_' + r.id].value || 0])) }, D.rawSettings ? D.rawSettings._v : 0); toast('Rules saved'); vShifts(view); } catch (er) { document.getElementById('rm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
   };
   const std = document.getElementById('std');
   if (std) std.onclick = async () => { for (const t of C.SHIFT_CODES) { const { id, ...data } = t; try { await save('template', id, data, 0); } catch (e) { toast(e.message, 'err'); } } vShifts(view); };

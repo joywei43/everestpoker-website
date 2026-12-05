@@ -41,6 +41,10 @@ assert.equal((await doc(ana, 'day', 'notaday', { type: 'regular' })).status, 400
 assert.equal((await doc(ana, 'person', 'wilmer', { name: 'Wilmer', roles: ['dealer', 'floor'] }, 'set', { ifVersion: 7 })).status, 409);
 assert.equal((await doc(ana, 'person', 'wilmer', { name: 'Wilmer', roles: ['dealer', 'floor'] }, 'set', { ifVersion: 1 })).status, 200);
 
+// Tip sync is off until a manager turns it on.
+r = await doc(ana, 'day', '2026-12-07', { type: 'regular', shifts: [{ tpl: 'N', assign: { floor: ['Cey'] } }] });
+assert.equal(r.body.tips.synced, false); assert.equal(sql.prepare("SELECT COUNT(*) n FROM cage_docs WHERE coll='shifts'").get().n, 0, 'nothing written while off');
+assert.equal((await doc(ana, 'settings', 'main', { tipSync: true })).status, 200);
 // A day plan goes to the cage tip schedule: Oliver is on the roster but not in the directory → untouched (not marked off).
 r = await doc(ana, 'day', '2026-12-08', { type: 'regular', shifts: [{ tpl: 'N', assign: { floor: ['Cey'], dealer: ['Wilmer'], service: ['Shout'] } }] });
 assert.equal(r.status, 200); assert.equal(r.body.tips.synced, true);
@@ -80,7 +84,7 @@ assert.equal((await doc(maria, 'leave', 'L3', null, 'delete')).status, 200, 'wit
 
 // Range read returns days and attendance; audit kept.
 r = await call('/staffing?from=2026-12-01&to=2026-12-31', 'GET', null, sen);
-assert.equal(r.status, 200); assert.equal(r.body.days.length, 2); assert.equal(r.body.attend.length, 1); assert.equal(r.body.people.length, 5);
+assert.equal(r.status, 200); assert.equal(r.body.days.length, 3); assert.equal(r.body.attend.length, 1); assert.equal(r.body.people.length, 5);
 assert.deepEqual(r.body.tipRoster.map((g) => g.role), ['Dealer', 'Floor Manager', 'Service (FnB)', 'Cage']);
 assert.ok(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action LIKE 'staffing.%'").get().n >= 8);
 
