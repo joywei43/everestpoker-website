@@ -2,12 +2,12 @@
 // so the planner can be tried without touching the live system. Nothing is sent anywhere.
 import { SHIFT_CODES, DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
 
-const KEY = 'everest-staffing-demo-v3';
+const KEY = 'everest-staffing-demo-v4';
 // Staff and the Dec 1–15 schedule Geraldine prepared (Charles left out for now; Geraldine works Dec 7–11).
 const SEED_PEOPLE = [
-  ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception'], []], ['Wilmer', ['dealer', 'floor'], []],
-  ['Phoebe', ['reception', 'floor'], ['PB']], ['JD', ['reception', 'floor'], []],
-  ['Jhianna', ['cage', 'reception', 'floor'], ['Jhiana']], ['Cay', ['cage'], []],
+  ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception', 'dealer'], []], ['Wilmer', ['dealer', 'floor'], []],
+  ['Phoebe', ['reception', 'floor'], ['PB']], ['JD', ['reception'], []],
+  ['Jhianna', ['cage', 'reception'], ['Jhiana']], ['Cay', ['cage'], []],
   ['Oliver', ['service'], []], ['Shout', ['service'], []], ['Regene', ['service'], []],
   ['Mhaiy', ['dealer'], []], ['Lhen', ['dealer'], []], ['Ysay', ['dealer'], []], ['Naj', ['dealer'], []],
 ];
