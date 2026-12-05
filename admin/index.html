@@ -187,6 +187,7 @@ function render() {
         ${link('playergroups', 'Player groups')}
         ${link('unmatchedppm', 'Unmatched PPM')}
         ${link('schedule', 'Schedule 班表')}
+        <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a>
         ${link('rewards', 'Rewards')}
         ${link('approvals', 'Approvals', '<span class="pill" id="pendingPill" hidden></span>')}
         ${link('promotions', 'Promotions')}
@@ -1078,6 +1079,7 @@ async function viewSchedule(view) {
   view.innerHTML = `<style>.sch{border-collapse:collapse;font-size:13px}.sch th,.sch td{border:1px solid var(--line);padding:4px 6px;text-align:center;min-width:34px}.sch td.on{background:#E7F4EC;color:#1E6B3E}.sch td.off{background:#EEE;color:#888;font-weight:600}</style>
     <div class="row between"><div><h1>Schedule 班表</h1><p class="sub">Who works each day. Shared tips (Cashier / Cage, FnB Service, Floor) are split among the people working; the share of someone who is off goes to the Incentive fund. 每天誰上班；共享小費只分給當天上班的人，休假者的份額歸 Incentive fund。</p></div>
     <div class="row"><input type="month" id="schM" value="${ym}" style="width:auto"></div></div>
+    <div class="msg">Planning shifts now happens in <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a> (planner, skills, attendance). A day saved there replaces that day here, so tips follow the plan.</div>
     ${isManager() ? `<section class="card" style="margin-top:12px"><h2 style="margin-top:0">Upload the schedule 上傳班表</h2>
     <p class="sub">Excel (.xlsx) or CSV, or copy the table in Excel / Google Sheets and paste it below. First row: <b>Name</b>, then one column per day (11/27, 2026-11-27, Nov 27…). Each cell: a shift such as <b>18-02</b> (18:00–02:00) or <b>10-18</b>, or anything else = working; empty, <b>OFF</b>, X, 休, RD, Leave = off.
     Excel／CSV 檔，或從 Excel／Google Sheets 複製貼上。第一列：Name＋每天一欄；格子填上班時段（如 18-02 = 18:00–02:00）或任何內容 = 上班，空白／OFF／X／休 = 休假；時段會算進人力時數。</p>
