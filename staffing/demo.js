@@ -1,22 +1,46 @@
 // Test mode for the Staffing page: answers the page's API calls inside this browser with sample data,
 // so the planner can be tried without touching the live system. Nothing is sent anywhere.
-import { DEFAULT_TEMPLATES, DEFAULT_SETTINGS, newPlan, addDays } from './core.js';
+import { SHIFT_CODES, DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
 
-const KEY = 'everest-staffing-demo-v1';
+const KEY = 'everest-staffing-demo-v2';
+// Staff and the Dec 1–15 schedule Geraldine prepared (Charles left out for now; Geraldine works Dec 7–11).
 const SEED_PEOPLE = [
-  ['Wilmer', ['dealer']], ['Lhen', ['dealer']], ['Mhaiy', ['dealer']], ['Ysay', ['dealer']], ['Naj', ['dealer']],
-  ['Cey', ['floor', 'reception']], ['Phoebe', ['floor', 'reception']], ['JD', ['reception', 'floor']],
-  ['Mary Anne', ['cage']], ['Jhianna', ['cage', 'reception', 'floor']],
-  ['Shout', ['service']], ['Oliver', ['service']], ['Regene', ['service']],
+  ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception'], []], ['Wilmer', ['floor', 'dealer'], []],
+  ['Phoebe', ['reception', 'floor'], ['PB']], ['JD', ['reception', 'floor'], []],
+  ['Jhianna', ['cage', 'reception', 'floor'], ['Jhiana']], ['Cay', ['cage'], []],
+  ['Oliver', ['service'], []], ['Shout', ['service'], []], ['Regene', ['service'], []],
+  ['Mhaiy', ['dealer'], []], ['Lhen', ['dealer'], []], ['Ysay', ['dealer'], []], ['Naj', ['dealer'], []],
 ];
+const DAYS = Array.from({ length: 15 }, (_, i) => addDays('2026-12-01', i));
+const SHEET = {
+  Geraldine: '- - - - - - E A A A A - - E E',
+  Cey: 'DS E E DS DS OFF DS A A A A E E E OFF',
+  Cay: 'E OFF E E E E E A A A A OFF E E E',
+  Jhianna: 'N E OFF N N N N M M M M E OFF N N',
+  Phoebe: 'E OFF OFF E E E E DS DS DS DS DS DS DS DS',
+  JD: 'E E E E OFF OFF E A A A A OFF OFF E E',
+  Regene: 'OFF OFF N N M E E A A A A E E OFF OFF',
+  Oliver: 'N N OFF OFF N N N M M M M N N N N',
+  Shout: 'E E E E E OFF OFF E E E E OFF OFF E E',
+  Wilmer: 'OFF E E E E AF E M M M M E E OFF AF',
+  Mhaiy: 'OFF OFF DS DS DS E DS B B B B DS DS E E',
+  Lhen: 'E DS N N OFF DS N DS DS DS DS N OFF DS DS',
+  Ysay: 'DS - - - N N - A A A A - - N -',
+  Naj: 'N M - - - - - A A A A - N - N',
+};
 const TOURNAMENT = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-22', '2026-12-23', '2026-12-24', '2026-12-25', '2026-12-28', '2026-12-29', '2026-12-30', '2026-12-31'];
 
 function seed() {
   const docs = {}, put = (kind, id, data) => { docs[kind + '/' + id] = { kind, id, data, v: 1, at: Date.now() / 1000 | 0, by: 'demo' }; };
   put('settings', 'main', { ...DEFAULT_SETTINGS });
-  for (const { id, ...t } of DEFAULT_TEMPLATES) put('template', id, t);
-  for (const [name, roles] of SEED_PEOPLE) put('person', name.replace(/\W+/g, '-'), { name, roles, employer: 'Everest', fixedOff: [], status: 'active', note: '' });
-  for (const d of TOURNAMENT) put('day', d, { ...newPlan('tournament', DEFAULT_TEMPLATES), note: 'Tournament' });
+  for (const { id, ...t } of SHIFT_CODES) put('template', id, t);
+  const people = SEED_PEOPLE.map(([name, roles, aliases]) => ({ name, roles, aliases, employer: 'Everest', fixedOff: [], status: 'active', note: '' }));
+  for (const p of people) put('person', p.name.replace(/\W+/g, '-'), p);
+  const codes = new Set(SHIFT_CODES.map((t) => t.id));
+  const plans = {};
+  for (const d of [...new Set([...DAYS, ...TOURNAMENT])]) plans[d] = { type: TOURNAMENT.includes(d) ? 'tournament' : 'regular', shifts: [] };
+  for (const p of people) SHEET[p.name].split(' ').forEach((c, i) => { if (codes.has(c)) plans[DAYS[i]] = setPersonShift(plans[DAYS[i]], p, c, SHIFT_CODES); });
+  for (const [d, plan] of Object.entries(plans)) put('day', d, plan);
   return { docs };
 }
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || seed(); } catch (e) { S = seed(); }
@@ -49,7 +73,7 @@ async function handle(path, method, body, q) {
     const from = q.get('from'), to = q.get('to');
     return json({ me: who.user, role: who.role, settings: list('settings')[0] || null, people: list('person'), templates: list('template'),
       days: list('day').filter((d) => d.id >= from && d.id <= to), attend: list('attend').filter((d) => d.id >= from && d.id <= to), leaves: list('leave'),
-      tipRoster: [['Dealer', ['Wilmer', 'Lhen', 'Mhaiy', 'Ysay', 'Naj']], ['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Mary Anne', 'Jhianna']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]].map(([role, names]) => ({ role, names })) });
+      tipRoster: [['Dealer', ['Wilmer', 'Lhen', 'Mhaiy', 'Ysay', 'Naj']], ['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]].map(([role, names]) => ({ role, names })) });
   }
   if (path === '/staffing/stats') return json(stats(q.get('from'), q.get('to')));
   if (path === '/staffing/doc' && method === 'POST') {

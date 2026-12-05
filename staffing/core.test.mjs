@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -11,9 +11,8 @@ assert.equal(shiftInfo({ tpl: 'NIGHT' }, T, null, 'busy').need.dealer, 4);
 assert.equal(shiftInfo({ tpl: 'NIGHT', tables: 1 }, T, null, 'regular').need.dealer, 2);
 assert.equal(shiftInfo({ tpl: 'NIGHT', tables: 0 }, T, null, 'regular').need.dealer, 0);
 assert.equal(shiftInfo({ tpl: 'NIGHT', need: { dealer: 5 } }, T, null, 'regular').need.dealer, 5, 'override');
-assert.equal(newPlan('regular', T).shifts.length, 2); assert.equal(newPlan('tournament', T).shifts.length, 3);
-assert.deepEqual(newPlan('tournament', [...T].reverse()).shifts.map((x) => x.tpl), ['TDAY', 'NIGHT', 'CLOSE'], 'time order');
-const cl = shiftInfo({ tpl: 'CLOSE' }, T, null, 'regular'); assert.deepEqual([cl.need.cage, cl.need.dealer, cl.need.floor, cl.hours], [1, 0, 0, 2]); assert.equal(newPlan('closed', T).shifts.length, 0);
+assert.equal(newPlan('regular', T).shifts.length, 1); assert.equal(newPlan('tournament', T).shifts.length, 2);
+assert.deepEqual(newPlan('tournament', [...T].reverse()).shifts.map((x) => x.tpl), ['TDAY', 'NIGHT'], 'time order'); assert.equal(newPlan('closed', T).shifts.length, 0);
 const night = shiftInfo({ tpl: 'NIGHT' }, T, null, 'regular'), day = shiftInfo({ tpl: 'TDAY' }, T, null, 'tournament');
 assert.ok(day.from < night.from && night.from < day.to, 'overlap 18–21'); assert.equal(night.to, 16 * 60, '02:00 = 16h after 10:00');
 
@@ -50,7 +49,7 @@ plans['2026-12-07'].shifts[0].assign.floor = ['Phoebe']; // kept
 const { plans: filled, unfilled } = autoFill(days, plans, ctx);
 assert.deepEqual(filled['2026-12-07'].shifts[0].assign.floor, ['Phoebe']);
 for (const d of days) {
-  const errs = checkDay(d, filled[d], ctx).filter((x) => x.level === 'error' && !/short/.test(x.text));
+  const errs = checkDay(d, filled[d], ctx).filter((x) => x.level === 'error' && !/short/.test(x.text) && !x.hour);
   assert.deepEqual(errs, [], d + ' no hard errors');
   for (const [, slots] of workMap(filled[d], T, null)) assert.ok(!slots.some((a, k) => slots.some((b, j) => j !== k && a.from < b.to && b.from < a.to)), 'no overlaps');
 }
@@ -71,5 +70,31 @@ assert.ok(personTotals(['2026-12-07'], { '2026-12-07': { type: 'regular', shifts
 // Suggested tables from history: busiest hour inside the shift (index 0 = 10:00).
 const row = Array(24).fill(0); row[9] = 1.2; row[11] = 2.6; row[20] = 4;
 assert.equal(suggestTables(row, 10, night), 3);
+
+
+// Shift codes (time slots, no fixed headcount) and hour-by-hour coverage.
+const codes = [{ id: 'E', start: '18:00', end: '02:00', open: true }, { id: 'DS', start: '14:00', end: '22:00', open: true }, { id: 'N', start: '20:00', end: '04:00', open: true }];
+const cctx = { templates: codes, settings: null, people, leaves: [] };
+const P = (n) => people.find((p) => p.name === n);
+let cp = { type: 'regular', shifts: [] };
+assert.equal(newPlan('regular', codes).shifts.length, 0, 'codes are never added on their own');
+for (const [n, c] of [['Wilmer', 'E'], ['Lhen', 'N'], ['Cey', 'DS'], ['Shout', 'E'], ['Jhianna', 'E'], ['JD', 'E']]) cp = setPersonShift(cp, P(n), c, codes);
+assert.equal(personCode(cp, 'Lhen'), 'N'); assert.equal(personCode(cp, 'Naj'), '');
+cp = setPersonShift(cp, P('Lhen'), 'E', codes); assert.equal(personCode(cp, 'Lhen'), 'E'); assert.ok(!cp.shifts.some((x) => x.tpl === 'N'), 'empty code removed');
+cp = setPersonShift(cp, P('Lhen'), 'N', codes);
+const cov = coverage(cp, cctx);
+assert.deepEqual(cov.dealer[8], ['Wilmer'], '18:00 Wilmer'); assert.equal(cov.dealer[15].length, 2, '01:00 both'); assert.deepEqual(cov.dealer[17], ['Lhen'], '03:00 Lhen');
+const gaps = hourGaps(cp, cctx).map((g) => g.role + ' ' + g.label);
+assert.ok(gaps.includes('floor 22:00–04:00'), gaps.join()); assert.ok(gaps.includes('cage 02:00–04:00')); assert.ok(gaps.includes('service 02:00–04:00'));
+assert.ok(!gaps.some((g) => g.startsWith('floor 14')), 'no dealers 14–18: not checked');
+assert.ok(checkDay('2026-12-07', cp, cctx).some((x) => x.hour && /No Floor 22:00–04:00/.test(x.text)));
+assert.ok(!checkDay('2026-12-07', cp, cctx).some((x) => /short|over/.test(x.text)), 'codes have no headcount');
+assert.equal(timeline(cp, cctx)[0].role, 'floor');
+// Paste from the schedule sheet.
+const ps = [{ ...P('Jhianna'), aliases: ['Jhiana'] }, P('Cey'), P('Naj')];
+const sh = parseSheet([['', '', 'Tue', 'Wed'], ['DEPT.', 'Name', '12/1', '12/2'], ['Floor Manager', 'Cey', 'DS', 'E'], ['Cage', 'Jhiana', 'N', 'OFF'], ['Dealer', 'Naj', 'n', 'XX'], ['MGR', 'Geraldine', 'E', '-'], ['DAILY HEAD COUNT', '', '10', '8']], ps, codes, 2026);
+assert.deepEqual(sh.days, ['2026-12-01', '2026-12-02']);
+assert.deepEqual(sh.entries.map((e) => `${e.person.name} ${e.day} ${e.code}`), ['Cey 2026-12-01 DS', 'Cey 2026-12-02 E', 'Jhianna 2026-12-01 N', 'Jhianna 2026-12-02 ', 'Naj 2026-12-01 N', 'Naj 2026-12-02 ']);
+assert.deepEqual(sh.unknownNames, ['Geraldine']); assert.deepEqual(sh.unknownCodes, ['XX']);
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
