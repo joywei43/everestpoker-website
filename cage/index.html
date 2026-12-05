@@ -317,17 +317,19 @@ function vOverview(){
  <div class="card"><table><tr><th>Expenses</th><th class="r">Amount</th></tr>${pl.exp.map(([c,v])=>`<tr><td>${esc(c)}</td><td class="r num">${peso(v)}</td></tr>`).join('')||'<tr><td colspan="2" class="sub">No expenses yet</td></tr>'}
  <tr><td><b>Total expenses</b></td><td class="r num"><b>${peso(pl.expT)}</b></td></tr></table></div></div>
  <div class="card" style="margin-top:12px"><div class="row" style="padding:0"><b>Profit for ${m}</b><span class="big num ${pl.incT-pl.expT<0?'neg':'pos'}">${peso(pl.incT-pl.expT)}</span></div>
- <div class="sub">Rake and BBJ come from MIDORI's daily numbers and the formula. Playing behind is not in the profit until it is settled (this month ${sgn(pl.behind)}).</div></div>`}
+ ${pl.allowPaid?`<div class="sub">Daily allowance: the cost is the Manpower sheet; ${peso(pl.allowPaid)} paid out in cash this month is not counted again. 津貼成本以出勤表計算，本月發放不重複計算。</div>`:''}<div class="sub">Rake and BBJ come from MIDORI's daily numbers and the formula. Playing behind is not in the profit until it is settled (this month ${sgn(pl.behind)}).</div></div>`}
 function monthPL(m){
  const x=midoriMonth(m),inc={},exp={};let behind=0;
  inc['Rake (70% − rent − PAGCOR minimum top-up)']=x.rakeNet;inc['BBJ 21%']=x.bbj21;
+ const allowSheet=!!(S.manpower[m]&&S.manpower[m].allow);let allowPaid=0;
  for(const e of liveEntries()){if(monthOf(e.date)!==m)continue;
+  if(e.pl&&allowSheet&&e.pl.cat==='Staff · Allowance'){allowPaid-=e.pl.v;continue}/* paid out of the daily allowance sheet, already the cost */
   if(e.pl){if(e.pl.v>=0)inc[e.pl.cat]=(inc[e.pl.cat]||0)+e.pl.v;else exp[e.pl.cat]=(exp[e.pl.cat]||0)-e.pl.v}
   if(e.type==='behind')behind+=e.legs.find(g=>g.a==='behind').v}
  {const il=insLive();if(il)for(const [d,x] of Object.entries(il.days)){if(monthOf(d)!==m||d<INS_LINK)continue;if(x.net>=0)inc['Insurance win/loss']=(inc['Insurance win/loss']||0)+x.net;else exp['Insurance win/loss']=(exp['Insurance win/loss']||0)-x.net}}
  const mp=S.manpower[m];if(mp){const t=mpTotals(mp);for(const [k,l] of MP_FIELDS)if(t[k])exp['Manpower · '+l]=t[k]}
  const sum=o=>Object.values(o).reduce((s,v)=>s+v,0);
- return{inc:Object.entries(inc),exp:Object.entries(exp).sort((a,b)=>b[1]-a[1]),incT:sum(inc),expT:sum(exp),behind}}
+ return{inc:Object.entries(inc),exp:Object.entries(exp).sort((a,b)=>b[1]-a[1]),incT:sum(inc),expT:sum(exp),behind,allowPaid}}
 
 /* entry form */
 function seg(name,opts,val){return `<div class="seg" data-field="${name}">${opts.map(([v,l])=>`<button type="button" class="${val===v?'on':''}" data-v="${v}">${l}</button>`).join('')}</div>`}
@@ -1612,14 +1614,16 @@ document.addEventListener('keydown',e=>{const t=e.target.tagName;if(t==='INPUT'|
 const DEFAULT_TIP_SPLIT=[['Dealers',55],['MGM',10],['Consultant',10],['Floor',5],['Supervisor',4],['Admin / cashier',4],['Service',6],['Employee incentive',6]];
 const tipSplit=()=>{const t=settings().tipSplit;return Array.isArray(t)&&t.length?t:DEFAULT_TIP_SPLIT};
 /* ---------- manpower ---------- */
-const MP_FIELDS=[['basic','Basic salary','Basic'],['allowance','Allowance and overtime','Allowance'],['bonus','13th month, benefits and government share','Benefits'],['mgmt','Third-party management fee','Mgmt fee'],['other','Other staff costs (housing, utilities)','Other']];
+const MP_FIELDS=[['basic','Basic salary','Basic'],['allowance','Allowance and overtime','Allowance'],['daily','Daily allowance (per day worked)','Daily'],['bonus','13th month, benefits and government share','Benefits'],['mgmt','Third-party management fee','Mgmt fee'],['other','Other staff costs (housing, utilities)','Other']];
 /* Payroll bills from the manpower agency (SOA): each half-month bill is a cost of its month (P&L), paid or not yet paid. */
 const PB_F=[['basic','Basic salary 基本薪資'],['ndot','ND / holiday / overtime / adjustment 夜班・假日・加班'],['lates','Lates / undertime (taken off) 遲到・早退扣款'],['m13','13th month pay 第13個月薪資'],['sil','Service incentive leave 特休給付'],['gov','Government share: SSS, ECC, PhilHealth, Pag-IBIG 政府保費（雇主）'],['fee','Administrative service fees (10%) 管理服務費'],['wht','Withholding tax 2% (we keep it, pay BIR) 代扣稅']];
 const pbTotal=b=>round2(Number(b.basic||0)+Number(b.ndot||0)-Number(b.lates||0)+Number(b.m13||0)+Number(b.sil||0)+Number(b.gov||0)+Number(b.fee||0));
 const pbNet=b=>round2(pbTotal(b)-Number(b.wht||0));
 function mpTotals(mp){const o={};for(const [k] of MP_FIELDS)o[k]=Number(mp&&mp[k]||0);
  for(const b of (mp&&mp.bills)||[]){o.basic+=Number(b.basic||0)-Number(b.lates||0);o.allowance+=Number(b.ndot||0);o.bonus+=Number(b.m13||0)+Number(b.sil||0)+Number(b.gov||0);o.mgmt+=Number(b.fee||0)}
+ if(mp&&mp.allow)o.daily+=allowTotal(mp.allow);
  for(const k in o)o[k]=round2(o[k]);return o}
+const allowTotal=a=>round2((a.rows||[]).reduce((x,r)=>x+Number(r.days||0),0)*Number(a.rate||0));
 const payrollUnpaid=()=>Object.entries(S.manpower||{}).flatMap(([m,mp])=>((mp&&mp.bills)||[]).map((b,i)=>({m,i,...b,net:pbNet(b)})).filter(b=>!b.paid));
 async function saveMp(m,d){if(MEM){S.manpower[m]=d;render()}else await DB.doc('manpower/'+m).set(d)}
 function vManpower(){const m=S.mpMonth||monthOf(bizDay()),cur=S.manpower[m]||{};const months=Object.keys(S.manpower).sort().reverse(),bills=cur.bills||[],f=S.pbForm||{};
@@ -1637,16 +1641,25 @@ function vManpower(){const m=S.mpMonth||monthOf(bizDay()),cur=S.manpower[m]||{};
   <label>Paid? 是否已付</label><div class="seg">${[['no','Not paid yet 待付'],['out','Paid · bank / owner 已付（銀行・老闆）'],['cf','Paid · cash float 已付（現金流）']].map(([v,l])=>`<button type="button" data-pbst="${v}" class="${(f.st||'no')===v?'on':''}">${l}</button>`).join('')}</div>
   ${f.st&&f.st!=='no'?`<label>Paid on 付款日</label><input type="date" id="pb-pdate" value="${esc(f.pdate||f.payout||bizDay())}">`:''}
   <div class="err" id="pb-err"></div><button class="primary" id="pb-save" style="margin-top:8px"${hasF?'':' disabled'}>Save bill 存檔</button></details></div>
- <div class="grid g2" style="margin-top:12px"><div class="card"><b>Other staff costs · ${m}</b> <span class="sub">Not on a payroll bill (e.g. housing, utilities) 帳單以外的人事成本</span>${MP_FIELDS.map(([k,l])=>`<label>${l}</label><input data-mp="${k}" inputmode="decimal" value="${cur[k]??''}" placeholder="0">`).join('')}
+ ${(()=>{const a=cur.allow,ed=S.alEdit||!a;return `<div class="card" style="max-width:980px;margin-top:12px"><b>Daily allowance 每日津貼 · ${m}</b> <span class="sub">Days worked × rate, from the attendance sheet. This is the month's cost; the Sunday payouts are payments of it. 出勤天數 × 金額 = 當月成本；每週日發放只是付款。</span>
+  ${a&&!S.alEdit?`<table style="margin-top:6px;max-width:520px"><tr><th>Staff</th><th class="r">Days 天數</th><th class="r">Amount</th></tr>${a.rows.map(r=>`<tr><td>${esc(r.name)}</td><td class="r num">${r.days}</td><td class="r num">${peso(r.days*a.rate)}</td></tr>`).join('')}
+   <tr><td><b>Total · ${a.rows.reduce((x,r)=>x+Number(r.days||0),0)} days × ${peso(a.rate)}</b></td><td></td><td class="r num"><b>${peso(allowTotal(a))}</b></td></tr></table><button class="link" id="al-edit">Edit 修改</button>`:''}
+  ${ed?`<div class="grid g2" style="margin-top:6px"><div><label>Rate per day worked 每天金額</label><input id="al-rate" inputmode="decimal" value="${a?a.rate:120}"><label>Days worked, one staff per line: name, days 每行一人：名字, 天數</label><textarea id="al-rows" rows="10" placeholder="Wilmer, 29">${a?a.rows.map(r=>r.name+', '+r.days).join('\n'):''}</textarea><div class="err" id="al-err"></div><button class="primary" id="al-save" style="margin-top:8px">Save 存檔</button>${a?' <button class="link" id="al-cancel">Cancel</button>':''}</div></div>`:''}</div>`})()}
+ <div class="grid g2" style="margin-top:12px"><div class="card"><b>Other staff costs · ${m}</b> <span class="sub">Not on a payroll bill (e.g. housing, utilities) 帳單以外的人事成本</span>${MP_FIELDS.filter(([k])=>k!=='daily').map(([k,l])=>`<label>${l}</label><input data-mp="${k}" inputmode="decimal" value="${cur[k]??''}" placeholder="0">`).join('')}
  <label>Note</label><input id="mp-note" value="${esc(cur.note||'')}" placeholder="Optional"><div class="err" id="mp-err"></div><button class="primary" id="mp-save" style="margin-top:10px">${S.manpower[m]?'Update':'Save'}</button>
  <div class="sub" style="margin-top:6px">Payroll bills plus these go into the monthly profit.</div></div>
  <div class="card"><b>By month (bills + other)</b><table><tr><th>Month</th>${MP_FIELDS.map(([,,sh])=>`<th class="r">${sh}</th>`).join('')}<th class="r">Total</th></tr>
- ${months.map(mm=>{const r=mpTotals(S.manpower[mm]);const t=MP_FIELDS.reduce((s,[k])=>s+Number(r[k]||0),0);return `<tr><td>${mm}</td>${MP_FIELDS.map(([k])=>`<td class="r num">${Number(r[k]||0).toLocaleString('en-US',{maximumFractionDigits:2})}</td>`).join('')}<td class="r num"><b>${t.toLocaleString('en-US',{maximumFractionDigits:2})}</b></td></tr>`}).join('')||'<tr><td colspan="7" class="sub">No months yet</td></tr>'}</table></div></div>`}
+ ${months.map(mm=>{const r=mpTotals(S.manpower[mm]);const t=MP_FIELDS.reduce((s,[k])=>s+Number(r[k]||0),0);return `<tr><td>${mm}</td>${MP_FIELDS.map(([k])=>`<td class="r num">${Number(r[k]||0).toLocaleString('en-US',{maximumFractionDigits:2})}</td>`).join('')}<td class="r num"><b>${t.toLocaleString('en-US',{maximumFractionDigits:2})}</b></td></tr>`}).join('')||'<tr><td colspan="8" class="sub">No months yet</td></tr>'}</table></div></div>`}
 function bindManpower(){const q=$;if(q('mp-month'))q('mp-month').onchange=()=>{S.mpMonth=q('mp-month').value;render()};
  if(q('mp-save'))q('mp-save').onclick=async()=>{const m=q('mp-month').value;if(!m){q('mp-err').textContent='Choose a month.';return}const cur=S.manpower[m]||{};const d={...cur,note:q('mp-note').value.trim(),updatedAt:new Date().toISOString()};let bad=false;
   document.querySelectorAll('[data-mp]').forEach(i=>{const n=num(i.value||0);if(!Number.isFinite(n)||n<0)bad=true;d[i.dataset.mp]=n});if(bad){q('mp-err').textContent='Amounts must be 0 or more.';return}
   try{await saveMp(m,d);flash('Saved '+m)}catch(e){q('mp-err').textContent=errMsg(e)}};
  const keepF=()=>{const f=S.pbForm=S.pbForm||{};if(q('pb-period'))f.period=q('pb-period').value;if(q('pb-agency'))f.agency=q('pb-agency').value;if(q('pb-payout'))f.payout=q('pb-payout').value;if(q('pb-pdate'))f.pdate=q('pb-pdate').value;document.querySelectorAll('[data-pb]').forEach(i=>f[i.dataset.pb]=i.value);return f};
+ if(q('al-edit'))q('al-edit').onclick=()=>{S.alEdit=true;render()};if(q('al-cancel'))q('al-cancel').onclick=()=>{S.alEdit=false;render()};
+ if(q('al-save'))q('al-save').onclick=async()=>{const m=q('mp-month').value,rate=num(q('al-rate').value||0);if(!(rate>0)){q('al-err').textContent='Rate must be more than 0.';return}
+  const rows=[];for(const l of q('al-rows').value.split('\n').map(x=>x.trim()).filter(Boolean)){const i=l.lastIndexOf(','),n=(i>0?l.slice(0,i):'').trim(),d=num(l.slice(i+1));if(!n||!Number.isFinite(d)||d<0){q('al-err').textContent='Bad line: '+l;return}rows.push({name:n,days:d})}
+  if(!rows.length){q('al-err').textContent='Add at least one line.';return}
+  try{const cur=S.manpower[m]||{};await saveMp(m,{...cur,allow:{rate,rows,updatedAt:new Date().toISOString(),by:S.user?S.user.name:''},updatedAt:new Date().toISOString()});S.alEdit=false;flash('Saved daily allowance '+m);render()}catch(e){q('al-err').textContent=errMsg(e)}};
  if(q('pb-det'))q('pb-det').ontoggle=()=>{S.pbOpen=q('pb-det').open};
  document.querySelectorAll('[data-pb]').forEach(i=>i.onchange=()=>{keepF();if(i.dataset.pb!=='wht'&&!S.pbForm.whtSet){const t=pbTotal(S.pbForm);S.pbForm.wht=t?String(round2(t*0.02)):''}if(i.dataset.pb==='wht')S.pbForm.whtSet=true;render()});
  document.querySelectorAll('[data-pbst]').forEach(b=>b.onclick=()=>{keepF().st=b.dataset.pbst;render()});
