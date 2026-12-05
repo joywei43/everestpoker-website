@@ -1,0 +1,296 @@
+// Staffing rules shared by the page and its tests: what each shift needs, who can work it, coverage checks and auto-fill.
+// A day plan: { type, shifts:[{ tpl, start?, end?, tables?, need?:{role:n}, assign:{role:[names]} }], note }
+
+export const DAY_TYPES = [
+  { id: 'regular', name: 'Regular' },
+  { id: 'busy', name: 'Busy (foreign players / event)' },
+  { id: 'tournament', name: 'Tournament' },
+  { id: 'closed', name: 'Closed' },
+];
+export const DEFAULT_ROLES = [
+  { id: 'floor', name: 'Floor' },
+  { id: 'dealer', name: 'Dealer' },
+  { id: 'service', name: 'Service (FnB)' },
+  { id: 'reception', name: 'Admin / Receptionist' },
+  { id: 'cage', name: 'Cage' },
+];
+// hourlyMin: while any dealer is on, at least this many of each role should be working (checked hour by hour).
+export const DEFAULT_SETTINGS = { roles: DEFAULT_ROLES, dealerExtra: 1, maxDaysInRow: 6, maxWeekHours: 48, hourlyMin: { floor: 1, reception: 1, cage: 1, service: 1 } };
+// Dealers: tables + 1 (2 dealers run 1 table, 3 dealers run 2 tables). Tournament days have a day shift and a night shift.
+export const DEFAULT_TEMPLATES = [
+  { id: 'NIGHT', name: 'Night', start: '18:00', end: '02:00', tablesBy: { regular: 2, busy: 3, tournament: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } },
+  { id: 'TDAY', name: 'Tournament day', start: '13:00', end: '21:00', tablesBy: { tournament: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } },
+];
+
+// Everest's shift codes (from the Excel schedule): each is a time slot; who works is set per person per day.
+export const SHIFT_CODES = [
+  { id: 'A', name: 'A', start: '13:00', end: '21:00', open: true },
+  { id: 'B', name: 'B', start: '15:00', end: '23:00', open: true },
+  { id: 'E', name: 'E', start: '17:00', end: '01:00', open: true },
+  { id: 'DS', name: 'DS', start: '18:00', end: '02:00', open: true },
+  { id: 'M', name: 'M', start: '19:00', end: '03:00', open: true },
+  { id: 'N', name: 'N', start: '20:00', end: '04:00', open: true },
+];
+export const settingsOf = (s) => ({ ...DEFAULT_SETTINGS, ...(s || {}), roles: (s && Array.isArray(s.roles) && s.roles.length ? s.roles : DEFAULT_ROLES) });
+export const lc = (s) => String(s || '').trim().toLowerCase();
+export const toMin = (t) => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
+export const hoursOf = (start, end) => { const a = toMin(start), b = toMin(end); if (a == null || b == null) return 0; return ((b - a + 1440) % 1440 || 1440) / 60; };
+export const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+export const weekday = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
+export const mondayOf = (d) => addDays(d, -((weekday(d) + 6) % 7));
+export const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+// A shift's times, tables and needs, with the template filled in.
+export function shiftInfo(shift, templates, settings, dayType = 'regular') {
+  const S = settingsOf(settings), t = (templates || []).find((x) => x.id === shift.tpl) || {};
+  const start = shift.start || t.start || '18:00', end = shift.end || t.end || '02:00';
+  const tables = shift.tables != null ? +shift.tables : +(t.tablesBy && t.tablesBy[dayType] != null ? t.tablesBy[dayType] : t.tables || 0);
+  const need = {};
+  for (const r of S.roles) need[r.id] = 0;
+  Object.assign(need, t.need || {});
+  if (!(t.need && t.need.dealer != null)) need.dealer = tables > 0 ? tables + (+S.dealerExtra || 0) : 0;
+  const open = !!t.open; // a time-slot code (E, N, DS…): no fixed headcount, coverage is checked hour by hour
+  if (open && !shift.need) for (const k of Object.keys(need)) need[k] = 0;
+  if (shift.need) for (const [k, v] of Object.entries(shift.need)) if (v !== '' && v != null) need[k] = Math.max(0, +v || 0);
+  // Mins and ends in minutes from the business day start (10:00), so 02:00 sorts after 18:00.
+  const rel = (m) => (m - 600 + 1440) % 1440;
+  const a = rel(toMin(start)), b = a + hoursOf(start, end) * 60;
+  return { name: shift.name || t.name || shift.tpl || 'Shift', code: shift.tpl, start, end, tables, need, open, tbc: !!t.tbc, hours: hoursOf(start, end), from: a, to: b };
+}
+
+// Templates that run on a day type, as a fresh plan.
+export function newPlan(dayType, templates) {
+  if (dayType === 'closed') return { type: 'closed', shifts: [] };
+  const shifts = (templates || []).filter((t) => !t.open).filter((t) => t.tablesBy ? t.tablesBy[dayType] != null : (t.dayTypes || ['regular', 'busy', 'tournament']).includes(dayType))
+    .sort((a, b) => (toMin(a.start) - 600 + 1440) % 1440 - (toMin(b.start) - 600 + 1440) % 1440) // in time order from 10:00
+    .map((t) => ({ tpl: t.id, assign: {} }));
+  return { type: dayType, shifts };
+}
+
+const findPerson = (people, name) => (people || []).find((p) => lc(p.name) === lc(name));
+export const canDo = (p, role) => !!p && Array.isArray(p.roles) && p.roles.includes(role);
+
+// Why someone cannot (block) or should not (warn) work a day.
+export function availability(p, day, leaves) {
+  if (!p) return { block: 'Not in the staff list' };
+  if (p.status === 'inactive') return { block: 'Inactive' };
+  const l = (leaves || []).filter((x) => lc(x.name) === lc(p.name) && x.from <= day && x.to >= day && x.status !== 'rejected');
+  if (l.some((x) => x.status === 'approved')) return { block: 'On leave' };
+  if (Array.isArray(p.fixedOff) && p.fixedOff.includes(weekday(day))) return { warn: 'Usual day off (' + WD[weekday(day)] + ')' };
+  if (l.length) return { warn: 'Leave requested (pending)' };
+  return {};
+}
+
+// Who works which shifts on a day: name (lower) → [{shift index, role, from, to, hours}]
+export function workMap(plan, templates, settings) {
+  const m = new Map();
+  if (!plan || plan.type === 'closed') return m;
+  (plan.shifts || []).forEach((s, i) => {
+    const info = shiftInfo(s, templates, settings, plan.type);
+    for (const [role, names] of Object.entries(s.assign || {})) for (const n of names || []) {
+      const k = lc(n); if (!k) continue;
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push({ i, role, from: info.from, to: info.to, hours: info.hours, name: n });
+    }
+  });
+  return m;
+}
+// Hours a person works on a day: overlapping shifts count once.
+export function dayHours(slots) {
+  const iv = slots.map((s) => [s.from, s.to]).sort((a, b) => a[0] - b[0]); let total = 0, cur = null;
+  for (const [a, b] of iv) { if (!cur || a > cur[1]) { if (cur) total += cur[1] - cur[0]; cur = [a, b]; } else cur[1] = Math.max(cur[1], b); }
+  if (cur) total += cur[1] - cur[0];
+  return total / 60;
+}
+
+// Problems on one day: short / over staffed, wrong skill, on leave, double booked.
+export function checkDay(day, plan, ctx) {
+  const { templates, settings, people, leaves } = ctx, S = settingsOf(settings), out = [];
+  if (!plan || plan.type === 'closed') return out;
+  const roleName = (id) => (S.roles.find((r) => r.id === id) || { name: id }).name;
+  (plan.shifts || []).forEach((s, i) => {
+    const info = shiftInfo(s, templates, settings, plan.type);
+    for (const [role, n] of Object.entries(info.need)) {
+      if (info.open) break;
+      const have = ((s.assign || {})[role] || []).filter(Boolean).length;
+      if (have < n) out.push({ level: 'error', shift: i, role, text: `${info.name}: ${roleName(role)} short ${n - have} (${have}/${n})` });
+      else if (have > n) out.push({ level: 'warn', shift: i, role, text: `${info.name}: ${roleName(role)} over by ${have - n} (${have}/${n})` });
+    }
+    for (const [role, names] of Object.entries(s.assign || {})) for (const name of names || []) {
+      const p = findPerson(people, name), a = availability(p, day, leaves);
+      if (a.block) out.push({ level: 'error', shift: i, role, name, text: `${name}: ${a.block}` });
+      else if (a.warn) out.push({ level: 'warn', shift: i, role, name, text: `${name}: ${a.warn}` });
+      if (p && !canDo(p, role)) out.push({ level: 'warn', shift: i, role, name, text: `${name} is not marked as ${roleName(role)}` });
+    }
+  });
+  for (const g of hourGaps(plan, ctx)) out.push({ level: 'error', role: g.role, hour: true, text: `No ${roleName(g.role)} ${g.label}` });
+  for (const [, slots] of workMap(plan, templates, settings)) {
+    for (let a = 0; a < slots.length; a++) for (let b = a + 1; b < slots.length; b++) {
+      const x = slots[a], y = slots[b];
+      if (x.i === y.i) out.push({ level: 'error', name: x.name, text: `${x.name} is in ${shiftInfo(plan.shifts[x.i], templates, settings, plan.type).name} twice (${roleName(x.role)} + ${roleName(y.role)})` });
+      else if (x.from < y.to && y.from < x.to) out.push({ level: 'warn', name: x.name, text: `${x.name} works two shifts that overlap` });
+    }
+  }
+  return out;
+}
+
+// Per-person totals over a run of days (plans keyed by day), with long streaks and too many hours flagged.
+export function personTotals(days, plans, ctx, before = {}) {
+  const { templates, settings, people } = ctx, S = settingsOf(settings), res = new Map();
+  for (const p of people || []) res.set(lc(p.name), { name: p.name, days: 0, hours: 0, byRole: {}, streak: 0, maxStreak: 0, worked: [] });
+  // Days worked just before the range count toward the streak.
+  const prev = Object.keys(before).sort();
+  for (const p of res.values()) { let s = 0; for (let k = prev.length - 1; k >= 0; k--) { if (workMap(before[prev[k]], templates, settings).has(lc(p.name))) s++; else break; } p.streak = s; p.maxStreak = s; }
+  for (const d of days) {
+    const wm = workMap(plans[d], templates, settings);
+    for (const p of res.values()) {
+      const slots = wm.get(lc(p.name));
+      if (slots) { p.days++; p.hours += dayHours(slots); p.worked.push(d); for (const s of slots) p.byRole[s.role] = (p.byRole[s.role] || 0) + 1; p.streak++; p.maxStreak = Math.max(p.maxStreak, p.streak); }
+      else p.streak = 0;
+    }
+  }
+  for (const p of res.values()) {
+    p.hours = Math.round(p.hours * 10) / 10; p.warn = [];
+    if (p.maxStreak > S.maxDaysInRow) p.warn.push(`${p.maxStreak} days in a row (max ${S.maxDaysInRow})`);
+    if (days.length <= 7 && p.hours > S.maxWeekHours) p.warn.push(`${p.hours} h this week (max ${S.maxWeekHours})`);
+  }
+  return [...res.values()];
+}
+
+// Fill the empty places on each day with available people who have the skill, spreading the work evenly.
+// Keeps everything already assigned. Returns { plans, unfilled:[{day, text}] }.
+export function autoFill(days, plans, ctx, before = {}) {
+  const { templates, settings, people, leaves } = ctx, S = settingsOf(settings);
+  const out = JSON.parse(JSON.stringify(plans)), unfilled = [];
+  const active = (people || []).filter((p) => p.status !== 'inactive');
+  const load = new Map(active.map((p) => [lc(p.name), 0]));
+  const streak = new Map(active.map((p) => [lc(p.name), 0]));
+  const prev = Object.keys(before).sort();
+  for (const p of active) { let s = 0; for (let k = prev.length - 1; k >= 0; k--) { if (workMap(before[prev[k]], templates, settings).has(lc(p.name))) s++; else break; } streak.set(lc(p.name), s); }
+  for (const d of days) for (const [k, slots] of workMap(out[d], templates, settings)) if (load.has(k)) load.set(k, load.get(k) + dayHours(slots));
+  for (const d of days) {
+    const plan = out[d];
+    if (!plan || plan.type === 'closed') { for (const p of active) streak.set(lc(p.name), 0); continue; }
+    // Scarce roles first (fewest people can do them), then the shifts in time order.
+    const order = [];
+    plan.shifts.forEach((s, i) => { const info = shiftInfo(s, templates, settings, plan.type); for (const [role, n] of Object.entries(info.need)) if (n > 0) order.push({ i, role, n, info }); });
+    const skilled = (role) => active.filter((p) => canDo(p, role)).length;
+    order.sort((a, b) => skilled(a.role) - skilled(b.role) || a.info.from - b.info.from);
+    for (const { i, role, n, info } of order) {
+      const s = plan.shifts[i]; s.assign = s.assign || {}; const list = (s.assign[role] = (s.assign[role] || []).filter(Boolean));
+      while (list.length < n) {
+        const wm = workMap(plan, templates, settings);
+        const cands = active.filter((p) => {
+          if (!canDo(p, role)) return false;
+          const a = availability(p, d, leaves); if (a.block || a.warn) return false;
+          if ((wm.get(lc(p.name)) || []).some((x) => x.i === i || (x.from < info.to && info.from < x.to))) return false;
+          if (!wm.has(lc(p.name)) && streak.get(lc(p.name)) >= S.maxDaysInRow) return false;
+          return true;
+        });
+        if (!cands.length) { unfilled.push({ day: d, text: `${info.name}: ${(S.roles.find((r) => r.id === role) || { name: role }).name} short ${n - list.length}` }); break; }
+        cands.sort((a, b) => (a.roles[0] === role ? 0 : 1) - (b.roles[0] === role ? 0 : 1) || load.get(lc(a.name)) - load.get(lc(b.name)) || a.roles.length - b.roles.length || a.name.localeCompare(b.name));
+        const pick = cands[0]; list.push(pick.name); load.set(lc(pick.name), load.get(lc(pick.name)) + info.hours);
+      }
+    }
+    const wm = workMap(plan, templates, settings);
+    for (const p of active) streak.set(lc(p.name), wm.has(lc(p.name)) ? streak.get(lc(p.name)) + 1 : 0);
+  }
+  return { plans: out, unfilled };
+}
+
+// Suggested tables for a shift from history: the busiest average hour inside the shift, rounded.
+export function suggestTables(byWeekdayRow, startHour, info) {
+  if (!Array.isArray(byWeekdayRow)) return null;
+  const a = Math.floor(info.from / 60), b = Math.ceil(info.to / 60); let max = 0;
+  for (let h = a; h < Math.min(b, 24); h++) max = Math.max(max, byWeekdayRow[h] || 0);
+  return Math.round(max);
+}
+
+// ---------- Hour by hour ----------
+export const hourLabel = (rel) => String((Math.floor(rel / 60) + 10) % 24).padStart(2, '0') + ':' + String(rel % 60).padStart(2, '0'); // minutes after 10:00 → clock
+// Everyone's bars for a day: [{name, role, code, from, to, start, end}] sorted by role order then start.
+export function timeline(plan, ctx) {
+  const { templates, settings } = ctx, S = settingsOf(settings), out = [];
+  if (!plan || plan.type === 'closed') return out;
+  (plan.shifts || []).forEach((s) => {
+    const info = shiftInfo(s, templates, settings, plan.type);
+    for (const [role, names] of Object.entries(s.assign || {})) for (const n of names || []) if (n) out.push({ name: n, role, code: info.code, label: info.open ? info.code : info.name, from: info.from, to: info.to, start: info.start, end: info.end, tbc: info.tbc });
+  });
+  const order = (r) => { const i = S.roles.findIndex((x) => x.id === r); return i < 0 ? 99 : i; };
+  return out.sort((a, b) => order(a.role) - order(b.role) || a.from - b.from || a.name.localeCompare(b.name));
+}
+// People of each role working in each hour (index 0 = 10:00–11:00). A person counts in an hour they work any part of.
+export function coverage(plan, ctx) {
+  const S = settingsOf(ctx.settings), cov = {};
+  for (const r of S.roles) cov[r.id] = Array.from({ length: 24 }, () => []);
+  for (const b of timeline(plan, ctx)) for (let h = 0; h < 24; h++) if (b.from < (h + 1) * 60 && b.to > h * 60) { (cov[b.role] = cov[b.role] || Array.from({ length: 24 }, () => []))[h].push(b.name); }
+  return cov;
+}
+// Hours when dealers are working but a role is below its hourly minimum, merged into ranges.
+export function hourGaps(plan, ctx) {
+  const S = settingsOf(ctx.settings), min = S.hourlyMin || {}, cov = coverage(plan, ctx), out = [];
+  if (!cov.dealer) return out;
+  for (const [role, n] of Object.entries(min)) {
+    if (!(n > 0) || !cov[role]) continue;
+    let start = null;
+    for (let h = 0; h <= 24; h++) {
+      const gap = h < 24 && cov.dealer[h].length > 0 && cov[role][h].length < n;
+      if (gap && start == null) start = h;
+      if (!gap && start != null) { out.push({ role, from: start, to: h, label: `${hourLabel(start * 60)}–${hourLabel(h * 60)}` }); start = null; }
+    }
+  }
+  return out;
+}
+// Put a person on one shift code for a day (or off with ''), as their main role. Returns the new plan.
+export function setPersonShift(plan, person, code, templates) {
+  const p = JSON.parse(JSON.stringify(plan || { type: 'regular', shifts: [] })), k = lc(person.name), role = (person.roles || [])[0] || 'floor';
+  for (const s of p.shifts || []) for (const r of Object.keys(s.assign || {})) s.assign[r] = (s.assign[r] || []).filter((n) => lc(n) !== k);
+  p.shifts = (p.shifts || []).filter((s) => !((templates || []).find((t) => t.id === s.tpl) || {}).open || Object.values(s.assign || {}).some((l) => l.length) || s.tpl === code);
+  if (code) {
+    let s = p.shifts.find((x) => x.tpl === code);
+    if (!s) { s = { tpl: code, assign: {} }; p.shifts.push(s); }
+    s.assign[role] = [...(s.assign[role] || []), person.name];
+  }
+  return p;
+}
+// A person's shift code on a day ('' = off).
+export function personCode(plan, name) {
+  for (const s of (plan && plan.shifts) || []) for (const l of Object.values(s.assign || {})) if ((l || []).some((n) => lc(n) === lc(name))) return s.tpl;
+  return '';
+}
+
+// ---------- Excel / Google Sheets paste ----------
+// Header row: the first row with two or more dates (12/1, 2026-12-01, Dec 1…). Each later row: the cell that names a person
+// (name or alias) and one shift code per date column. Codes that are not shifts (OFF, -, empty…) mean off.
+// A main role guessed from the DEPT column of the Excel schedule.
+export function roleFromDept(dept) {
+  const d = String(dept || '');
+  if (/dealer/i.test(d)) return ['dealer'];
+  if (/cage|cashier/i.test(d)) return ['cage'];
+  if (/service|fnb|f&b/i.test(d)) return ['service'];
+  if (/admin|recep/i.test(d)) return ['reception', 'floor'];
+  if (/floor|mgr|manager|sup/i.test(d)) return ['floor'];
+  return ['floor'];
+}
+export function parseSheet(rows, people, templates, year) {
+  const dateOf = (v) => { const s = String(v || '').trim(); let m;
+    if ((m = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
+    if ((m = s.match(/^(\d{1,2})[/.](\d{1,2})$/))) return `${year}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    return null; };
+  rows = rows.filter((r) => r.some((c) => String(c).trim()));
+  const hi = rows.findIndex((r) => r.filter(dateOf).length >= 2);
+  if (hi < 0) throw new Error('No dates found. Copy the table with its date row (e.g. 12/1, 12/2 …).');
+  const cols = rows[hi].map(dateOf), days = cols.filter(Boolean);
+  const names = new Map(); for (const p of people) for (const n of [p.name, ...(p.aliases || [])]) if (n) names.set(lc(n), p);
+  const codes = new Map((templates || []).map((t) => [lc(t.id), t.id]));
+  const entries = [], unknownNames = [], unknownRows = [], unknownCodes = new Set();
+  for (const r of rows.slice(hi + 1)) {
+    const ci = r.findIndex((c, i) => !cols[i] && names.has(lc(c)));
+    if (ci < 0) { const label = r.filter((c, i) => !cols[i] && String(c).trim()).pop(); if (label && !/count|total/i.test(label)) { unknownNames.push(String(label).trim()); const li = r.findIndex((c, i) => !cols[i] && String(c).trim() === String(label).trim()); const dept = li > 0 ? String(r[li - 1] || '').trim() : ''; unknownRows.push({ name: String(label).trim(), dept, codes: cols.map((d, i) => d ? [d, codes.get(lc(String(r[i] == null ? '' : r[i]).trim())) || ''] : null).filter(Boolean) }); } continue; }
+    const p = names.get(lc(r[ci]));
+    cols.forEach((d, i) => { if (!d) return; const v = String(r[i] == null ? '' : r[i]).trim(), code = codes.get(lc(v)) || '';
+      if (v && !code && !/^(off|-|–|—|x|休|rd|leave)$/i.test(v)) unknownCodes.add(v);
+      entries.push({ person: p, day: d, code }); });
+  }
+  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes] };
+}

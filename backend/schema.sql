@@ -261,3 +261,6 @@ CREATE TABLE IF NOT EXISTS ppm_holds(waiting_id INTEGER PRIMARY KEY, member_id I
 CREATE INDEX IF NOT EXISTS ppm_holds_member ON ppm_holds(member_id,release_entry);
 -- Cage buy-ins / cash-outs already applied to PPM (so a retried request is not applied twice). Kept 7 days.
 CREATE TABLE IF NOT EXISTS ppm_events(key TEXT PRIMARY KEY, at INTEGER NOT NULL, result TEXT NOT NULL DEFAULT '');
+
+-- Staffing (manpower): staff directory, shift templates, day plans, attendance, leave and settings, as JSON documents by kind.
+CREATE TABLE IF NOT EXISTS staffing_docs(kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY(kind,id));
