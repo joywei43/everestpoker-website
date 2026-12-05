@@ -1,0 +1,437 @@
+// Staffing page app. Loaded by index.html (live API) and demo.html (test data in this browser only).
+import * as C from './core.js';
+const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
+const TOKEN_KEY = 'ppm-session';
+const root = document.getElementById('root');
+let token = sessionStorage.getItem(TOKEN_KEY) || '';
+let me = '', role = 'staff';
+const isManager = () => role === 'admin' || role === 'master';
+const readOnly = () => role === 'senior';
+
+// ---------- helpers ----------
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const manilaNow = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map((x) => [x.type, x.value])); return { day: `${p.year}-${p.month}-${p.day}`, hour: +p.hour % 24, time: `${String(+p.hour % 24).padStart(2, '0')}:${p.minute}` }; };
+const bizToday = () => { const n = manilaNow(); return n.hour < 10 ? C.addDays(n.day, -1) : n.day; };
+const fmtDay = (d) => `${C.WD[C.weekday(d)]} ${+d.slice(8)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(5, 7) - 1]}`;
+const range = (from, to) => { const out = []; for (let d = from; d <= to; d = C.addDays(d, 1)) out.push(d); return out; };
+const slug = (s) => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'x' + Date.now().toString(36);
+const typeChip = (t) => ({ regular: '<span class="chip">Regular</span>', busy: '<span class="chip amber">Busy</span>', tournament: '<span class="chip blue">Tournament</span>', closed: '<span class="chip dark">Closed</span>' }[t] || '');
+const clone = (x) => JSON.parse(JSON.stringify(x));
+function toast(text, kind = 'ok') { const d = document.createElement('div'); d.className = `msg ${kind} toast`; d.textContent = text; document.body.appendChild(d); setTimeout(() => d.remove(), kind === 'err' ? 6000 : 2600); }
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
+  let data = {}; try { data = await res.json(); } catch (e) {}
+  if (res.status === 401) { token = ''; sessionStorage.removeItem(TOKEN_KEY); render(); throw new Error('Please sign in again.'); }
+  if (!res.ok) throw new Error(data.error || 'Request failed (' + res.status + ')');
+  return data;
+}
+const save = (kind, id, data, ifVersion) => api('/staffing/doc', 'POST', { kind, id, op: data ? 'set' : 'delete', ...(data ? { data } : {}), ...(ifVersion != null ? { ifVersion } : {}) });
+
+// ---------- data ----------
+let D = null; // { settings, people, templates, days:{day:plan}, attend:{day:doc}, leaves, tipRoster, from, to }
+async function load(from, to) {
+  const r = await api('/staffing?' + new URLSearchParams({ from, to }));
+  me = r.me || me; role = r.role || role;
+  D = { from, to, settings: C.settingsOf(r.settings), rawSettings: r.settings, people: r.people.sort((a, b) => a.name.localeCompare(b.name)), templates: r.templates,
+    days: Object.fromEntries(r.days.map((x) => [x.id, x])), attend: Object.fromEntries(r.attend.map((x) => [x.id, x])), leaves: r.leaves, tipRoster: r.tipRoster || [] };
+  return D;
+}
+const ctx = () => ({ templates: D.templates, settings: D.settings, people: D.people, leaves: D.leaves });
+const roleName = (id) => (D.settings.roles.find((r) => r.id === id) || { name: id }).name;
+const tplName = (id) => (D.templates.find((t) => t.id === id) || { name: id }).name;
+const planOf = (d) => D.days[d] ? D.days[d] : C.newPlan('regular', D.templates);
+const activePeople = () => D.people.filter((p) => p.status !== 'inactive');
+
+// ---------- shell ----------
+const TABS = [['today', 'Today'], ['planner', 'Planner'], ['staff', 'Staff'], ['shifts', 'Shifts & rules'], ['leave', 'Leave'], ['reports', 'Reports']];
+const hashParts = () => { const [p, q] = location.hash.replace(/^#\/?/, '').split('?'); return { page: TABS.some(([k]) => k === p) ? p : 'today', q: new URLSearchParams(q || '') }; };
+let dirty = {}; // planner edits not saved yet: day → plan
+window.addEventListener('beforeunload', (e) => { if (Object.keys(dirty).length) { e.preventDefault(); e.returnValue = ''; } });
+window.addEventListener('hashchange', () => { if (Object.keys(dirty).length && !location.hash.startsWith('#/planner') && !confirm('You have plan changes that are not saved. Leave without saving?')) { history.back(); return; } if (!location.hash.startsWith('#/planner')) dirty = {}; render(); });
+
+function render() {
+  if (!token) return renderLogin();
+  const { page } = hashParts();
+  root.innerHTML = `<header class="top"><b class="brand">EVEREST</b><span>Staffing</span>
+    <span class="who"><a href="../admin/">Admin console</a><span>${esc(me)} · ${isManager() ? 'Manager' : readOnly() ? 'Read only' : 'Staff'}</span><button class="btn sm" id="out">Sign out</button></span></header>
+    <nav class="tabs" aria-label="Staffing">${TABS.map(([k, n]) => `<a href="#/${k}" ${k === page ? 'aria-current="page"' : ''}>${n}</a>`).join('')}</nav>
+    <main id="view"><p class="muted">Loading…</p></main>`;
+  document.getElementById('out').onclick = async () => { try { await api('/logout', 'POST', {}); } catch (e) {} token = ''; sessionStorage.removeItem(TOKEN_KEY); render(); };
+  const view = document.getElementById('view');
+  ({ today: vToday, planner: vPlanner, staff: vStaff, shifts: vShifts, leave: vLeave, reports: vReports })[page](view).catch((e) => { view.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; });
+}
+function renderLogin() {
+  root.innerHTML = `<div class="card login"><div style="background:#121212;border-radius:12px;padding:16px;text-align:center;margin-bottom:16px"><b style="color:#d9b25e;letter-spacing:.14em">EVEREST POKER ROOM</b></div><h1>Staffing</h1><p class="sub">Sign in with your Admin account</p>
+    <form id="lf" style="margin-top:14px;display:flex;flex-direction:column;gap:12px"><label class="f">Username<input type="text" id="un" autocomplete="username" required maxlength="60" autocapitalize="off"></label>
+    <label class="f">Password<input type="password" id="pw" autocomplete="current-password" required maxlength="200"></label><button class="btn primary">Sign in</button><div id="lm"></div></form></div>`;
+  document.getElementById('lf').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(API + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: document.getElementById('un').value.trim(), password: document.getElementById('pw').value }) });
+      const d = await res.json(); if (!res.ok) throw new Error(d.error || 'Sign in failed');
+      if (d.role === 'dealer') throw new Error('Dealer accounts can only use the insurance app.');
+      token = d.token; me = d.user; role = d.role; sessionStorage.setItem(TOKEN_KEY, token); render();
+    } catch (err) { document.getElementById('lm').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
+  };
+}
+const setupBanner = () => (!D.templates.length || !D.people.length) && isManager() ? `<div class="card note"><h2>Set up the staffing system</h2><p class="sub">${!D.people.length ? 'Add the staff (Staff tab → <b>Import from tip roster</b> brings in everyone from the cage tip list). ' : ''}${!D.templates.length ? 'Create the shifts (Shifts &amp; rules tab → <b>Add the standard shifts</b>: Night 18:00–02:00, Tournament day 13:00–21:00 and Closing help 01:00–03:00).' : ''}</p></div>` : '';
+
+// ---------- Today ----------
+async function vToday(view) {
+  const day = hashParts().q.get('d') || bizToday();
+  await load(C.addDays(day, -1), C.addDays(day, 1));
+  const saved = !!D.days[day], plan = planOf(day), att = (D.attend[day] && D.attend[day].marks) || {}, issues = C.checkDay(day, plan, ctx());
+  const wm = C.workMap(plan, D.templates, D.settings);
+  const onLeave = D.leaves.filter((l) => l.status === 'approved' && l.from <= day && l.to >= day);
+  const offToday = activePeople().filter((p) => !wm.has(C.lc(p.name)));
+  const shortages = issues.filter((x) => x.level === 'error' && /short/.test(x.text));
+  const absent = Object.entries(att).filter(([, m]) => m.status === 'absent').map(([n]) => n);
+  const free = (roleId, info) => activePeople().filter((p) => C.canDo(p, roleId) && !C.availability(p, day, D.leaves).block && !(wm.get(C.lc(p.name)) || []).some((x) => x.from < info.to && info.from < x.to));
+  const canMark = !readOnly();
+  view.innerHTML = `${setupBanner()}
+    <div class="row between"><div><h1>Today · ${fmtDay(day)} ${typeChip(plan.type)}</h1><p class="sub">Business day ${day} (10:00 → 10:00). ${saved ? '' : '<b>No plan saved for this day</b> — showing the standard shifts with nobody assigned.'}</p></div>
+    <div class="row noprint"><button class="btn sm" id="prev">‹ Prev</button><input type="date" id="dd" value="${day}"><button class="btn sm" id="next">Next ›</button>${isManager() ? `<a class="btn sm" href="#/planner?w=${C.mondayOf(day)}">Edit in planner</a>` : ''}</div></div>
+    <div class="grid">
+      <div class="tile"><div class="k">Working today</div><div class="v">${wm.size}</div></div>
+      ${(() => { const gaps = shortages.reduce((a, x) => a + (+(x.text.match(/short (\d+)/) || [0, 0])[1]), 0) + absent.filter((n) => wm.has(C.lc(n))).length; return `<div class="tile"><div class="k">Gaps (missing + absent)</div><div class="v" style="color:${gaps ? 'var(--red)' : 'var(--green)'}">${gaps}</div></div>`; })()}
+      <div class="tile"><div class="k">Absent</div><div class="v">${absent.length}</div></div>
+      <div class="tile"><div class="k">On leave</div><div class="v">${onLeave.length}</div></div>
+    </div>
+    ${plan.type === 'closed' ? '<div class="card"><h2>Closed</h2><p class="sub">No shifts today.</p></div>' : plan.shifts.map((s, i) => {
+      const info = C.shiftInfo(s, D.templates, D.settings, plan.type);
+      return `<section class="card today-shift"><div class="row between"><h2>${esc(info.name)} · ${info.start}–${info.end}</h2><span class="muted">${info.tables} table${info.tables === 1 ? '' : 's'} · ${info.hours} h</span></div>
+        ${Object.entries(info.need).filter(([r, n]) => n > 0 || ((s.assign || {})[r] || []).length).map(([r, n]) => {
+          const names = ((s.assign || {})[r] || []).filter(Boolean), slots = [];
+          for (let k = 0; k < Math.max(n, names.length); k++) slots.push(names[k] || null);
+          return slots.map((nm) => {
+            if (!nm) { const f = free(r, info).map((p) => p.name); return `<div class="slot missing"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">Missing</span></span><span class="small muted">${f.length ? 'Free and able: ' + f.map(esc).join(', ') : 'Nobody free with this skill'}</span></div>`; }
+            const m = att[nm] || {}, st = m.status || '';
+            return `<div class="slot"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">${esc(nm)}</span>${m.in ? ` <span class="small muted">in ${esc(m.in)}</span>` : ''}${m.status === 'absent' && free(r, info).length ? ` <span class="small muted">· free to call in: ${free(r, info).map((p) => esc(p.name)).join(', ')}</span>` : ''}</span>
+              ${canMark ? `<span class="seg" role="group" aria-label="Attendance for ${esc(nm)}"><button class="p" data-mark="present" data-n="${esc(nm)}" aria-pressed="${st === 'present'}">Present</button><button class="l" data-mark="late" data-n="${esc(nm)}" aria-pressed="${st === 'late'}">Late</button><button class="a" data-mark="absent" data-n="${esc(nm)}" aria-pressed="${st === 'absent'}">Absent</button></span>` : `<span class="chip">${esc(st || '—')}</span>`}</div>`;
+          }).join('');
+        }).join('')}</section>`;
+    }).join('')}
+    ${issues.length ? `<section class="card"><h2>Check</h2><div class="issues">${issues.map((x) => `<div class="${x.level === 'error' ? 'e' : 'w'}">• ${esc(x.text)}</div>`).join('')}</div></section>` : ''}
+    <section class="card"><h2>Not working today</h2><p class="sub">${offToday.length ? offToday.map((p) => { const a = C.availability(p, day, D.leaves); return `<span class="chip ${a.block ? 'red' : ''}">${esc(p.name)}${a.block ? ' · ' + esc(a.block) : ''}</span>`; }).join(' ') : 'Everyone is working.'}</p>
+    <p class="small muted">Attendance is saved straight away. Someone marked Absent is taken off the day for shared tips in the cage.</p></section>`;
+  const go = (d) => { location.hash = '#/today?d=' + d; };
+  document.getElementById('prev').onclick = () => go(C.addDays(day, -1));
+  document.getElementById('next').onclick = () => go(C.addDays(day, 1));
+  document.getElementById('dd').onchange = (e) => e.target.value && go(e.target.value);
+  view.querySelectorAll('[data-mark]').forEach((b) => b.onclick = async () => {
+    const n = b.dataset.n, st = b.dataset.mark, cur = D.attend[day], marks = { ...((cur && cur.marks) || {}) };
+    if (marks[n] && marks[n].status === st) delete marks[n];
+    else marks[n] = { status: st, ...(st !== 'absent' && day === bizToday() ? { in: manilaNow().time } : {}) };
+    try { await save('attend', day, { marks }, cur ? cur._v : 0); vToday(view); } catch (e) { toast(e.message, 'err'); vToday(view); }
+  });
+}
+
+// ---------- Planner ----------
+function personSelect(day, plan, i, roleId, current) {
+  const info = C.shiftInfo(plan.shifts[i], D.templates, D.settings, plan.type), wm = C.workMap(plan, D.templates, D.settings);
+  const groups = { ok: [], warn: [], no: [] };
+  for (const p of D.people) {
+    if (p.status === 'inactive' && C.lc(p.name) !== C.lc(current)) continue;
+    const a = C.availability(p, day, D.leaves), mine = (wm.get(C.lc(p.name)) || []).filter((x) => !(x.i === i && x.role === roleId && C.lc(p.name) === C.lc(current)));
+    const clash = mine.some((x) => x.i === i) ? 'already in this shift' : mine.some((x) => x.from < info.to && info.from < x.to) ? 'in an overlapping shift' : '';
+    const skill = C.canDo(p, roleId), why = [!skill && 'not ' + roleName(roleId), a.block, a.warn, clash].filter(Boolean).join(', ');
+    const o = `<option value="${esc(p.name)}" ${C.lc(p.name) === C.lc(current) ? 'selected' : ''}>${esc(p.name)}${why ? ' — ' + esc(why) : ''}</option>`;
+    (a.block || !skill ? groups.no : a.warn || clash ? groups.warn : groups.ok).push(o);
+  }
+  return `<option value="">— empty —</option>${groups.ok.join('')}${groups.warn.length ? `<optgroup label="Check first">${groups.warn.join('')}</optgroup>` : ''}${groups.no.length ? `<optgroup label="Not suitable">${groups.no.join('')}</optgroup>` : ''}`;
+}
+async function vPlanner(view) {
+  const q = hashParts().q, mon = C.mondayOf(q.get('w') || bizToday()), days = range(mon, C.addDays(mon, 6));
+  if (!D || D.from !== C.addDays(mon, -7) || !Object.keys(dirty).length) { await load(C.addDays(mon, -7), C.addDays(mon, 6)); }
+  const edit = isManager();
+  const plans = Object.fromEntries(days.map((d) => [d, dirty[d] || clone(planOf(d))]));
+  const before = Object.fromEntries(range(C.addDays(mon, -7), C.addDays(mon, -1)).filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
+  const totals = C.personTotals(days, plans, ctx(), before).filter((p) => p.days || p.warn.length);
+  const issueCount = days.reduce((a, d) => a + C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error').length, 0);
+  const tplOptions = (cur) => D.templates.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} ${esc(t.start)}–${esc(t.end)}</option>`).join('');
+  view.innerHTML = `${setupBanner()}
+    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. Saving a day also updates the cage tip schedule.</p></div>
+      <div class="row noprint"><button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
+    ${edit ? `<div class="row noprint"><button class="btn" id="auto">Auto-fill empty places</button><button class="btn" id="copy">Copy last week's people</button><button class="btn" id="tables">Suggest tables from history</button><span class="small muted" id="sugmsg"></span></div>` : '<div class="msg">Only managers can change the plan.</div>'}
+    <div class="${issueCount ? 'msg err' : 'msg ok'}">${issueCount ? `${issueCount} problem(s) this week — shown in red under each day.` : 'Every place this week is covered.'}</div>
+    <div id="days" style="display:flex;flex-direction:column;gap:10px">${days.map((d) => {
+      const p = plans[d], iss = C.checkDay(d, p, ctx()), wk = C.weekday(d) === 0 || C.weekday(d) === 6;
+      return `<section class="day ${p.type === 'closed' ? 'closed' : ''} ${dirty[d] ? 'dirty' : ''}" data-day="${d}">
+        <div class="dayhead"><span class="date">${fmtDay(d)}${wk ? ' <span class="chip">weekend</span>' : ''}</span>
+          ${edit ? `<select data-type aria-label="Day type for ${d}">${C.DAY_TYPES.map((t) => `<option value="${t.id}" ${t.id === p.type ? 'selected' : ''}>${t.name}</option>`).join('')}</select>` : typeChip(p.type)}
+          ${D.days[d] ? '' : '<span class="chip amber">not saved</span>'}${dirty[d] ? '<span class="chip blue">changed</span>' : ''}
+          ${edit && p.type !== 'closed' ? `<select data-addshift class="noprint" aria-label="Add a shift"><option value="">+ Add shift</option>${tplOptions('')}</select>` : ''}
+          <input type="text" data-note placeholder="Note (event, VIP…)" value="${esc(p.note || '')}" ${edit ? '' : 'disabled'} style="flex:1;min-width:140px"></div>
+        ${p.type === 'closed' ? '' : p.shifts.map((s, i) => {
+          const info = C.shiftInfo(s, D.templates, D.settings, p.type);
+          return `<div class="shift" data-i="${i}"><div class="sh"><b>${esc(info.name)}</b><span class="muted">${info.start}–${info.end} · ${info.hours} h</span>
+            <label class="small">Tables <input type="number" min="0" max="10" data-tables value="${info.tables}" style="width:62px;height:30px" ${edit ? '' : 'disabled'}></label>
+            <span class="small muted" data-sug="${i}"></span>
+            ${edit ? `<button class="btn sm noprint" data-rmshift title="Remove this shift">Remove</button>` : ''}</div>
+            <div class="roles">${Object.entries(info.need).filter(([r, n]) => n > 0 || ((s.assign || {})[r] || []).length).map(([r, n]) => {
+              const names = ((s.assign || {})[r] || []).filter(Boolean), have = names.length, rows = Math.max(n, have);
+              return `<div class="role ${have < n ? 'short' : have > n ? 'over' : ''}" data-role="${esc(r)}"><div class="rh"><span>${esc(roleName(r))}</span><span>${have}/${n}</span></div>
+                ${Array.from({ length: rows }, (_, k) => edit ? `<select data-slot="${k}" aria-label="${esc(roleName(r))} ${k + 1}">${personSelect(d, p, i, r, names[k] || '')}</select><span class="pn">${esc(names[k] || '—')}</span>` : `<div>${esc(names[k] || '—')}</div>`).join('')}
+                ${edit ? `<button class="btn sm noprint" data-addslot type="button" style="height:26px">+ one more</button>` : ''}</div>`;
+            }).join('')}</div></div>`;
+        }).join('')}
+        ${iss.length ? `<div class="issues">${iss.map((x) => `<div class="${x.level === 'error' ? 'e' : 'w'}">• ${esc(x.text)}</div>`).join('')}</div>` : ''}
+      </section>`;
+    }).join('')}</div>
+    <section class="card"><h2>This week per person</h2><div class="tbl"><table><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th>Roles</th><th>Days off</th><th>Check</th></tr>
+      ${totals.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.days}</td><td class="num">${p.hours}</td><td>${Object.entries(p.byRole).map(([r, n]) => `<span class="chip">${esc(roleName(r))} ×${n}</span>`).join('')}</td><td class="small">${days.filter((d) => !p.worked.includes(d)).map((d) => C.WD[C.weekday(d)]).join(', ') || '<span style="color:var(--red)">none</span>'}</td><td>${p.warn.map((w) => `<span class="chip red">${esc(w)}</span>`).join('')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nobody planned yet.</td></tr>'}
+      ${activePeople().filter((p) => !totals.some((t) => t.name === p.name)).length ? `<tr><td colspan="6" class="small muted">Not planned this week: ${activePeople().filter((p) => !totals.some((t) => t.name === p.name)).map((p) => esc(p.name)).join(', ')}</td></tr>` : ''}</table></div></section>
+    ${edit ? `<div class="sticky-save"><button class="btn primary" id="saveAll" ${Object.keys(dirty).length ? '' : 'disabled'}>Save ${Object.keys(dirty).length || ''} changed day(s)</button><button class="btn" id="saveWeek">Save the whole week</button>${Object.keys(dirty).length ? '<button class="btn" id="undo">Undo changes</button>' : ''}<span class="small muted">Unsaved days are not used by Today or the cage.</span></div>` : ''}`;
+
+  const goWeek = (w) => { if (Object.keys(dirty).length && !confirm('Changes on this week are not saved. Leave them?')) return; dirty = {}; location.hash = '#/planner?w=' + w; };
+  document.getElementById('pw').onclick = () => goWeek(C.addDays(mon, -7));
+  document.getElementById('nw').onclick = () => goWeek(C.addDays(mon, 7));
+  document.getElementById('wd').onchange = (e) => e.target.value && goWeek(C.mondayOf(e.target.value));
+  document.getElementById('print').onclick = () => window.print();
+  if (!edit) return;
+  const touch = (d, fn) => { const p = dirty[d] || clone(plans[d]); fn(p); dirty[d] = p; vPlanner(view); };
+  view.querySelectorAll('section.day').forEach((sec) => {
+    const d = sec.dataset.day;
+    sec.querySelector('[data-type]').onchange = (e) => {
+      const t = e.target.value, cur = plans[d], has = cur.shifts.some((s) => Object.values(s.assign || {}).some((n) => n.length));
+      if (t === 'closed' && has && !confirm('Close this day and remove everyone from it?')) { e.target.value = cur.type; return; }
+      touch(d, (p) => {
+        if (t === 'closed') { p.type = 'closed'; p.shifts = []; return; }
+        const fresh = C.newPlan(t, D.templates);
+        for (const s of fresh.shifts) { const old = p.shifts.find((x) => x.tpl === s.tpl); if (old) { Object.assign(s, old); delete s.tables; } } // tables follow the new day type
+        for (const old of p.shifts) if (!fresh.shifts.some((s) => s.tpl === old.tpl) && Object.values(old.assign || {}).some((n) => n.length)) fresh.shifts.push(old);
+        p.type = t; p.shifts = fresh.shifts;
+      });
+    };
+    sec.querySelector('[data-note]').onchange = (e) => touch(d, (p) => { p.note = e.target.value.slice(0, 200); });
+    const add = sec.querySelector('[data-addshift]'); if (add) add.onchange = (e) => e.target.value && touch(d, (p) => { p.shifts.push({ tpl: e.target.value, assign: {} }); });
+    sec.querySelectorAll('.shift').forEach((sh) => {
+      const i = +sh.dataset.i;
+      sh.querySelector('[data-tables]').onchange = (e) => touch(d, (p) => { p.shifts[i].tables = Math.max(0, Math.min(10, +e.target.value || 0)); });
+      sh.querySelector('[data-rmshift]').onclick = () => { if (confirm('Remove this shift and the people in it?')) touch(d, (p) => { p.shifts.splice(i, 1); }); };
+      sh.querySelectorAll('.role').forEach((ro) => {
+        const r = ro.dataset.role;
+        ro.querySelectorAll('[data-slot]').forEach((sel) => sel.onchange = () => touch(d, (p) => { const s = p.shifts[i]; s.assign = s.assign || {}; const l = (s.assign[r] || []).slice(); l[+sel.dataset.slot] = sel.value; s.assign[r] = l.filter(Boolean); }));
+        ro.querySelector('[data-addslot]').onclick = () => touch(d, (p) => { const s = p.shifts[i]; s.need = { ...(s.need || {}), [r]: C.shiftInfo(s, D.templates, D.settings, p.type).need[r] + 1 }; });
+      });
+    });
+  });
+  document.getElementById('auto').onclick = () => {
+    const { plans: filled, unfilled } = C.autoFill(days, plans, ctx(), before);
+    for (const d of days) if (JSON.stringify(filled[d]) !== JSON.stringify(plans[d])) dirty[d] = filled[d];
+    vPlanner(view).then(() => { if (unfilled.length) toast('Could not fill: ' + unfilled.map((u) => fmtDay(u.day) + ' ' + u.text).join(' · '), 'err'); else toast('Filled. Check and save.'); });
+  };
+  document.getElementById('copy').onclick = () => {
+    let n = 0;
+    for (const d of days) { const src = D.days[C.addDays(d, -7)]; if (!src) continue; const p = clone(src); for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k]; p.note = ''; dirty[d] = p; n++; }
+    if (!n) return toast('Nothing saved last week to copy.', 'err');
+    vPlanner(view).then(() => toast(`Copied ${n} day(s). People on leave or off are flagged in red — check and save.`));
+  };
+  document.getElementById('tables').onclick = async () => {
+    const m = document.getElementById('sugmsg'); m.textContent = 'Reading the last 6 weeks…';
+    try {
+      const st = await api('/staffing/stats?' + new URLSearchParams({ from: mon, to: mon, weeks: 6 }));
+      m.textContent = 'Suggested from the average tables open (last 6 weeks, same weekday). Click a suggestion to use it.';
+      view.querySelectorAll('section.day').forEach((sec) => { const d = sec.dataset.day, p = plans[d]; sec.querySelectorAll('[data-sug]').forEach((el) => {
+        const i = +el.dataset.sug, info = C.shiftInfo(p.shifts[i], D.templates, D.settings, p.type), n = C.suggestTables(st.byWeekday[C.weekday(d)], st.startHour, info);
+        if (n == null) return; el.innerHTML = `<button class="btn sm" type="button">History: ${n} table${n === 1 ? '' : 's'}</button>`; el.firstChild.onclick = () => touch(d, (pp) => { pp.shifts[i].tables = n; });
+      }); });
+    } catch (e) { m.textContent = e.message; }
+  };
+  const saveDays = async (list) => {
+    let ok = 0, tipsOff = 0; const errs = [];
+    for (const d of list) {
+      const p = clone(dirty[d] || plans[d]); for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k];
+      try { const r = await save('day', d, p, D.days[d] ? D.days[d]._v : 0); ok++; delete dirty[d]; if (r.tips && r.tips.synced) tipsOff++; } catch (e) { errs.push(fmtDay(d) + ': ' + e.message); }
+    }
+    await load(C.addDays(mon, -7), C.addDays(mon, 6)); await vPlanner(view);
+    errs.length ? toast(errs.join(' · '), 'err') : toast(`Saved ${ok} day(s)${tipsOff ? '; cage tip schedule updated' : ''}.`);
+  };
+  const sa = document.getElementById('saveAll'); if (sa) sa.onclick = () => saveDays(Object.keys(dirty).sort());
+  document.getElementById('saveWeek').onclick = () => saveDays(days);
+  const un = document.getElementById('undo'); if (un) un.onclick = () => { dirty = {}; vPlanner(view); };
+}
+
+// ---------- Staff ----------
+const ROSTER_GUESS = [[/senior dealer|dealer/i, ['dealer']], [/floor/i, ['floor', 'reception']], [/cage|cashier/i, ['cage']], [/service|fnb|f&b/i, ['service']], [/admin|supervisor|manager/i, ['floor', 'reception']], [/recep/i, ['reception']]];
+async function vStaff(view) {
+  await load(bizToday(), bizToday());
+  const edit = isManager(), rosterNames = D.tipRoster.flatMap((g) => g.names);
+  const inDir = (n) => D.people.some((p) => C.lc(p.tipName || p.name) === C.lc(n));
+  const missing = rosterNames.filter((n) => !inDir(n));
+  const byRole = D.settings.roles.map((r) => [r, activePeople().filter((p) => C.canDo(p, r.id))]);
+  view.innerHTML = `${setupBanner()}
+    <div class="row between"><div><h1>Staff</h1><p class="sub">Everyone who can be scheduled and what they can do. The first role is their main job; the others are what they can cover.</p></div>
+    ${edit ? `<div class="row"><button class="btn primary" id="add">Add a person</button>${missing.length ? `<button class="btn" id="imp">Import ${missing.length} from tip roster</button>` : ''}</div>` : ''}</div>
+    ${missing.length ? `<div class="msg warn">On the cage tip roster but not here: ${missing.map(esc).join(', ')}. Until they are added, the planner cannot schedule them and the cage counts them as working every day.</div>` : ''}
+    <div class="grid">${byRole.map(([r, ps]) => `<div class="tile"><div class="k">${esc(r.name)}</div><div class="v">${ps.length}</div><div class="small muted">${ps.map((p) => esc(p.name)).join(', ') || '—'}</div></div>`).join('')}</div>
+    <section class="card"><div class="tbl"><table><tr><th>Name</th><th>Can do</th><th>Employer</th><th>Usual day off</th><th>Tip roster</th><th>Status</th><th>Note</th></tr>
+    ${D.people.map((p) => `<tr ${edit ? `class="click" data-id="${esc(p.id)}" style="cursor:pointer"` : ''}><td><b>${esc(p.name)}</b>${p.tipName && p.tipName !== p.name ? `<div class="small muted">tips as ${esc(p.tipName)}</div>` : ''}</td>
+      <td>${(p.roles || []).map((r, k) => `<span class="chip ${k === 0 ? 'dark' : ''}">${esc(roleName(r))}</span>`).join('')}</td><td>${esc(p.employer || 'Everest')}</td>
+      <td>${(p.fixedOff || []).map((w) => C.WD[w]).join(', ') || '—'}</td><td>${rosterNames.some((n) => C.lc(n) === C.lc(p.tipName || p.name)) ? '<span class="chip green">✓</span>' : '<span class="chip">not on it</span>'}</td>
+      <td>${p.status === 'inactive' ? '<span class="chip red">inactive</span>' : '<span class="chip green">active</span>'}</td><td class="small">${esc(p.note || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No staff yet.</td></tr>'}</table></div></section>
+    <dialog id="dlg"></dialog>`;
+  if (!edit) return;
+  const dlg = document.getElementById('dlg');
+  const open = (p) => {
+    const isNew = !p; p = p || { name: '', roles: [], status: 'active', employer: 'Everest', fixedOff: [] };
+    dlg.innerHTML = `<form method="dialog"><h2>${isNew ? 'Add a person' : 'Edit ' + esc(p.name)}</h2>
+      <div class="form"><label class="f">Name<input type="text" name="name" value="${esc(p.name)}" required maxlength="40"></label>
+      <label class="f">Name on the tip roster (if different)<input type="text" name="tipName" value="${esc(p.tipName || '')}" maxlength="40" list="rl"></label><datalist id="rl">${rosterNames.map((n) => `<option value="${esc(n)}">`).join('')}</datalist>
+      <label class="f">Main job<select name="main">${D.settings.roles.map((r) => `<option value="${esc(r.id)}" ${(p.roles || [])[0] === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
+      <label class="f">Employer<select name="employer">${['Everest', 'Archer', 'Other'].map((x) => `<option ${x === (p.employer || 'Everest') ? 'selected' : ''}>${x}</option>`).join('')}</select></label></div>
+      <fieldset style="border:1px solid var(--line);border-radius:10px"><legend class="small">Can also cover</legend><div class="row">${D.settings.roles.map((r) => `<label><input type="checkbox" name="role" value="${esc(r.id)}" ${(p.roles || []).includes(r.id) ? 'checked' : ''}> ${esc(r.name)}</label>`).join('')}</div></fieldset>
+      <fieldset style="border:1px solid var(--line);border-radius:10px"><legend class="small">Usual day off (auto-fill avoids it)</legend><div class="row">${C.WD.map((w, k) => `<label><input type="checkbox" name="off" value="${k}" ${(p.fixedOff || []).includes(k) ? 'checked' : ''}> ${w}</label>`).join('')}</div></fieldset>
+      <div class="form"><label class="f">Status<select name="status"><option value="active">Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive (left / not scheduled)</option></select></label>
+      <label class="f wide">Note<input type="text" name="note" value="${esc(p.note || '')}" maxlength="200"></label></div>
+      <div id="dm"></div><div class="row between">${isNew ? '<span></span>' : '<button class="btn danger" value="del" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="ok" type="button">Save</button></div></div></form>`;
+    dlg.showModal();
+    const f = dlg.querySelector('form');
+    dlg.querySelector('#ok').onclick = async () => {
+      if (!f.reportValidity()) return;
+      const main = f.main.value, others = [...f.querySelectorAll('[name=role]:checked')].map((x) => x.value).filter((x) => x !== main);
+      const data = { name: f.name.value.trim(), tipName: f.tipName.value.trim(), roles: [main, ...others], employer: f.employer.value, fixedOff: [...f.querySelectorAll('[name=off]:checked')].map((x) => +x.value), status: f.status.value, note: f.note.value.trim() };
+      const id = isNew ? slug(data.name) : p.id;
+      if (isNew && D.people.some((x) => x.id === id || C.lc(x.name) === C.lc(data.name))) { dlg.querySelector('#dm').innerHTML = '<div class="msg err">That name is already in the list.</div>'; return; }
+      try { await save('person', id, data, isNew ? 0 : p._v); dlg.close(); toast('Saved'); vStaff(view); } catch (e) { dlg.querySelector('#dm').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+    };
+    const del = dlg.querySelector('#del'); if (del) del.onclick = async () => { if (!confirm(`Delete ${p.name}? Past plans keep their name. To stop scheduling someone, Inactive is usually better.`)) return; try { await save('person', p.id, null); dlg.close(); vStaff(view); } catch (e) { toast(e.message, 'err'); } };
+  };
+  document.getElementById('add').onclick = () => open(null);
+  view.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => open(D.people.find((p) => p.id === tr.dataset.id)));
+  const imp = document.getElementById('imp');
+  if (imp) imp.onclick = async () => {
+    if (!confirm(`Add ${missing.length} people from the tip roster? Their skills are guessed from their roster title — check them after.`)) return;
+    for (const g of D.tipRoster) for (const n of g.names) if (!inDir(n)) {
+      const guess = (ROSTER_GUESS.find(([re]) => re.test(g.role)) || [null, [D.settings.roles[0].id]])[1].filter((r) => D.settings.roles.some((x) => x.id === r));
+      try { await save('person', slug(n), { name: n, roles: guess.length ? guess : [D.settings.roles[0].id], employer: 'Everest', fixedOff: [], status: 'active', note: 'From tip roster: ' + g.role }, 0); } catch (e) { toast(n + ': ' + e.message, 'err'); }
+    }
+    vStaff(view);
+  };
+}
+
+// ---------- Shifts & rules ----------
+async function vShifts(view) {
+  await load(bizToday(), bizToday());
+  const edit = isManager(), S = D.settings, types = C.DAY_TYPES.filter((t) => t.id !== 'closed');
+  view.innerHTML = `${setupBanner()}
+    <div class="row between"><div><h1>Shifts &amp; rules</h1><p class="sub">Each shift says when it runs, how many tables on each kind of day, and how many people of each role it needs.</p></div>
+    ${edit ? `<div class="row"><button class="btn primary" id="add">Add a shift</button>${D.templates.length ? '' : '<button class="btn" id="std">Add the standard shifts</button>'}</div>` : ''}</div>
+    <section class="card"><div class="tbl"><table><tr><th>Shift</th><th>Time</th>${types.map((t) => `<th class="num">Tables · ${esc(t.name.split(' ')[0])}</th>`).join('')}${S.roles.map((r) => `<th class="num">${esc(r.name)}</th>`).join('')}</tr>
+    ${D.templates.map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span></td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span></td>
+      ${types.map((dt) => `<td class="num">${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : '<span class="muted">—</span>'}</td>`).join('')}
+      ${S.roles.map((r) => `<td class="num">${r.id === 'dealer' && !(t.need && t.need.dealer != null) ? '<span class="small muted">tables + ' + S.dealerExtra + '</span>' : (t.need && t.need[r.id]) || 0}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${2 + types.length + S.roles.length}" class="muted">No shifts yet.</td></tr>`}</table></div>
+    <p class="small muted">"—" = the shift does not run on that kind of day. On a Tournament day both the day shift and the night shift run; at the overlap (18:00–21:00) add a dealer in the planner with "+ one more" when two tables are busy.</p></section>
+    <section class="card"><h2>Rules</h2><form id="rf" class="form" style="margin-top:10px">
+      <label class="f">Dealers per shift = tables +<input type="number" name="dealerExtra" min="0" max="5" value="${S.dealerExtra}" ${edit ? '' : 'disabled'}></label>
+      <label class="f">Most days in a row<input type="number" name="maxDaysInRow" min="1" max="14" value="${S.maxDaysInRow}" ${edit ? '' : 'disabled'}></label>
+      <label class="f">Most hours a week<input type="number" name="maxWeekHours" min="8" max="84" value="${S.maxWeekHours}" ${edit ? '' : 'disabled'}></label>
+      <label class="f" style="grid-column:1/-1">Roles (one per line; the first word before ":" is the code, e.g. <span class="mono">runner: Chip runner</span>)<textarea name="roles" rows="${S.roles.length + 1}" ${edit ? '' : 'disabled'}>${S.roles.map((r) => `${r.id}: ${r.name}`).join('\n')}</textarea></label>
+      ${edit ? '<div><button class="btn primary" type="submit">Save rules</button></div>' : ''}</form><div id="rm"></div></section>
+    <dialog id="dlg"></dialog>`;
+  if (!edit) return;
+  document.getElementById('rf').onsubmit = async (e) => {
+    e.preventDefault(); const f = e.target;
+    const roles = f.roles.value.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => { const [a, ...b] = l.split(':'); const id = slug(a).toLowerCase(); return { id, name: (b.join(':').trim() || a.trim()) }; });
+    if (!roles.some((r) => r.id === 'dealer')) return document.getElementById('rm').innerHTML = '<div class="msg err">Keep a role with the code "dealer" — dealers are counted from the tables.</div>';
+    try { await save('settings', 'main', { ...(D.rawSettings || {}), roles, dealerExtra: +f.dealerExtra.value, maxDaysInRow: +f.maxDaysInRow.value, maxWeekHours: +f.maxWeekHours.value }, D.rawSettings ? D.rawSettings._v : 0); toast('Rules saved'); vShifts(view); } catch (er) { document.getElementById('rm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
+  };
+  const std = document.getElementById('std');
+  if (std) std.onclick = async () => { for (const t of C.DEFAULT_TEMPLATES) { const { id, ...data } = t; try { await save('template', id, data, 0); } catch (e) { toast(e.message, 'err'); } } vShifts(view); };
+  const dlg = document.getElementById('dlg');
+  const open = (t) => {
+    const isNew = !t; t = t || { id: '', name: '', start: '18:00', end: '02:00', tablesBy: { regular: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } };
+    dlg.innerHTML = `<form method="dialog"><h2>${isNew ? 'Add a shift' : 'Edit ' + esc(t.name)}</h2>
+      <div class="form"><label class="f">Name<input type="text" name="name" value="${esc(t.name)}" required maxlength="40"></label>
+      <label class="f">Starts<input type="time" name="start" value="${esc(t.start)}" required></label><label class="f">Ends<input type="time" name="end" value="${esc(t.end)}" required></label></div>
+      <h3>Tables (empty = does not run that day)</h3><div class="form">${types.map((dt) => `<label class="f">${esc(dt.name)}<input type="number" min="0" max="10" name="tb_${dt.id}" value="${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : ''}"></label>`).join('')}</div>
+      <h3>People needed</h3><div class="form">${S.roles.map((r) => `<label class="f">${esc(r.name)}<input type="number" min="0" max="20" name="nd_${esc(r.id)}" value="${t.need && t.need[r.id] != null ? t.need[r.id] : r.id === 'dealer' ? '' : 0}" ${r.id === 'dealer' ? `placeholder="auto: tables + ${S.dealerExtra}"` : ''}></label>`).join('')}</div>
+      <div id="dm"></div><div class="row between">${isNew ? '<span></span>' : '<button class="btn danger" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="ok">Save</button></div></div></form>`;
+    dlg.showModal(); const f = dlg.querySelector('form');
+    dlg.querySelector('#ok').onclick = async () => {
+      if (!f.reportValidity()) return;
+      const tablesBy = {}, need = {};
+      for (const dt of types) { const v = f['tb_' + dt.id].value; if (v !== '') tablesBy[dt.id] = +v; }
+      for (const r of S.roles) { const v = f['nd_' + r.id].value; if (v !== '') need[r.id] = +v; }
+      const data = { name: f.name.value.trim(), start: f.start.value, end: f.end.value, tablesBy, need };
+      const id = isNew ? slug(data.name).toUpperCase().slice(0, 20) : t.id;
+      if (isNew && D.templates.some((x) => x.id === id)) { dlg.querySelector('#dm').innerHTML = '<div class="msg err">A shift with that name exists.</div>'; return; }
+      try { await save('template', id, data, isNew ? 0 : t._v); dlg.close(); vShifts(view); } catch (e) { dlg.querySelector('#dm').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+    };
+    const del = dlg.querySelector('#del'); if (del) del.onclick = async () => { if (!confirm('Delete this shift? Saved plans keep their times but lose the link to it.')) return; await save('template', t.id, null); dlg.close(); vShifts(view); };
+  };
+  document.getElementById('add').onclick = () => open(null);
+  view.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => open(D.templates.find((t) => t.id === tr.dataset.id)));
+}
+
+// ---------- Leave ----------
+async function vLeave(view) {
+  const t = bizToday();
+  await load(C.addDays(t, -30), C.addDays(t, 60));
+  const edit = isManager(), ro = readOnly();
+  const list = D.leaves.slice().sort((a, b) => (a.status === 'pending' ? 0 : 1) - (b.status === 'pending' ? 0 : 1) || b.from.localeCompare(a.from));
+  const chip = (s) => `<span class="chip ${s === 'approved' ? 'green' : s === 'rejected' ? 'red' : 'amber'}">${esc(s)}</span>`;
+  const clashes = (l) => range(l.from, l.to).filter((d) => C.workMap(D.days[d], D.templates, D.settings).has(C.lc(l.name)));
+  view.innerHTML = `<div><h1>Leave</h1><p class="sub">Ask for days off here. A manager approves; approved leave blocks the planner and auto-fill.</p></div>
+    ${ro ? '' : `<section class="card"><h2>Ask for leave</h2><form id="lf" class="form" style="margin-top:10px">
+      <label class="f">Who<select name="name" required>${activePeople().map((p) => `<option>${esc(p.name)}</option>`).join('')}</select></label>
+      <label class="f">From<input type="date" name="from" required value="${t}"></label><label class="f">To<input type="date" name="to" required value="${t}"></label>
+      <label class="f">Kind<select name="kind"><option>Day off</option><option>Vacation</option><option>Sick</option><option>Emergency</option><option>Other</option></select></label>
+      <label class="f" style="grid-column:1/-1">Reason<input type="text" name="reason" maxlength="200"></label>
+      <div><button class="btn primary">${edit ? 'Add (approved)' : 'Send request'}</button></div></form><div id="lm"></div></section>`}
+    <section class="card"><div class="tbl"><table><tr><th>Who</th><th>Days</th><th>Kind</th><th>Reason</th><th>Status</th><th>Asked by</th><th></th></tr>
+    ${list.map((l) => { const c = l.status !== 'rejected' ? clashes(l) : []; return `<tr><td><b>${esc(l.name)}</b></td><td>${fmtDay(l.from)}${l.to !== l.from ? ' → ' + fmtDay(l.to) : ''}${c.length ? `<div class="small" style="color:var(--red)">Planned to work: ${c.map(fmtDay).join(', ')}</div>` : ''}</td><td>${esc(l.kind || '')}</td><td class="small">${esc(l.reason || '')}</td>
+      <td>${chip(l.status)}${l.decidedBy ? `<div class="small muted">by ${esc(l.decidedBy)}</div>` : ''}</td><td class="small">${esc(l.requestedBy || '')}</td>
+      <td style="white-space:nowrap">${edit && l.status !== 'approved' ? `<button class="btn sm" data-act="approved" data-id="${esc(l.id)}">Approve</button>` : ''}${edit && l.status !== 'rejected' ? `<button class="btn sm" data-act="rejected" data-id="${esc(l.id)}">Reject</button>` : ''}${edit || (l.status === 'pending' && C.lc(l.requestedBy) === C.lc(me)) ? `<button class="btn sm danger" data-act="del" data-id="${esc(l.id)}">Remove</button>` : ''}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No leave in the last 30 / next 60 days.</td></tr>'}</table></div></section>`;
+  const f = document.getElementById('lf');
+  if (f) f.onsubmit = async (e) => {
+    e.preventDefault();
+    if (f.from.value > f.to.value) return document.getElementById('lm').innerHTML = '<div class="msg err">"To" is before "From".</div>';
+    try { await save('leave', 'L' + Date.now().toString(36), { name: f.name.value, from: f.from.value, to: f.to.value, kind: f.kind.value, reason: f.reason.value.trim(), status: edit ? 'approved' : 'pending' }, 0); toast(edit ? 'Leave added' : 'Request sent'); vLeave(view); }
+    catch (er) { document.getElementById('lm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
+  };
+  view.querySelectorAll('[data-act]').forEach((b) => b.onclick = async () => {
+    const l = D.leaves.find((x) => x.id === b.dataset.id);
+    try {
+      if (b.dataset.act === 'del') { if (!confirm('Remove this leave?')) return; await save('leave', l.id, null); }
+      else { const { id, _v, _at, _by, ...data } = l; await save('leave', l.id, { ...data, status: b.dataset.act }, _v); }
+      vLeave(view);
+    } catch (e) { toast(e.message, 'err'); }
+  });
+}
+
+// ---------- Reports ----------
+async function vReports(view) {
+  const q = hashParts().q, t = bizToday();
+  const from = q.get('from') || t.slice(0, 8) + '01', to = q.get('to') || t;
+  if (Date.parse(to) - Date.parse(from) > 120 * 864e5 || from > to) { view.innerHTML = '<div class="msg err">Choose 120 days or fewer.</div>'; return; }
+  await load(from, to);
+  let st = null; try { st = await api('/staffing/stats?' + new URLSearchParams({ from, to, weeks: 6 })); } catch (e) {}
+  const days = range(from, to), plans = Object.fromEntries(days.filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
+  const planned = days.filter((d) => plans[d]);
+  const totals = C.personTotals(planned, plans, ctx()).filter((p) => p.days);
+  const att = (name) => { const c = { late: 0, absent: 0 }; for (const d of planned) { const m = D.attend[d] && D.attend[d].marks && D.attend[d].marks[name]; if (m && c[m.status] != null) c[m.status]++; } return c; };
+  const manHours = (d) => { let h = 0; for (const [, slots] of C.workMap(plans[d], D.templates, D.settings)) h += C.dayHours(slots); return Math.round(h * 10) / 10; };
+  const short = (d) => C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error' && /short/.test(x.text)).length;
+  const sumMH = planned.reduce((a, d) => a + manHours(d), 0), sumTH = st ? planned.reduce((a, d) => a + (st.tableHours[d] || 0), 0) : 0;
+  const csv = () => { const rows = [['Name', 'Days', 'Hours', 'Late', 'Absent', ...D.settings.roles.map((r) => r.name)], ...totals.map((p) => { const a = att(p.name); return [p.name, p.days, p.hours, a.late, a.absent, ...D.settings.roles.map((r) => p.byRole[r.id] || 0)]; })]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `Everest-staffing-${from}-${to}.csv`; a.click(); };
+  const max = st ? Math.max(1, ...st.byWeekday.flat()) : 1;
+  view.innerHTML = `<div class="row between"><div><h1>Reports</h1><p class="sub">From saved plans and attendance. Table hours come from PPM (tables open).</p></div>
+    <form class="row noprint" id="rf"><input type="date" name="from" value="${from}"> → <input type="date" name="to" value="${to}"><button class="btn sm">Show</button><button class="btn sm" type="button" id="csv">Download CSV</button></form></div>
+    <div class="grid"><div class="tile"><div class="k">Days planned</div><div class="v">${planned.length}/${days.length}</div></div>
+      <div class="tile"><div class="k">Staff hours (planned)</div><div class="v">${Math.round(sumMH)}</div></div>
+      <div class="tile"><div class="k">Table hours (PPM)</div><div class="v">${st ? Math.round(sumTH) : '—'}</div></div>
+      <div class="tile"><div class="k">Staff hours per table hour</div><div class="v">${sumTH ? (sumMH / sumTH).toFixed(1) : '—'}</div><div class="small muted">lower = leaner</div></div></div>
+    <section class="card"><h2>Per person</h2><div class="tbl"><table><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Late</th><th class="num">Absent</th><th>Roles worked</th><th>Check</th></tr>
+      ${totals.map((p) => { const a = att(p.name); return `<tr><td>${esc(p.name)}</td><td class="num">${p.days}</td><td class="num">${p.hours}</td><td class="num">${a.late || ''}</td><td class="num">${a.absent || ''}</td><td>${Object.entries(p.byRole).map(([r, n]) => `<span class="chip">${esc(roleName(r))} ×${n}</span>`).join('')}</td><td>${p.warn.filter((w) => /in a row/.test(w)).map((w) => `<span class="chip red">${esc(w)}</span>`).join('')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No saved plans in this range.</td></tr>'}</table></div></section>
+    <section class="card"><h2>Per day</h2><div class="tbl"><table><tr><th>Day</th><th>Type</th><th class="num">People</th><th class="num">Staff hours</th><th class="num">Table hours</th><th class="num">Staff h / table h</th><th class="num">Places short</th></tr>
+      ${days.map((d) => { const p = plans[d], mh = p ? manHours(d) : 0, th = st ? st.tableHours[d] || 0 : 0; return `<tr><td>${fmtDay(d)}</td><td>${p ? typeChip(p.type) : '<span class="chip amber">no plan</span>'}</td><td class="num">${p ? C.workMap(p, D.templates, D.settings).size : ''}</td><td class="num">${p ? mh : ''}</td><td class="num">${st ? th : ''}</td><td class="num">${p && th ? (mh / th).toFixed(1) : ''}</td><td class="num">${p && short(d) ? `<span class="chip red">${short(d)}</span>` : ''}</td></tr>`; }).join('')}</table></div></section>
+    ${st ? `<section class="card"><h2>Average tables open — last 6 weeks</h2><p class="sub">Use this to set tables per shift: staff the busy hours, trim the quiet ones.</p><div class="tbl"><table class="heat"><tr><th></th>${Array.from({ length: 20 }, (_, h) => `<th>${String((h + st.startHour) % 24).padStart(2, '0')}</th>`).join('')}</tr>
+      ${[1, 2, 3, 4, 5, 6, 0].map((w) => `<tr><th>${C.WD[w]} <span class="small muted">(${st.samples[w]})</span></th>${st.byWeekday[w].slice(0, 20).map((v) => `<td style="background:rgba(31,95,168,${(v / max) * 0.75});color:${v / max > 0.5 ? '#fff' : 'inherit'}">${v || ''}</td>`).join('')}</tr>`).join('')}</table></div></section>` : ''}`;
+  document.getElementById('rf').onsubmit = (e) => { e.preventDefault(); location.hash = '#/reports?' + new URLSearchParams({ from: e.target.from.value, to: e.target.to.value }); };
+  document.getElementById('csv').onclick = csv;
+}
+
+// Who is signed in decides what can be changed, so ask before the first screen.
+(async () => { if (token) { try { const r = await api('/me'); me = r.user || ''; role = r.role || 'staff'; } catch (e) {} } render(); })();

@@ -19,6 +19,8 @@ export const DEFAULT_SETTINGS = { roles: DEFAULT_ROLES, dealerExtra: 1, maxDaysI
 export const DEFAULT_TEMPLATES = [
   { id: 'NIGHT', name: 'Night', start: '18:00', end: '02:00', tablesBy: { regular: 2, busy: 3, tournament: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } },
   { id: 'TDAY', name: 'Tournament day', start: '13:00', end: '21:00', tablesBy: { tournament: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } },
+  // A second person at the cage for the end-of-night close (count chips and cash, report), so the close finishes faster.
+  { id: 'CLOSE', name: 'Closing help', start: '01:00', end: '03:00', tablesBy: { regular: 0, busy: 0, tournament: 0 }, need: { cage: 1 }, closing: true },
 ];
 
 export const settingsOf = (s) => ({ ...DEFAULT_SETTINGS, ...(s || {}), roles: (s && Array.isArray(s.roles) && s.roles.length ? s.roles : DEFAULT_ROLES) });
@@ -50,6 +52,7 @@ export function shiftInfo(shift, templates, settings, dayType = 'regular') {
 export function newPlan(dayType, templates) {
   if (dayType === 'closed') return { type: 'closed', shifts: [] };
   const shifts = (templates || []).filter((t) => t.tablesBy ? t.tablesBy[dayType] != null : (t.dayTypes || ['regular', 'busy', 'tournament']).includes(dayType))
+    .sort((a, b) => (toMin(a.start) - 600 + 1440) % 1440 - (toMin(b.start) - 600 + 1440) % 1440) // in time order from 10:00
     .map((t) => ({ tpl: t.id, assign: {} }));
   return { type: dayType, shifts };
 }

@@ -11,7 +11,9 @@ assert.equal(shiftInfo({ tpl: 'NIGHT' }, T, null, 'busy').need.dealer, 4);
 assert.equal(shiftInfo({ tpl: 'NIGHT', tables: 1 }, T, null, 'regular').need.dealer, 2);
 assert.equal(shiftInfo({ tpl: 'NIGHT', tables: 0 }, T, null, 'regular').need.dealer, 0);
 assert.equal(shiftInfo({ tpl: 'NIGHT', need: { dealer: 5 } }, T, null, 'regular').need.dealer, 5, 'override');
-assert.equal(newPlan('regular', T).shifts.length, 1); assert.equal(newPlan('tournament', T).shifts.length, 2); assert.equal(newPlan('closed', T).shifts.length, 0);
+assert.equal(newPlan('regular', T).shifts.length, 2); assert.equal(newPlan('tournament', T).shifts.length, 3);
+assert.deepEqual(newPlan('tournament', [...T].reverse()).shifts.map((x) => x.tpl), ['TDAY', 'NIGHT', 'CLOSE'], 'time order');
+const cl = shiftInfo({ tpl: 'CLOSE' }, T, null, 'regular'); assert.deepEqual([cl.need.cage, cl.need.dealer, cl.need.floor, cl.hours], [1, 0, 0, 2]); assert.equal(newPlan('closed', T).shifts.length, 0);
 const night = shiftInfo({ tpl: 'NIGHT' }, T, null, 'regular'), day = shiftInfo({ tpl: 'TDAY' }, T, null, 'tournament');
 assert.ok(day.from < night.from && night.from < day.to, 'overlap 18–21'); assert.equal(night.to, 16 * 60, '02:00 = 16h after 10:00');
 
