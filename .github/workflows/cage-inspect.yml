@@ -45,7 +45,7 @@ jobs:
             echo ',"shifts":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='shifts'"
             echo ',"manpower":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='manpower'"
             echo ',"midori":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='midori'"
-            echo ',"rewards":'; q "SELECT r.id, r.type, r.detail, r.amount, r.given_at, r.recorded_by, r.approved_by, r.approved_at, r.voided, m.member_no, m.name, m.nickname FROM rewards r LEFT JOIN members m ON m.id=r.member_id WHERE r.given_at >= strftime('%s','2026-10-01')"
+            echo ',"rewards":'; q "SELECT r.id, r.type, r.detail, r.amount, r.given_at, r.recorded_by, r.approved_by, r.approved_at, r.voided, m.member_no, m.name, m.nickname FROM rewards r LEFT JOIN members m ON m.id=r.member_id WHERE r.given_at >= 1790812800"
             echo ',"ppm":'; q "SELECT version, data FROM ppm WHERE id=1"
             echo ',"room":'; q "SELECT version, data FROM room WHERE id=1"
             echo '}'
