@@ -30,10 +30,19 @@ assert.deepEqual(C.payoutAmounts(10000, 1), [10000]);
 assert.deepEqual(C.tieShares([500, 300, 201], 2, 3), [251, 250]);
 
 // Prize pool modes.
-assert.deepEqual(C.prizePool({ mode: 'guaranteed', guarantee: 10000 }, 3000), { pool: 10000, contributions: 3000, overlay: 7000 });
+assert.deepEqual(C.prizePool({ mode: 'guaranteed', guarantee: 10000 }, 3000), { pool: 10000, contributions: 3000, service: 0, leaderboard: 0, net: 3000, overlay: 7000 });
 assert.equal(C.prizePool({ mode: 'guaranteed', guarantee: 10000 }, 12000).overlay, 0);
 assert.equal(C.prizePool({ mode: 'normal' }, 5000).pool, 5000);
 assert.equal(C.prizePool({ mode: 'manual', manual: 8000 }, 9000).overlay, -1000);
+
+// Service fee 10% + ticket prizes for 1st–3rd: 20,000 → 18,000 → 18,000 − 3,600 split as cash.
+const pz = { mode: 'normal', unit: 100, servicePct: 10, leaderboardPct: 0, tickets: [{ from: 1, to: 3, value: 1200, note: 'Ticket' }] };
+const pp = C.prizePool(pz, 20000); assert.equal(pp.service, 2000); assert.equal(pp.pool, 18000);
+const pl3 = C.payoutList({ itm: { template: 'p10' }, prize: pz }, 40, pp.pool);
+assert.equal(pl3.places, 4); assert.equal(pl3.tickets, 3600); assert.equal(pl3.rows.reduce((a, r) => a + r.amount, 0), 14400);
+assert.equal(pl3.rows[0].note, 'Ticket'); assert.equal(pl3.rows[3].ticket, 0);
+assert.equal(C.prizePool({ servicePct: 5, leaderboardPct: 2, mode: 'guaranteed', guarantee: 10000 }, 10000).overlay, 700);
+assert.throws(() => C.cleanConfig({ prize: { servicePct: 12 } }), /0–10%/); assert.throws(() => C.cleanConfig({ prize: { leaderboardPct: 4 } }), /0–3%/);
 
 // Clock: runs on by itself, pause / add time / next.
 const L = [{ type: 'level', sb: 100, bb: 100, ante: 100, minutes: 15 }, { type: 'level', sb: 100, bb: 200, ante: 200, minutes: 15 }, { type: 'break', minutes: 10 }, { type: 'level', sb: 200, bb: 400, ante: 400, minutes: 15 }];

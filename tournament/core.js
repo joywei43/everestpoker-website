@@ -63,15 +63,26 @@ export function tieShares(amounts, from, to) {
 }
 
 /* ---------------- Prize pool ---------------- */
-// mode normal: the pool is what players put in; guaranteed: at least the guarantee (the difference is overlay);
+// What players put in for prizes, minus the Staff / Service fee (0–10%) and the Tournament Leaderboard share (0–3%),
+// is the net prize pool. mode normal: that net; guaranteed: at least the guarantee (the difference is overlay);
 // manual: a fixed pool whatever comes in.
 export function prizePool(prize = {}, contributions = 0) {
   const c = Math.max(0, Math.floor(Number(contributions) || 0));
+  const service = Math.floor(c * (Number(prize.servicePct) || 0) / 100);
+  const leaderboard = Math.floor(c * (Number(prize.leaderboardPct) || 0) / 100);
+  const net = c - service - leaderboard;
   const mode = prize.mode || 'normal';
-  let pool = c;
-  if (mode === 'guaranteed') pool = Math.max(c, Math.floor(Number(prize.guarantee) || 0));
+  let pool = net;
+  if (mode === 'guaranteed') pool = Math.max(net, Math.floor(Number(prize.guarantee) || 0));
   if (mode === 'manual') pool = Math.max(0, Math.floor(Number(prize.manual) || 0));
-  return { pool, contributions: c, overlay: pool - c };
+  return { pool, contributions: c, service, leaderboard, net, overlay: pool - net };
+}
+
+// Ticket prizes (e.g. 1st–3rd each get a ₱1,200 ticket) come off the pool first; the rest is split as cash.
+export function ticketPrizes(prize, places) {
+  const out = Array(Math.max(0, places)).fill(null);
+  for (const t of (prize && prize.tickets) || []) for (let p = t.from; p <= t.to && p <= places; p++) out[p - 1] = { value: t.value, note: t.note || 'Ticket ' + peso(t.value) };
+  return out;
 }
 
 /* ---------------- Blind clock ---------------- */
@@ -248,7 +259,8 @@ export function defaultConfig() {
     rebuy: { enabled: true, label: 'Rebuy', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
     lateRegIdx: 8, regClosed: false,
-    prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100 },
+    prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [] },
+    regFee: { pagcorPct: 25, cdcPct: 5 },
     itm: { template: 'p10', places: 0, min: 1 },
     payoutOverride: null,
     levels: DEFAULT_LEVELS.map((l) => ({ ...l })),
@@ -261,6 +273,7 @@ export function defaultConfig() {
 
 const int = (v, min = 0, max = 1e12) => Math.min(max, Math.max(min, Math.floor(Number(v) || 0)));
 const txt = (v, max = 120) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
+const pct = (v, max, what) => { const n = Math.round((Number(v) || 0) * 10) / 10; if (n < 0 || n > max) throw new Error(`${what} must be 0–${max}%.`); return n; };
 const money = (o = {}, d = {}) => ({ contrib: int(o.contrib ?? d.contrib), fee: int(o.fee ?? d.fee), stack: int(o.stack ?? d.stack) });
 
 // Cleans a config from the page. Throws a readable Error when something cannot be saved.
@@ -269,7 +282,10 @@ export function cleanConfig(input) {
   const levels = (Array.isArray(c.levels) ? c.levels : d.levels).slice(0, 80).map((l) => {
     const type = l && l.type === 'break' ? 'break' : 'level';
     const minutes = Math.round(Math.min(600, Math.max(0.5, Number(l && l.minutes) || 0)) * 10) / 10;
-    return type === 'break' ? { type, sb: 0, bb: 0, ante: 0, minutes } : { type, sb: int(l.sb), bb: int(l.bb), ante: int(l.ante), minutes };
+    const chipRace = txt(l && l.chipRace, 40);
+    const out = type === 'break' ? { type, sb: 0, bb: 0, ante: 0, minutes } : { type, sb: int(l.sb), bb: int(l.bb), ante: int(l.ante), minutes };
+    if (chipRace) out.chipRace = chipRace;
+    return out;
   });
   if (!levels.length) throw new Error('The blind structure needs at least one level.');
   const names = new Set();
@@ -291,9 +307,12 @@ export function cleanConfig(input) {
     rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: txt(r.label, 20) || 'Rebuy', ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat },
     addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9) },
     lateRegIdx, regClosed: !!c.regClosed,
-    prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100 },
+    prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
+      servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
+      tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 5).map((t) => ({ from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 40) })).filter((t) => t.value > 0) },
+    regFee: { pagcorPct: pct((c.regFee || {}).pagcorPct ?? 25, 100, 'PAGCOR'), cdcPct: pct((c.regFee || {}).cdcPct ?? 5, 100, 'CDC') },
     itm: { template: ITM_TEMPLATES.some((t) => t.id === i.template) ? i.template : 'p10', places: int(i.places, 0, 500), min: int(i.min ?? 1, 1, 50) },
-    payoutOverride: override,
+    payoutOverride: override, payoutOverrideBy: override && c.payoutOverrideBy ? { name: txt(c.payoutOverrideBy.name, 40), at: int(c.payoutOverrideBy.at) } : null,
     levels, tables,
     balance: { threshold: int(b.threshold ?? 2, 2, 5), finalSize: int(b.finalSize ?? 9, 2, 10), finalTable: txt(b.finalTable, 12) },
     display: { footer: txt(c.display && c.display.footer, 140) },
@@ -303,11 +322,14 @@ export function cleanConfig(input) {
 
 // The payout list shown everywhere: the director's own list when set, otherwise the ITM template.
 export function payoutList(cfg, entries, pool) {
-  if (Array.isArray(cfg.payoutOverride) && cfg.payoutOverride.length) return { places: cfg.payoutOverride.length, rows: cfg.payoutOverride.map((r) => ({ ...r })), manual: true };
+  if (Array.isArray(cfg.payoutOverride) && cfg.payoutOverride.length) return { places: cfg.payoutOverride.length, rows: cfg.payoutOverride.map((r) => ({ ...r })), manual: true, tickets: 0, cash: cfg.payoutOverride.reduce((a, r) => a + r.amount, 0) };
   const places = paidPlaces(entries, cfg.itm);
-  const amounts = payoutAmounts(pool, places, cfg.prize && cfg.prize.unit);
+  const tk = ticketPrizes(cfg.prize, places);
+  const tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
+  const cash = Math.max(0, pool - tickets);
+  const amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit);
   const pct = payoutPercents(places);
-  return { places, rows: amounts.map((amount, i) => ({ amount, pct: pct[i], note: '' })), manual: false };
+  return { places, rows: amounts.map((amount, i) => ({ amount, pct: pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].value : 0 })), manual: false, tickets, cash };
 }
 
 // Blind structure from a spreadsheet: Level, SB, BB, Ante, Duration, Type (header optional).
@@ -325,6 +347,69 @@ export function parseLevels(text) {
   });
   if (!out.length) throw new Error('No rows found.');
   return out;
+}
+
+/* ---------------- Floor alerts ---------------- */
+// What the floor needs to know now. Each alert has a stable id so a phone pops it up only once.
+// d: { cfg, status, remaining, paid, advice, events, started } · at: clockAt(...)
+export function floorAlerts(d, at) {
+  const out = [], L = d.cfg.levels, it = L[at.idx], nx = L[at.idx + 1];
+  if (d.status === 'finished' || d.status === 'cancelled') return out;
+  for (const a of d.advice || []) {
+    if (a.kind === 'balance') out.push({ id: `bal:${a.from}>${a.to}:${d.remaining}`, kind: 'balance', level: 'act', title: `Move a player ${a.from} → ${a.to}`, text: `${a.from} has ${a.diff} more players than ${a.to}. Move the player who is big blind next to ${a.to} seat ${a.seat}.`, data: a });
+    if (a.kind === 'break') out.push({ id: `brk:${a.table}:${d.remaining}`, kind: 'break', level: 'act', title: `Break ${a.table}`, text: `Its ${a.players} players fit at the other tables. Draw their new seats.`, data: a });
+    if (a.kind === 'final') out.push({ id: `fin:${a.table}`, kind: 'final', level: 'act', title: `Final table · ${a.players} players`, text: `Everyone draws a new seat at ${a.table}.`, data: a });
+    if (a.kind === 'close') out.push({ id: `close:${a.table}:${d.remaining}`, kind: 'close', level: 'info', title: `${a.table} is empty`, text: `Close ${a.table}.`, data: a });
+  }
+  if (at.started && it && it.type === 'break' && it.chipRace) out.push({ id: `cr:${at.idx}`, kind: 'chiprace', level: 'act', title: `Chip race now: ${it.chipRace}`, text: `Colour up / race off the ${it.chipRace} chips at every table during this break.` });
+  else if (at.started && nx && nx.chipRace && at.remaining <= 5 * 60000) out.push({ id: `crs:${at.idx + 1}`, kind: 'chiprace', level: 'info', title: `Chip race at the next break: ${nx.chipRace}`, text: `Prepare the higher chips for the ${nx.chipRace} race.` });
+  if (at.started && it && it.type === 'break' && d.cfg.addon.enabled) out.push({ id: `addon:${at.idx}`, kind: 'addon', level: 'info', title: 'Add-on break', text: 'Players who want the add-on go to the Cage with their member card.' });
+  if (regOpen(L, d.cfg, at) && at.started) {
+    const left = lateRegLeft(L, d.cfg, at);
+    if (left != null && left <= 5 * 60000) out.push({ id: `reg:${d.cfg.lateRegIdx}`, kind: 'reg', level: 'info', title: 'Late registration closes soon', text: `Registration closes in ${mmss(left)}. Announce the last call.` });
+  }
+  const paid = d.paid, n = d.remaining;
+  if (!regOpen(L, d.cfg, at) && paid && n === paid + 1) out.push({ id: `bubble:${n}`, kind: 'bubble', level: 'act', title: 'Bubble!', text: d.cfg.h4h ? 'Hand-for-hand is on.' : `${n} players left, ${paid} paid. Start hand-for-hand.` });
+  if (!regOpen(L, d.cfg, at) && paid && n === paid && n > 1) out.push({ id: `itm:${n}`, kind: 'itm', level: 'info', title: 'In the money!', text: d.cfg.h4h ? 'Every player left is paid. Turn hand-for-hand off.' : 'Every player left is paid.' });
+  for (const e of (d.events || []).slice(0, 15)) if (e.kind === 'seat') out.push({ id: `seat:${e.id}`, kind: 'seat', level: 'seat', title: 'New player', text: e.detail, at: e.at });
+  return out;
+}
+
+/* ---------------- Tournament report ---------------- */
+// From the staff view (config, entries, tx, summary): who bought in and how, promos, tickets, rebuys, add-ons, and ITM.
+export function buildReport(view) {
+  const live = view.tx.filter((x) => !x.voided), ents = new Map(view.entries.map((e) => [e.id, e]));
+  const money = live.filter((x) => x.kind !== 'payout');
+  const sum = (l, k) => l.reduce((a, x) => a + (Number(x[k]) || 0), 0);
+  const group = (k) => { const l = money.filter((x) => x.kind === k); return { count: l.length, collected: sum(l.filter((x) => x.method !== 'ticket'), 'amount'), list: sum(l, 'list_price'), contrib: sum(l, 'contrib') }; };
+  const players = new Set(view.entries.filter((e) => e.status !== 'void').map((e) => (e.member_id ? 'm' + e.member_id : 'g' + e.name.toLowerCase())));
+  const row = (x) => { const e = ents.get(x.entry_id) || {}; return { id: x.id, at: x.at, kind: x.kind, name: e.name || '', nick: e.nick || '', member_no: e.member_no || '', method: x.method, list_price: x.list_price, amount: x.amount, discount: x.discount, ticket_value: x.ticket_value, promo: x.promo, note: x.note, approved_by: x.approved_by, actor: x.actor }; };
+  const promos = money.filter((x) => x.promo).map(row);
+  const tickets = money.filter((x) => x.method === 'ticket').map(row);
+  const byMethod = {};
+  for (const x of money) { const m = byMethod[x.method] || (byMethod[x.method] = { count: 0, amount: 0 }); m.count++; m.amount += x.method === 'ticket' ? 0 : x.amount; }
+  const payouts = live.filter((x) => x.kind === 'payout');
+  const paidPlaces = view.summary.payouts.places;
+  const itm = view.entries.filter((e) => e.status !== 'void' && e.place && (e.place <= paidPlaces || e.prize || e.due)).sort((a, b) => a.place - b.place).map((e) => {
+    const p = payouts.find((x) => x.entry_id === e.id);
+    return { place: e.place, place_to: e.place_to, name: e.name, nick: e.nick, member_no: e.member_no, nationality: e.nationality, due: e.due, note: e.due_note, paid: p ? p.amount : 0, paid_at: p ? p.at : null, method: p ? p.method : '', card: p ? !!p.card_uid : false, approved_by: p ? p.approved_by : '', deal: p && p.note ? p.note : '' };
+  });
+  return {
+    tournament: view.tourney, finished: view.tourney.status === 'finished',
+    players: players.size, entries: view.summary.entries,
+    buyin: group('buyin'), rebuy: group('rebuy'), addon: group('addon'),
+    feeWaived: { count: promos.filter((x) => x.promo === 'feewaived').length, amount: sum(promos.filter((x) => x.promo === 'feewaived'), 'discount') },
+    special: { count: promos.filter((x) => x.promo === 'special').length, amount: sum(promos.filter((x) => x.promo === 'special'), 'discount') },
+    tickets: { count: tickets.length, value: sum(tickets, 'ticket_value') },
+    byMethod, promos, ticketList: tickets,
+    collected: sum(money.filter((x) => x.method !== 'ticket'), 'amount'),
+    fees: view.summary.fees, discounts: sum(money, 'discount'),
+    service: view.summary.service || 0, leaderboard: view.summary.leaderboard || 0, servicePct: view.config.prize.servicePct || 0, leaderboardPct: view.config.prize.leaderboardPct || 0,
+    ticketPrizes: view.summary.payouts.tickets || 0,
+    regFee: (() => { const r = view.config.regFee || { pagcorPct: 25, cdcPct: 5 }, f = view.summary.fees, pg = Math.round(f * r.pagcorPct / 100), cdc = Math.round(f * r.cdcPct / 100); return { total: f, pagcorPct: r.pagcorPct, cdcPct: r.cdcPct, pagcor: pg, cdc, net: f - pg - cdc }; })(), contributions: view.summary.contributions, pool: view.summary.pool, overlay: view.summary.overlay,
+    paidOut: sum(payouts, 'amount'), paidPlaces, itm,
+    voided: view.tx.filter((x) => x.voided).length,
+  };
 }
 
 /* ---------------- Formatting ---------------- */
