@@ -2,7 +2,7 @@
 // so the planner can be tried without touching the live system. Nothing is sent anywhere.
 import { SHIFT_CODES, DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
 
-const KEY = 'everest-staffing-demo-v4';
+const KEY = 'everest-staffing-demo-v5';
 // Staff and the Dec 1–15 schedule Geraldine prepared (Charles left out for now; Geraldine works Dec 7–11).
 const SEED_PEOPLE = [
   ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception', 'dealer'], []], ['Wilmer', ['dealer', 'floor'], []],
@@ -76,6 +76,14 @@ async function handle(path, method, body, q) {
       tipRoster: [['Dealer', ['Wilmer', 'Lhen', 'Mhaiy', 'Ysay', 'Naj']], ['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]].map(([role, names]) => ({ role, names })) });
   }
   if (path === '/staffing/stats') return json(stats(q.get('from'), q.get('to')));
+  if (path === '/staffing/runs') { // sample tables: one from 18:30, a second on busy nights
+    const d = q.get('day'), start = Date.parse(d + 'T10:00:00+08:00') / 1000, at = (h, m = 0) => start + ((h - 10 + 24) % 24) * 3600 + m * 60;
+    const w = wd(d), runs = [{ table_name: 'Table 1', opened_at: at(18, 30), closed_at: at(w === 5 || w === 6 ? 4 : 2) }];
+    if (w === 5 || w === 6 || TOURNAMENT.includes(d)) runs.push({ table_name: 'Table 2', opened_at: at(20, 45), closed_at: at(0, 30) });
+    if (TOURNAMENT.includes(d)) runs.push({ table_name: 'Tournament', opened_at: at(13), closed_at: at(22) });
+    const now = Date.now() / 1000 | 0;
+    return json({ day: d, start, end: start + 86400, now, runs: runs.filter((r) => r.opened_at < now).map((r) => ({ ...r, closed_at: r.closed_at > now ? null : r.closed_at })) });
+  }
   if (path === '/staffing/doc' && method === 'POST') {
     const { kind, id, op, data, ifVersion } = body, key = kind + '/' + id, cur = S.docs[key];
     const manager = who.role !== 'staff';

@@ -81,29 +81,59 @@ const setupBanner = () => (!D.templates.length || !D.people.length) && isManager
 const ROLE_COLOR = { floor: '#1F5FA8', reception: '#7A4FB5', cage: '#B7791F', service: '#1E6B43', dealer: '#2A3442' };
 const roleColor = (r) => ROLE_COLOR[r] || ['#A23B72', '#2E86AB', '#6C757D'][[...r].reduce((a, c) => a + c.charCodeAt(0), 0) % 3];
 // Bars of who works when, with a count per role for every hour underneath (red = below the hourly minimum while dealers are on).
-function ganttHtml(day, plan, att = {}) {
+const hm = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m`; };
+function ganttHtml(day, plan, att = {}, runs = null) {
   const bars = C.timeline(plan, ctx());
-  if (!bars.length) return '<p class="muted">Nobody is planned on this day.</p>';
-  const h0 = Math.max(0, Math.floor(Math.min(...bars.map((b) => b.from)) / 60) - 1), h1 = Math.min(24, Math.ceil(Math.max(...bars.map((b) => b.to)) / 60) + 1), span = (h1 - h0) * 60;
+  if (!bars.length && !(runs && runs.length)) return '<p class="muted">Nobody is planned on this day.</p>';
+  const ends = [...bars, ...(runs || [])];
+  const h0 = Math.max(0, Math.floor(Math.min(...ends.map((b) => b.from)) / 60) - 1), h1 = Math.min(24, Math.ceil(Math.max(...ends.map((b) => b.to)) / 60) + 1), span = (h1 - h0) * 60;
+  const absent = Object.entries(att).filter(([, m]) => m && m.status === 'absent').map(([n]) => n);
+  const U = runs ? C.usage(plan, ctx(), runs, absent) : null;
+  const tl = (m) => C.hourLabel(Math.round(m));
   const pct = (m) => ((m - h0 * 60) / span) * 100, hours = Array.from({ length: h1 - h0 }, (_, i) => h0 + i);
   const cov = C.coverage(plan, ctx()), gaps = C.hourGaps(plan, ctx()), min = D.settings.hourlyMin || {};
   const n = manilaNow(), rel = day === bizToday() ? ((n.hour * 60 + +n.time.slice(3) - 600 + 1440) % 1440) : null;
   const nowLine = rel != null && rel >= h0 * 60 && rel <= h1 * 60 ? `<i class="gnow" style="left:${pct(rel)}%"></i>` : '';
   const grid = `<div class="gtrack-bg">${hours.map((h) => `<span style="left:${pct(h * 60)}%"></span>`).join('')}</div>`;
-  const rows = bars.map((b) => { const st = (att[b.name] || {}).status;
+  // Tables from PPM on top: the bar is open time, the light ends are the 30-minute set-up / close-down.
+  const tables = U ? [...new Set(runs.map((r) => r.table))].sort() : [];
+  const tableRows = tables.map((t) => `<div class="grow"><div class="gname"><span class="gdot" style="background:var(--gold)"></span><b>${esc(t)}</b><small>table</small></div>
+      <div class="gtrack">${grid}${nowLine}${runs.filter((r) => r.table === t).map((r) => `<div class="gprep" style="left:${pct(Math.max(h0 * 60, r.from - C.PREP))}%;width:${pct(Math.min(h1 * 60, r.to + C.PREP)) - pct(Math.max(h0 * 60, r.from - C.PREP))}%"></div><div class="gbar gtable" style="left:${pct(r.from)}%;width:${pct(r.to) - pct(r.from)}%" title="${esc(t)} ${tl(r.from)}–${r.live ? 'now' : tl(r.to)}"><span>${tl(r.from)}–${r.live ? 'open' : tl(r.to)} · ${hm(r.to - r.from)}</span></div>`).join('')}</div></div>`).join('');
+  const openRow = U ? `<div class="grow cov"><div class="gname"><b>Tables open</b></div><div class="gcells">${hours.map((h) => { const sl = U.open.slice(h * 60, h * 60 + 60), mx = Math.max(...sl); return `<span class="${mx ? 'tb' : ''}" title="${esc(C.hourLabel(h * 60))}">${mx || ''}</span>`; }).join('')}</div></div>` : '';
+  const extraRow = U ? `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor('dealer')}"></span>Extra dealers</div><div class="gcells">${hours.map((h) => { const mn = U.extraDealer.slice(h * 60, h * 60 + 60).reduce((a, v) => a + v, 0), mx = Math.max(...U.extraDealer.slice(h * 60, h * 60 + 60)); return `<span class="${mx ? 'gap' : ''}" title="${esc(C.hourLabel(h * 60))} · ${hm(mn)} of extra dealer time">${mx ? '+' + mx : ''}</span>`; }).join('')}</div></div>` : '';
+  const rows = bars.map((b) => { const st = (att[b.name] || {}).status, pu = U && U.person.find((x) => x.name === b.name);
+    const idle = pu ? pu.idle.filter(([a, z]) => a < b.to && z > b.from).map(([a, z]) => `<div class="gidle" style="left:${pct(Math.max(a, b.from))}%;width:${pct(Math.min(z, b.to)) - pct(Math.max(a, b.from))}%" title="Idle ${tl(Math.max(a, b.from))}–${tl(Math.min(z, b.to))}: no table open or being set up"></div>`).join('') : '';
     return `<div class="grow"><div class="gname"><span class="gdot" style="background:${roleColor(b.role)}"></span><b>${esc(b.name)}</b><small>${esc(roleName(b.role))}</small></div>
-      <div class="gtrack">${grid}${nowLine}<div class="gbar ${st === 'absent' ? 'absent' : ''}" style="left:${pct(b.from)}%;width:${pct(b.to) - pct(b.from)}%;background:${roleColor(b.role)}" title="${esc(b.name)} · ${esc(b.label)} ${b.start}–${b.end}"><span>${esc(b.label)} ${b.start}–${b.end}${b.tbc ? ' (TBC)' : ''}${st === 'absent' ? ' · ABSENT' : st === 'late' ? ' · late' : ''}</span></div></div></div>`; }).join('');
+      <div class="gtrack">${grid}${nowLine}<div class="gbar ${st === 'absent' ? 'absent' : ''}" style="left:${pct(b.from)}%;width:${pct(b.to) - pct(b.from)}%;background:${roleColor(b.role)}" title="${esc(b.name)} · ${esc(b.label)} ${b.start}–${b.end}"><span>${esc(b.label)} ${b.start}–${b.end}${b.tbc ? ' (TBC)' : ''}${st === 'absent' ? ' · ABSENT' : st === 'late' ? ' · late' : ''}</span></div>${idle}</div>${pu && pu.idleMin ? `<div class="gidletxt">idle ${hm(pu.idleMin)}</div>` : ''}</div>`; }).join('');
   const covRows = D.settings.roles.filter((r) => cov[r.id] && cov[r.id].some((x) => x.length) || min[r.id] > 0).map((r) => `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor(r.id)}"></span>${esc(r.name)}</div>
       <div class="gcells">${hours.map((h) => { const c = cov[r.id][h].length, gap = gaps.some((g) => g.role === r.id && h >= g.from && h < g.to); return `<span class="${gap ? 'gap' : c ? 'on' : ''}" title="${esc(C.hourLabel(h * 60))} · ${esc(cov[r.id][h].join(', ') || 'nobody')}">${c || (gap ? '0' : '')}</span>`; }).join('')}</div></div>`).join('');
   return `<div class="gantt"><div class="grow ghead"><div class="gname"></div><div class="gcells">${hours.map((h) => `<span>${String((h + 10) % 24).padStart(2, '0')}</span>`).join('')}</div></div>
-    ${rows}<div class="grow ghead"><div class="gname small muted">People per hour</div><div></div></div>${covRows}</div>
+    ${U ? (tables.length ? tableRows : '<div class="grow"><div class="gname"><b>Tables</b></div><div class="small muted">No table opened in PPM on this day.</div></div>') + '<div class="gsep"></div>' : ''}
+    ${rows}<div class="grow ghead"><div class="gname small muted">Per hour</div><div></div></div>${openRow}${covRows}${extraRow}</div>
+    ${U ? usageSummary(U) : ''}
     ${gaps.length ? `<div class="issues">${gaps.map((g) => `<div class="e">• No ${esc(roleName(g.role))} ${esc(g.label)} while dealers are on</div>`).join('')}</div>` : '<p class="small" style="color:var(--green)">Every role is covered in every hour the tables run.</p>'}`;
+}
+
+function usageSummary(U) {
+  const useful = U.staffMin - U.idleMin - U.extraDealerMin, pctUse = U.staffMin ? Math.round((useful / U.staffMin) * 100) : 0;
+  const idlers = U.person.filter((p) => p.idleMin).sort((a, b) => b.idleMin - a.idleMin);
+  return `<div class="grid" style="margin-top:12px">
+    <div class="tile"><div class="k">Table hours (PPM)</div><div class="v">${hm(U.tableMin)}</div></div>
+    <div class="tile"><div class="k">Staff hours on duty</div><div class="v">${hm(U.staffMin)}</div></div>
+    <div class="tile"><div class="k">Idle staff time (no table)</div><div class="v" style="color:${U.idleMin ? 'var(--red)' : 'var(--green)'}">${hm(U.idleMin)}</div></div>
+    <div class="tile"><div class="k">Extra dealer time</div><div class="v" style="color:${U.extraDealerMin ? 'var(--red)' : 'var(--green)'}">${hm(U.extraDealerMin)}</div><div class="small muted">dealers beyond tables + ${D.settings.dealerExtra}</div></div>
+    <div class="tile"><div class="k">Staff time used</div><div class="v">${pctUse}%</div></div></div>
+    <div class="issues" style="margin-top:8px">${U.openSegs.length ? '' : '<div class="w">• No table ran — everyone on duty counts as idle.</div>'}
+      ${idlers.length ? `<div class="w">• Idle: ${idlers.map((p) => `${esc(p.name)} ${hm(p.idleMin)} (${p.idle.map(([a, b]) => C.hourLabel(a) + '–' + C.hourLabel(b)).join(', ')})`).join(' · ')}</div>` : ''}
+      ${U.extraSegs.length ? `<div class="w">• Extra dealers: ${U.extraSegs.map((x) => `${C.hourLabel(x.from)}–${C.hourLabel(x.to)} +${x.n}`).join(' · ')}</div>` : ''}</div>
+    <p class="small muted">Set-up (30 min before a table opens) and close-down (30 min after it closes) count as working time, not idle. Absent people are left out.</p>`;
 }
 
 // ---------- Today ----------
 async function vToday(view) {
   const day = hashParts().q.get('d') || bizToday();
   await load(C.addDays(day, -1), C.addDays(day, 1));
+  let runs = null; try { const r = await api('/staffing/runs?' + new URLSearchParams({ day })); runs = C.runsToMinutes(r.runs, r.start, r.now); } catch (e) {}
   const saved = !!D.days[day], plan = planOf(day), att = (D.attend[day] && D.attend[day].marks) || {}, issues = C.checkDay(day, plan, ctx());
   const wm = C.workMap(plan, D.templates, D.settings);
   const onLeave = D.leaves.filter((l) => l.status === 'approved' && l.from <= day && l.to >= day);
@@ -121,7 +151,7 @@ async function vToday(view) {
       <div class="tile"><div class="k">Absent</div><div class="v">${absent.length}</div></div>
       <div class="tile"><div class="k">On leave</div><div class="v">${onLeave.length}</div></div>
     </div>
-    ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Who is on, hour by hour</h2><span class="small muted">Business day from 10:00. Bars by role; the red line is now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att)}</div></section>`}
+    ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Tables and staff, hour by hour</h2><span class="small muted">Business day from 10:00. Gold = tables open in PPM; hatched = idle; red line = now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att, runs)}</div></section>`}
     ${plan.type === 'closed' ? '<div class="card"><h2>Closed</h2><p class="sub">No shifts today.</p></div>' : plan.shifts.map((s, i) => {
       const info = C.shiftInfo(s, D.templates, D.settings, plan.type);
       return `<section class="card today-shift"><div class="row between"><h2>${esc(info.name)} · ${info.start}–${info.end}</h2><span class="muted">${info.open ? '' : `${info.tables} table${info.tables === 1 ? '' : 's'} · `}${info.hours} h${info.tbc ? ' · times TBC' : ''}</span></div>

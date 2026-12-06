@@ -119,6 +119,14 @@ export async function handleStaffing(req, env, path, now, reply, user, role) {
       leaves, tipRoster: await tipRoster(env, to),
     });
   }
+  // Table runs of one business day (10:00 → 10:00 Manila), for comparing staff hours with tables open.
+  if (path === '/staffing/runs' && req.method === 'GET') {
+    const day = new URL(req.url).searchParams.get('day');
+    if (!DAY.test(day || '')) return reply({ error: 'Give a day.' }, 400);
+    const a = dayStart(day) + BIZ_START * HOUR, b = a + 24 * HOUR;
+    const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?) ORDER BY table_name,opened_at').bind(b, a));
+    return reply({ day, start: a, end: b, now, runs });
+  }
   if (path === '/staffing/stats' && req.method === 'GET') {
     const q = new URL(req.url).searchParams, from = q.get('from'), to = q.get('to'), weeks = Math.min(12, Math.max(1, Math.floor(Number(q.get('weeks')) || 6)));
     if (!DAY.test(from || '') || !DAY.test(to || '') || from > to || Date.parse(to) - Date.parse(from) > 120 * 864e5) return reply({ error: 'Give from and to days (120 days or fewer).' }, 400);

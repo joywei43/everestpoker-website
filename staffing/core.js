@@ -294,3 +294,43 @@ export function parseSheet(rows, people, templates, year) {
   }
   return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes] };
 }
+
+// ---------- Staff time vs tables open ----------
+// runs: [{table, from, to}] in minutes after 10:00. A table needs its dealers and the room needs its staff from
+// PREP minutes before it opens until PREP minutes after it closes (setting up and closing down are not idle).
+// Idle = someone on duty while no table is open or being set up / closed. Extra dealer = more dealers on than
+// (tables needed + dealerExtra) while tables run. Absent people are left out.
+export const PREP = 30;
+export function usage(plan, ctx, runs, absent = []) {
+  const S = settingsOf(ctx.settings), M = 1440, extraRule = +S.dealerExtra || 0;
+  const open = new Uint8Array(M), need = new Uint8Array(M);
+  for (const r of runs || []) {
+    const a = Math.max(0, Math.floor(r.from)), b = Math.min(M, Math.ceil(r.to));
+    for (let m = a; m < b; m++) open[m]++;
+    for (let m = Math.max(0, a - PREP); m < Math.min(M, b + PREP); m++) need[m]++;
+  }
+  const out = new Set((absent || []).map(lc));
+  const bars = timeline(plan, ctx).filter((b) => !out.has(lc(b.name)));
+  const dealersOn = new Uint8Array(M), people = new Map();
+  for (const b of bars) {
+    const k = lc(b.name); if (!people.has(k)) people.set(k, { name: b.name, role: b.role, on: new Uint8Array(M) });
+    const p = people.get(k);
+    for (let m = Math.max(0, b.from); m < Math.min(M, b.to); m++) { if (!p.on[m] && b.role === 'dealer') dealersOn[m]++; p.on[m] = 1; }
+  }
+  const segs = (pred) => { const s = []; let st = null; for (let m = 0; m <= M; m++) { const v = m < M && pred(m); if (v && st == null) st = m; if (!v && st != null) { s.push([st, m]); st = null; } } return s; };
+  const person = [...people.values()].map((p) => {
+    const idle = segs((m) => p.on[m] && !need[m]);
+    return { name: p.name, role: p.role, onMin: p.on.reduce((a, v) => a + v, 0), idleMin: idle.reduce((a, [x, y]) => a + y - x, 0), idle };
+  });
+  const extraDealer = new Uint8Array(M);
+  for (let m = 0; m < M; m++) if (need[m]) extraDealer[m] = Math.max(0, dealersOn[m] - (need[m] + extraRule));
+  const extraSegs = segs((m) => extraDealer[m] > 0).map(([a, b]) => ({ from: a, to: b, n: Math.max(...extraDealer.slice(a, b)) }));
+  const tableMin = open.reduce((a, v) => a + v, 0);
+  const staffMin = person.reduce((a, p) => a + p.onMin, 0), idleMin = person.reduce((a, p) => a + p.idleMin, 0);
+  const extraDealerMin = extraDealer.reduce((a, v) => a + v, 0);
+  return { open, need, dealersOn, extraDealer, extraSegs, person, tableMin, staffMin, idleMin, extraDealerMin,
+    openSegs: segs((m) => open[m] > 0), prepSegs: segs((m) => need[m] > 0 && !open[m]) };
+}
+// Table runs from the API (unix seconds) → minutes after 10:00 of the business day.
+export const runsToMinutes = (runs, start, now) => (runs || []).map((r) => ({ table: r.table_name, from: (r.opened_at - start) / 60, to: ((r.closed_at == null ? now : r.closed_at) - start) / 60, live: r.closed_at == null }))
+  .filter((r) => r.to > 0 && r.from < 1440).map((r) => ({ ...r, from: Math.max(0, r.from), to: Math.min(1440, r.to) }));

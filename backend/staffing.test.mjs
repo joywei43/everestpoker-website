@@ -97,4 +97,7 @@ assert.equal(r.status, 200); assert.equal(r.body.tableHours['2026-12-01'], 11); 
 const tue = r.body.byWeekday[2]; // 2026-12-01 is a Tuesday; index 0 = 10:00
 assert.equal(tue[8], 1, '18:30 one table'); assert.equal(tue[10], 2, '20:30 two tables'); assert.equal(tue[16], 0, '02:30 closed');
 
+r = await call('/staffing/runs?day=2026-12-01', 'GET', null, maria);
+assert.equal(r.status, 200); assert.deepEqual(r.body.runs.map((x) => x.table_name), ['T1', 'T2']); assert.equal(r.body.start, t('2026-12-01T10:00:00+08:00'));
+assert.equal((await call('/staffing/runs?day=2026-12-02', 'GET', null, maria)).body.runs.length, 0, 'the 02:00 close belongs to the 1st');
 console.log('PASS staffing: permissions, versions, day plan → tip schedule, attendance absent → off, closed day, leave flow, range read, stats');
