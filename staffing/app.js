@@ -85,7 +85,8 @@ const hm = (min) => { const h = Math.floor(min / 60), m = Math.round(min % 60); 
 function ganttHtml(day, plan, att = {}, runs = null) {
   const bars = C.timeline(plan, ctx());
   if (!bars.length && !(runs && runs.length)) return '<p class="muted">Nobody is planned on this day.</p>';
-  const ends = [...bars, ...(runs || [])];
+  const ots = Object.entries(att).filter(([, m]) => m && m.ot).map(([n, m]) => ({ name: n, ...m.ot, x: C.overtimeOf(plan, ctx(), n, m.ot.until) })).filter((o) => o.x && o.x.minutes > 0);
+  const ends = [...bars, ...(runs || []), ...ots.map((o) => o.x)];
   const h0 = Math.max(0, Math.floor(Math.min(...ends.map((b) => b.from)) / 60) - 1), h1 = Math.min(24, Math.ceil(Math.max(...ends.map((b) => b.to)) / 60) + 1), span = (h1 - h0) * 60;
   const absent = Object.entries(att).filter(([, m]) => m && m.status === 'absent').map(([n]) => n);
   const U = runs ? C.usage(plan, ctx(), runs, absent) : null;
@@ -102,9 +103,10 @@ function ganttHtml(day, plan, att = {}, runs = null) {
   const openRow = U ? `<div class="grow cov"><div class="gname"><b>Tables open</b></div><div class="gcells">${hours.map((h) => { const sl = U.open.slice(h * 60, h * 60 + 60), mx = Math.max(...sl); return `<span class="${mx ? 'tb' : ''}" title="${esc(C.hourLabel(h * 60))}">${mx || ''}</span>`; }).join('')}</div></div>` : '';
   const extraRow = U ? `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor('dealer')}"></span>Extra dealers</div><div class="gcells">${hours.map((h) => { const mn = U.extraDealer.slice(h * 60, h * 60 + 60).reduce((a, v) => a + v, 0), mx = Math.max(...U.extraDealer.slice(h * 60, h * 60 + 60)); return `<span class="${mx ? 'gap' : ''}" title="${esc(C.hourLabel(h * 60))} · ${hm(mn)} of extra dealer time">${mx ? '+' + mx : ''}</span>`; }).join('')}</div></div>` : '';
   const rows = bars.map((b) => { const st = (att[b.name] || {}).status, pu = U && U.person.find((x) => x.name === b.name);
+    const lead = pu ? pu.idle.filter(([a, z]) => a <= b.from && z > b.from).reduce((v, [, z]) => Math.max(v, ((Math.min(z, b.to) - b.from) / (b.to - b.from)) * 100), 0) : 0; // keep the label clear of hatching at the start
     const idle = pu ? pu.idle.filter(([a, z]) => a < b.to && z > b.from).map(([a, z]) => `<div class="gidle" style="left:${pct(Math.max(a, b.from))}%;width:${pct(Math.min(z, b.to)) - pct(Math.max(a, b.from))}%" title="Idle ${tl(Math.max(a, b.from))}–${tl(Math.min(z, b.to))}: no table open or being set up"></div>`).join('') : '';
     return `<div class="grow"><div class="gname"><span class="gdot" style="background:${roleColor(b.role)}"></span><b>${esc(b.name)}</b><small>${esc(roleName(b.role))}</small></div>
-      <div class="gtrack">${grid}${nowLine}<div class="gbar ${st === 'absent' ? 'absent' : ''}" style="left:${pct(b.from)}%;width:${pct(b.to) - pct(b.from)}%;background:${roleColor(b.role)}" title="${esc(b.name)} · ${esc(b.label)} ${b.start}–${b.end}"><span>${esc(b.label)} ${b.start}–${b.end}${b.tbc ? ' (TBC)' : ''}${st === 'absent' ? ' · ABSENT' : st === 'late' ? ' · late' : ''}</span></div>${idle}</div>${pu && pu.idleMin ? `<div class="gidletxt">idle ${hm(pu.idleMin)}</div>` : ''}</div>`; }).join('');
+      <div class="gtrack">${grid}${nowLine}<div class="gbar ${st === 'absent' ? 'absent' : ''}" style="left:${pct(b.from)}%;width:${pct(b.to) - pct(b.from)}%;background:${roleColor(b.role)}" title="${esc(b.name)} · ${esc(b.label)} ${b.start}–${b.end}"><span style="${lead ? `margin-left:${Math.min(lead, 70)}%` : ''}">${esc(b.label)} ${b.start}–${b.end}${b.tbc ? ' (TBC)' : ''}${st === 'absent' ? ' · ABSENT' : st === 'late' ? ' · late' : ''}</span></div>${idle}${ots.filter((o) => C.lc(o.name) === C.lc(b.name) && o.x.from === b.to).map((o) => `<div class="gbar got ${o.approvedBy ? 'ok' : ''}" style="left:${pct(o.x.from)}%;width:${pct(o.x.to) - pct(o.x.from)}%" title="Overtime to ${esc(o.until)} · ${o.approvedBy ? 'approved by ' + esc(o.approvedBy) : 'not approved'} · ${esc(o.reason || '')}"><span>OT ${hm(o.x.minutes)}</span></div>`).join('')}</div>${pu && pu.idleMin ? `<div class="gidletxt">idle ${hm(pu.idleMin)}</div>` : ''}</div>`; }).join('');
   const covRows = D.settings.roles.filter((r) => cov[r.id] && cov[r.id].some((x) => x.length) || min[r.id] > 0).map((r) => `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor(r.id)}"></span>${esc(r.name)}</div>
       <div class="gcells">${hours.map((h) => { const c = cov[r.id][h].length, gap = gaps.some((g) => g.role === r.id && h >= g.from && h < g.to); return `<span class="${gap ? 'gap' : c ? 'on' : ''}" title="${esc(C.hourLabel(h * 60))} · ${esc(cov[r.id][h].join(', ') || 'nobody')}">${c || (gap ? '0' : '')}</span>`; }).join('')}</div></div>`).join('');
   return `<div class="gantt"><div class="grow ghead"><div class="gname"></div><div class="gcells">${hours.map((h) => `<span>${String((h + 10) % 24).padStart(2, '0')}</span>`).join('')}</div></div>
@@ -150,6 +152,7 @@ async function vToday(view) {
       ${(() => { const gaps = shortages.reduce((a, x) => a + (+(x.text.match(/short (\d+)/) || [0, 0])[1]), 0) + absent.filter((n) => wm.has(C.lc(n))).length + hourGapN; return `<div class="tile"><div class="k">Gaps (missing, absent, uncovered hours)</div><div class="v" style="color:${gaps ? 'var(--red)' : 'var(--green)'}">${gaps}</div></div>`; })()}
       <div class="tile"><div class="k">Absent</div><div class="v">${absent.length}</div></div>
       <div class="tile"><div class="k">On leave</div><div class="v">${onLeave.length}</div></div>
+      ${(() => { const list = Object.entries(att).filter(([, m]) => m && m.ot), tot = list.reduce((a, [n, m]) => a + ((C.overtimeOf(plan, ctx(), n, m.ot.until) || { minutes: 0 }).minutes), 0), notOk = list.filter(([, m]) => !m.ot.approvedBy).length; return `<div class="tile"><div class="k">Overtime</div><div class="v" style="color:${notOk ? 'var(--red)' : 'inherit'}">${hm(tot)}</div><div class="small ${notOk ? '' : 'muted'}" style="${notOk ? 'color:var(--red)' : ''}">${list.length ? `${list.length} person(s)${notOk ? ` · ${notOk} not approved` : ' · all approved'}` : 'none recorded'}</div></div>`; })()}
     </div>
     ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Tables and staff, hour by hour</h2><span class="small muted">Business day from 10:00. Gold = tables open in PPM; hatched = idle; red line = now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att, runs)}</div></section>`}
     ${plan.type === 'closed' ? '<div class="card"><h2>Closed</h2><p class="sub">No shifts today.</p></div>' : plan.shifts.map((s, i) => {
@@ -160,9 +163,10 @@ async function vToday(view) {
           for (let k = 0; k < Math.max(n, names.length); k++) slots.push(names[k] || null);
           return slots.map((nm) => {
             if (!nm) { const f = free(r, info).map((p) => p.name); return `<div class="slot missing"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">Missing</span></span><span class="small muted">${f.length ? 'Free and able: ' + f.map(esc).join(', ') : 'Nobody free with this skill'}</span></div>`; }
-            const m = att[nm] || {}, st = m.status || '';
-            return `<div class="slot"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">${esc(nm)}</span>${m.in ? ` <span class="small muted">in ${esc(m.in)}</span>` : ''}${m.status === 'absent' && free(r, info).length ? ` <span class="small muted">· free to call in: ${free(r, info).map((p) => esc(p.name)).join(', ')}</span>` : ''}</span>
-              ${canMark ? `<span class="seg" role="group" aria-label="Attendance for ${esc(nm)}"><button class="p" data-mark="present" data-n="${esc(nm)}" aria-pressed="${st === 'present'}">Present</button><button class="l" data-mark="late" data-n="${esc(nm)}" aria-pressed="${st === 'late'}">Late</button><button class="a" data-mark="absent" data-n="${esc(nm)}" aria-pressed="${st === 'absent'}">Absent</button></span>` : `<span class="chip">${esc(st || '—')}</span>`}</div>`;
+            const m = att[nm] || {}, st = m.status || '', ot = m.ot ? C.overtimeOf(plan, ctx(), nm, m.ot.until) : null;
+            const otChip = m.ot ? `<span class="chip ${m.ot.approvedBy ? 'green' : 'red'}" title="${esc(m.ot.reason || '')}">OT ${hm(ot ? ot.minutes : 0)} · until ${esc(m.ot.until)} · ${m.ot.approvedBy ? 'approved by ' + esc(m.ot.approvedBy) : 'NOT approved'}</span>` : '';
+            return `<div class="slot"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">${esc(nm)}</span>${m.in ? ` <span class="small muted">in ${esc(m.in)}</span>` : ''}${m.status === 'absent' && free(r, info).length ? ` <span class="small muted">· free to call in: ${free(r, info).map((p) => esc(p.name)).join(', ')}</span>` : ''} ${otChip}</span>
+              ${canMark ? `<span class="seg" role="group" aria-label="Attendance for ${esc(nm)}"><button class="p" data-mark="present" data-n="${esc(nm)}" aria-pressed="${st === 'present'}">Present</button><button class="l" data-mark="late" data-n="${esc(nm)}" aria-pressed="${st === 'late'}">Late</button><button class="a" data-mark="absent" data-n="${esc(nm)}" aria-pressed="${st === 'absent'}">Absent</button></span> <button class="btn sm" data-ot="${esc(nm)}">${m.ot ? 'Edit overtime' : 'Overtime'}</button>` : `<span class="chip">${esc(st || '—')}</span>`}</div>`;
           }).join('');
         }).join('')}</section>`;
     }).join('')}
@@ -173,12 +177,39 @@ async function vToday(view) {
   document.getElementById('prev').onclick = () => go(C.addDays(day, -1));
   document.getElementById('next').onclick = () => go(C.addDays(day, 1));
   document.getElementById('dd').onchange = (e) => e.target.value && go(e.target.value);
+  view.querySelectorAll('[data-ot]').forEach((b) => b.onclick = () => overtimeDialog(view, day, plan, b.dataset.ot));
   view.querySelectorAll('[data-mark]').forEach((b) => b.onclick = async () => {
     const n = b.dataset.n, st = b.dataset.mark, cur = D.attend[day], marks = { ...((cur && cur.marks) || {}) };
-    if (marks[n] && marks[n].status === st) delete marks[n];
-    else marks[n] = { status: st, ...(st !== 'absent' && day === bizToday() ? { in: manilaNow().time } : {}) };
+    const prev = marks[n] || {};
+    if (prev.status === st) { const { status, in: _in, ...rest } = prev; if (Object.keys(rest).length) marks[n] = rest; else delete marks[n]; }
+    else marks[n] = { ...prev, status: st, ...(st !== 'absent' && day === bizToday() ? { in: manilaNow().time } : {}) };
     try { await save('attend', day, { marks }, cur ? cur._v : 0); vToday(view); } catch (e) { toast(e.message, 'err'); vToday(view); }
   });
+}
+
+// Record overtime: when the person actually left, why, and whether Geraldine or JOY approved it.
+function overtimeDialog(view, day, plan, name) {
+  const cur = D.attend[day], m = ((cur && cur.marks) || {})[name] || {}, o = m.ot || {};
+  const bars = C.timeline(plan, ctx()).filter((b) => C.lc(b.name) === C.lc(name)), end = bars.length ? bars.map((b) => b.end).sort((a, b) => ((C.toMin(a) - 600 + 1440) % 1440) - ((C.toMin(b) - 600 + 1440) % 1440)).pop() : '';
+  let dlg = document.getElementById('otdlg'); if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'otdlg'; document.body.appendChild(dlg); }
+  dlg.innerHTML = `<form method="dialog"><h2>Overtime · ${esc(name)}</h2><p class="sub">${fmtDay(day)} · planned shift ends ${esc(end || '—')}</p>
+    <div class="form"><label class="f">Left at<input type="time" name="until" required value="${esc(o.until || (day === bizToday() ? manilaNow().time : ''))}"></label>
+    <label class="f">Approved by<select name="approvedBy"><option value="">Not approved yet</option>${C.OT_APPROVERS.map((a) => `<option ${o.approvedBy === a ? 'selected' : ''}>${a}</option>`).join('')}</select></label></div>
+    <label class="f">Reason<input type="text" name="reason" maxlength="200" value="${esc(o.reason || '')}" placeholder="e.g. Table 1 ran to 04:30, needed for the close"></label>
+    <div id="otm" class="small muted"></div>
+    <div class="row between">${m.ot ? '<button class="btn danger" type="button" id="otdel">Remove overtime</button>' : '<span></span>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="otok">Save</button></div></div></form>`;
+  dlg.showModal(); const f = dlg.querySelector('form');
+  const show = () => { const x = C.overtimeOf(plan, ctx(), name, f.until.value); dlg.querySelector('#otm').textContent = x ? `Overtime: ${hm(x.minutes)}` : ''; };
+  f.until.oninput = show; show();
+  const write = async (ot) => {
+    const c = D.attend[day], marks = { ...((c && c.marks) || {}) }, prev = { ...(marks[name] || {}) };
+    if (ot) prev.ot = ot; else delete prev.ot;
+    if (Object.keys(prev).length) marks[name] = prev; else delete marks[name];
+    try { await save('attend', day, { marks }, c ? c._v : 0); dlg.close(); toast(ot ? 'Overtime saved' : 'Overtime removed'); vToday(view); } catch (e) { dlg.querySelector('#otm').textContent = e.message; }
+  };
+  dlg.querySelector('#otok').onclick = () => { if (!f.reportValidity()) return; const x = C.overtimeOf(plan, ctx(), name, f.until.value);
+    write({ until: f.until.value, minutes: x ? x.minutes : 0, reason: f.reason.value.trim(), approvedBy: f.approvedBy.value, recordedBy: me, at: new Date().toISOString() }); };
+  const del = dlg.querySelector('#otdel'); if (del) del.onclick = () => write(null);
 }
 
 // ---------- Planner ----------
@@ -562,11 +593,13 @@ async function vReports(view) {
   const days = range(from, to), plans = Object.fromEntries(days.filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
   const planned = days.filter((d) => plans[d]);
   const totals = C.personTotals(planned, plans, ctx()).filter((p) => p.days);
-  const att = (name) => { const c = { late: 0, absent: 0 }; for (const d of planned) { const m = D.attend[d] && D.attend[d].marks && D.attend[d].marks[name]; if (m && c[m.status] != null) c[m.status]++; } return c; };
+  const otMin = (d, name) => { const m = D.attend[d] && D.attend[d].marks && D.attend[d].marks[name]; const x = m && m.ot ? C.overtimeOf(plans[d], ctx(), name, m.ot.until) : null; return x ? { min: x.minutes, ok: !!m.ot.approvedBy } : null; };
+  const att = (name) => { const c = { late: 0, absent: 0, ot: 0, otNo: 0 }; for (const d of planned) { const m = D.attend[d] && D.attend[d].marks && D.attend[d].marks[name]; if (m && c[m.status] != null) c[m.status]++; const o = otMin(d, name); if (o) { c.ot += o.min; if (!o.ok) c.otNo += o.min; } } return c; };
+  const dayOt = (d) => Object.keys((D.attend[d] && D.attend[d].marks) || {}).reduce((a, n) => a + ((otMin(d, n) || { min: 0 }).min), 0);
   const manHours = (d) => { let h = 0; for (const [, slots] of C.workMap(plans[d], D.templates, D.settings)) h += C.dayHours(slots); return Math.round(h * 10) / 10; };
   const short = (d) => C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error' && /short/.test(x.text)).length;
   const sumMH = planned.reduce((a, d) => a + manHours(d), 0), sumTH = st ? planned.reduce((a, d) => a + (st.tableHours[d] || 0), 0) : 0;
-  const csv = () => { const rows = [['Name', 'Days', 'Hours', 'Late', 'Absent', ...D.settings.roles.map((r) => r.name)], ...totals.map((p) => { const a = att(p.name); return [p.name, p.days, p.hours, a.late, a.absent, ...D.settings.roles.map((r) => p.byRole[r.id] || 0)]; })]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `Everest-staffing-${from}-${to}.csv`; a.click(); };
+  const csv = () => { const rows = [['Name', 'Days', 'Hours', 'Late', 'Absent', 'Overtime (h)', 'Overtime not approved (h)', ...D.settings.roles.map((r) => r.name)], ...totals.map((p) => { const a = att(p.name); return [p.name, p.days, p.hours, a.late, a.absent, (a.ot / 60).toFixed(2), (a.otNo / 60).toFixed(2), ...D.settings.roles.map((r) => p.byRole[r.id] || 0)]; })]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `Everest-staffing-${from}-${to}.csv`; a.click(); };
   const max = st ? Math.max(1, ...st.byWeekday.flat()) : 1;
   view.innerHTML = `<div class="row between"><div><h1>Reports</h1><p class="sub">From saved plans and attendance. Table hours come from PPM (tables open).</p></div>
     <form class="row noprint" id="rf"><input type="date" name="from" value="${from}"> → <input type="date" name="to" value="${to}"><button class="btn sm">Show</button><button class="btn sm" type="button" id="csv">Download CSV</button></form></div>
@@ -574,10 +607,10 @@ async function vReports(view) {
       <div class="tile"><div class="k">Staff hours (planned)</div><div class="v">${Math.round(sumMH)}</div></div>
       <div class="tile"><div class="k">Table hours (PPM)</div><div class="v">${st ? Math.round(sumTH) : '—'}</div></div>
       <div class="tile"><div class="k">Staff hours per table hour</div><div class="v">${sumTH ? (sumMH / sumTH).toFixed(1) : '—'}</div><div class="small muted">lower = leaner</div></div></div>
-    <section class="card"><h2>Per person</h2><div class="tbl"><table><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Late</th><th class="num">Absent</th><th>Roles worked</th><th>Check</th></tr>
-      ${totals.map((p) => { const a = att(p.name); return `<tr><td>${esc(p.name)}</td><td class="num">${p.days}</td><td class="num">${p.hours}</td><td class="num">${a.late || ''}</td><td class="num">${a.absent || ''}</td><td>${Object.entries(p.byRole).map(([r, n]) => `<span class="chip">${esc(roleName(r))} ×${n}</span>`).join('')}</td><td>${p.warn.filter((w) => /in a row/.test(w)).map((w) => `<span class="chip red">${esc(w)}</span>`).join('')}</td></tr>`; }).join('') || '<tr><td colspan="7" class="muted">No saved plans in this range.</td></tr>'}</table></div></section>
-    <section class="card"><h2>Per day</h2><div class="tbl"><table><tr><th>Day</th><th>Type</th><th class="num">People</th><th class="num">Staff hours</th><th class="num">Table hours</th><th class="num">Staff h / table h</th><th class="num">Places short</th></tr>
-      ${days.map((d) => { const p = plans[d], mh = p ? manHours(d) : 0, th = st ? st.tableHours[d] || 0 : 0; return `<tr><td>${fmtDay(d)}</td><td>${p ? typeChip(p.type) : '<span class="chip amber">no plan</span>'}</td><td class="num">${p ? C.workMap(p, D.templates, D.settings).size : ''}</td><td class="num">${p ? mh : ''}</td><td class="num">${st ? th : ''}</td><td class="num">${p && th ? (mh / th).toFixed(1) : ''}</td><td class="num">${p && short(d) ? `<span class="chip red">${short(d)}</span>` : ''}</td></tr>`; }).join('')}</table></div></section>
+    <section class="card"><h2>Per person</h2><div class="tbl"><table><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th class="num">Late</th><th class="num">Absent</th><th class="num">Overtime</th><th class="num">OT not approved</th><th>Roles worked</th><th>Check</th></tr>
+      ${totals.map((p) => { const a = att(p.name); return `<tr><td>${esc(p.name)}</td><td class="num">${p.days}</td><td class="num">${p.hours}</td><td class="num">${a.late || ''}</td><td class="num">${a.absent || ''}</td><td class="num">${a.ot ? hm(a.ot) : ''}</td><td class="num" style="color:var(--red)">${a.otNo ? hm(a.otNo) : ''}</td><td>${Object.entries(p.byRole).map(([r, n]) => `<span class="chip">${esc(roleName(r))} ×${n}</span>`).join('')}</td><td>${p.warn.filter((w) => /in a row/.test(w)).map((w) => `<span class="chip red">${esc(w)}</span>`).join('')}</td></tr>`; }).join('') || '<tr><td colspan="9" class="muted">No saved plans in this range.</td></tr>'}</table></div></section>
+    <section class="card"><h2>Per day</h2><div class="tbl"><table><tr><th>Day</th><th>Type</th><th class="num">People</th><th class="num">Staff hours</th><th class="num">Table hours</th><th class="num">Staff h / table h</th><th class="num">Places short</th><th class="num">Overtime</th></tr>
+      ${days.map((d) => { const p = plans[d], mh = p ? manHours(d) : 0, th = st ? st.tableHours[d] || 0 : 0; return `<tr><td>${fmtDay(d)}</td><td>${p ? typeChip(p.type) : '<span class="chip amber">no plan</span>'}</td><td class="num">${p ? C.workMap(p, D.templates, D.settings).size : ''}</td><td class="num">${p ? mh : ''}</td><td class="num">${st ? th : ''}</td><td class="num">${p && th ? (mh / th).toFixed(1) : ''}</td><td class="num">${p && short(d) ? `<span class="chip red">${short(d)}</span>` : ''}</td><td class="num">${p && dayOt(d) ? hm(dayOt(d)) : ''}</td></tr>`; }).join('')}</table></div></section>
     ${st ? `<section class="card"><h2>Average tables open — last 6 weeks</h2><p class="sub">Use this to set tables per shift: staff the busy hours, trim the quiet ones.</p><div class="tbl"><table class="heat"><tr><th></th>${Array.from({ length: 20 }, (_, h) => `<th>${String((h + st.startHour) % 24).padStart(2, '0')}</th>`).join('')}</tr>
       ${[1, 2, 3, 4, 5, 6, 0].map((w) => `<tr><th>${C.WD[w]} <span class="small muted">(${st.samples[w]})</span></th>${st.byWeekday[w].slice(0, 20).map((v) => `<td style="background:rgba(31,95,168,${(v / max) * 0.75});color:${v / max > 0.5 ? '#fff' : 'inherit'}">${v || ''}</td>`).join('')}</tr>`).join('')}</table></div></section>` : ''}`;
   document.getElementById('rf').onsubmit = (e) => { e.preventDefault(); location.hash = '#/reports?' + new URLSearchParams({ from: e.target.from.value, to: e.target.to.value }); };

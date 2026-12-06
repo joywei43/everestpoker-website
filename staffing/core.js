@@ -334,3 +334,14 @@ export function usage(plan, ctx, runs, absent = []) {
 // Table runs from the API (unix seconds) → minutes after 10:00 of the business day.
 export const runsToMinutes = (runs, start, now) => (runs || []).map((r) => ({ table: r.table_name, from: (r.opened_at - start) / 60, to: ((r.closed_at == null ? now : r.closed_at) - start) / 60, live: r.closed_at == null }))
   .filter((r) => r.to > 0 && r.from < 1440).map((r) => ({ ...r, from: Math.max(0, r.from), to: Math.min(1440, r.to) }));
+
+// ---------- Overtime ----------
+// Who may approve overtime. A supervisor records it on the day; the approver is picked, not signed in.
+export const OT_APPROVERS = ['Geraldine', 'JOY'];
+// Overtime = from the end of the person's last planned shift that day to the time they actually left (clock "HH:MM").
+export function overtimeOf(plan, ctx, name, until) {
+  const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
+  const u = toMin(until); if (!bars.length || u == null) return null;
+  const end = Math.max(...bars.map((b) => b.to)), to = (u - 600 + 1440) % 1440;
+  return { from: end, to: Math.max(end, to), minutes: Math.max(0, to - end) };
+}
