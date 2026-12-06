@@ -103,7 +103,17 @@ button.big{padding:14px 18px;font-size:17px}
 .login{max-width:360px;margin:14vh auto 0;padding:0 16px}
 .lv-row input{padding:5px 7px}
 .mini{font-size:12px}
-@media print{body *{visibility:hidden}#print,#print *{visibility:visible}#print{position:absolute;left:0;top:0;width:80mm;color:#000;background:#fff;font:14px sans-serif;text-align:center}}
+/* 80 mm thermal slips: 72 mm printable, black only, one slip per page (cut between) */
+@page{size:80mm auto;margin:0}
+@media print{html,body{background:#fff!important}body>*:not(#print){display:none!important}#print{display:block!important;width:72mm;margin:0 auto;color:#000;font:12.5px/1.35 Arial,Helvetica,sans-serif}
+ #print .slip{padding:3mm 1mm 6mm;break-after:page;page-break-after:always}#print .slip:last-child{break-after:auto;page-break-after:auto}
+ #print .ph{text-align:center;font-weight:700;letter-spacing:.12em;font-size:13px}#print .pc{text-align:center;margin-bottom:2mm}
+ #print .pt{text-align:center;font-weight:700;font-size:15px;border-top:2px solid #000;border-bottom:2px solid #000;padding:1mm 0;margin:1mm 0 2mm}
+ #print .pl{display:flex;justify-content:space-between;gap:2mm}#print .pl.b{font-weight:800;font-size:16px;margin:1mm 0}
+ #print .hr{border-top:1px dashed #000;margin:2mm 0}#print .pw{text-align:center;font-weight:700;font-size:14px}
+ #print .ps{text-align:center;font-size:64px;font-weight:900;line-height:1}#print .pss{text-align:center;font-size:34px;font-weight:900;margin-bottom:2mm}
+ #print .pn{text-align:center;font-size:20px;font-weight:700}#print .pf{text-align:center;font-size:11px;margin-top:1.5mm}
+ #print .sig{margin-top:9mm;border-top:1px solid #000;padding-top:1mm;font-size:11px}}
 </style>
 </head>
 <body>

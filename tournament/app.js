@@ -241,6 +241,7 @@ function cageView() {
   const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${C.peso(price(p))}${p.fee ? ` (${C.peso(p.contrib)} + ${C.peso(p.fee)} fee)` : ''} · ${C.fmt(p.stack)} chips</small></button>`;
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : ''}` : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
+    <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
     ${S.ticket ? ticketBox() : ''}
     <div class="tap"><div style="flex:1;min-width:240px"><b>Tap the member card</b> on the reader, or type a member number / name.<div class="sub">Guests without a card: use the guest box below.</div></div>
       <div style="flex:1;min-width:240px;position:relative"><input id="mq" placeholder="Member number or name" autocomplete="off" value="${esc(S.q)}"><div class="sugg" id="msugg">${S.search.map((x, i) => `<button data-act="pick" data-i="${i}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.nationality || '')}</span></button>`).join('')}</div></div></div>
@@ -260,14 +261,14 @@ function cageView() {
     ${stats()}
     <h2 style="margin-top:18px">Money records</h2><div class="card" style="padding:0;max-height:620px;overflow:auto"><table><tr><th>Time</th><th>What</th><th>Player</th><th class="r">₱</th><th></th></tr>
       ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' ? '−' : ''}${C.fmt(x.amount)}</td>
-        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<button class="link" data-act="void" data-id="${x.id}">Cancel</button>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
+        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap"><button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && e.status === 'active' ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
   </div></div>`;
 }
 function ticketBox() {
   const t = S.ticket;
   return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)} · ${esc(t.who)} · ${C.peso(t.amount)} ${esc(t.method)}</div>
     ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
-    <div class="row" style="justify-content:center;margin-top:8px">${t.seat ? '<button data-act="print">Print seat ticket</button>' : ''}<button data-act="ticket-close">OK</button></div></div>`;
+    <div class="row" style="justify-content:center;margin-top:8px"><button data-act="print">Print again</button><button data-act="ticket-close">OK</button></div></div>`;
 }
 const placeText = (e) => e.place_to && e.place_to !== e.place ? `${C.ordinal(e.place)}–${C.ordinal(e.place_to)}` : C.ordinal(e.place);
 function payForm(e) {
@@ -526,6 +527,7 @@ document.addEventListener('input', (e) => {
 document.addEventListener('change', (e) => {
   const el = e.target;
   if (el.id === 'csvf' && el.files[0]) { const f = el.files[0]; f.text().then((t) => { try { const L = C.parseLevels(t); if (!confirm(`Replace the structure with ${L.length} rows from ${f.name}?`)) return; S.draft.config.levels = L; render(); toast('Structure imported — press Save settings.'); } catch (x) { toast(x.message, true); } }); return; }
+  if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
   if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox')) render();
@@ -620,9 +622,11 @@ const H = {
   async register(b) {
     const m = S.sel; if (!m) return;
     const r = await act('register', { action: b.dataset.k, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method });
-    if (r) { S.ticket = r; if (m.guest && r.seat) { await loadT(); const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); if (r.seat) printTicket(r, true); }
+    if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
   },
-  print() { printTicket(S.ticket); },
+  print() { printSlips(slipsFor(S.ticket, 'both')); },
+  reprint(b) { reprint(Number(b.dataset.id), b.dataset.k); },
+  'print-test'() { printSlips(`<div class="slip"><div class="ph">EVEREST POKER ROOM</div><div class="pt">PRINTER TEST</div><div class="ps">T1</div><div class="pss">SEAT 9</div><div class="pf">${new Date().toLocaleString('en-GB')}</div></div>`); },
   'ticket-close'() { S.ticket = null; S.sel = null; render(); const q = $('mq'); if (q) q.focus(); },
   void(b) { S.voidId = Number(b.dataset.id); render(); const i = $('vreason'); if (i) i.focus(); },
   async 'void-go'(b) { const reason = ($('vreason') || {}).value || ''; if (!reason.trim()) { toast('Write why.', true); return; } S.voidId = null; await act('void', { tx_id: Number(b.dataset.id), reason }, 'Cancelled — the cage record is cancelled too'); },
@@ -631,7 +635,9 @@ const H = {
   paym(b) { S.method = b.dataset.k; const a = $('payamt') ? $('payamt').value : null, n = $('paynote') ? $('paynote').value : ''; render(); if (a != null && $('payamt')) { $('payamt').value = a; $('paynote').value = n; } },
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();
     if (!confirm(`Pay ${nick(e)} ${C.peso(amount)} in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return; S.payFor = null;
-    await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note }, `Paid ${nick(e)} ${C.peso(amount)}`); },
+    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note }, `Paid ${nick(e)} ${C.peso(amount)}`);
+    const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'payout' && !t.voided);
+    if (x && x.amount && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
   filter(b) { S.filter = b.dataset.k; render(); },
   'pe-start'() { S.payEdit = S.data.summary.payouts.rows.map((r) => ({ amount: r.amount, note: r.note || '' })); if (!S.payEdit.length) S.payEdit = [{ amount: 0, note: '' }]; render(); },
   'pe-add'() { S.payEdit.push({ amount: 0, note: '' }); render(); },
@@ -678,15 +684,54 @@ document.addEventListener('click', (e) => {
   e.preventDefault(); h(b);
 });
 
-// Seat ticket for the player (80 mm receipt printer or any printer).
-function printTicket(t, auto) {
-  if (!t || !t.seat) return;
-  if (auto) return; // printed only when the cashier presses Print
-  const d = S.data;
-  $('print').innerHTML = `<div style="padding:8mm 4mm"><div style="font-weight:700;letter-spacing:.2em">EVEREST POKER ROOM</div><div style="margin:4px 0 10px">${esc(d.tourney.name)}</div>
-    <div style="font-size:40px;font-weight:800">${esc(t.seat.table)}</div><div style="font-size:28px;font-weight:700">SEAT ${t.seat.seat}</div>
-    <div style="margin-top:10px">${esc(t.who)}</div><div>${esc(t.label)} · ${C.peso(t.amount)}</div><div style="font-size:11px;margin-top:8px">${new Date().toLocaleString('en-GB')}</div></div>`;
-  $('print').hidden = false; window.print(); setTimeout(() => { $('print').hidden = true; }, 500);
+/* ---------------- 80 mm thermal printer ---------------- */
+// Printing goes through Chrome to the receipt printer (set it as this computer's default printer).
+// With Chrome started with --kiosk-printing it prints straight away, without the print window.
+// Each slip is its own page, so a printer set to "cut after each page" cuts between the receipt and the seat card.
+const PRINT_MODES = [['both', 'Receipt + seat card'], ['seat', 'Seat card only'], ['receipt', 'Receipt only'], ['off', 'Do not print']];
+const printMode = () => { try { return localStorage.getItem('tourney-print') || 'both'; } catch { return 'both'; } };
+const KIND = (k) => (k === 'rebuy' ? S.data.config.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize' }[k] || k);
+const when = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+const line = (l, r, b) => `<div class="pl${b ? ' b' : ''}"><span>${l}</span><span>${r}</span></div>`;
+const head = () => `<div class="ph">EVEREST POKER ROOM</div><div class="pc">${esc(S.data.tourney.name)}</div>`;
+function receiptSlip(x, e, copy) {
+  const cfg = S.data.config, paidIn = { cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)', free: 'Free' }[x.method] || x.method;
+  const who = e ? `${esc(e.name)}${e.member_no ? '<br>#' + esc(e.member_no) : ' (guest)'}` : '';
+  if (x.kind === 'payout') {
+    return `<div class="slip">${head()}<div class="pt">PRIZE RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
+      <div class="pw">${who}</div>${line('Place', e && e.place ? placeText(e) : '')}${line('Paid in', paidIn)}<div class="hr"></div>${line('PRIZE', C.peso(x.amount), true)}
+      <div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div><div class="pf">${esc(copy || 'Cage copy')}</div></div>`;
+  }
+  return `<div class="slip">${head()}<div class="pt">${esc(KIND(x.kind).toUpperCase())} RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
+    <div class="pw">${who}</div><div class="hr"></div>
+    ${line('Prize pool', C.peso(x.contrib))}${x.fee ? line('Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}${line('Paid in', paidIn)}${line('Chips', C.fmt(x.chips))}
+    ${e && e.tbl ? line('Seat', `${esc(e.tbl)} · ${e.seat}`) : ''}<div class="hr"></div><div class="pf">Cashier · ${esc(x.actor || S.user)}<br>No refunds after the tournament starts.<br>Thank you · Good luck!</div></div>`;
+}
+function seatSlip(e, x) {
+  const L = S.data.config.levels, at = clockNow();
+  return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT ${e.seat}</div>
+    <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
+    <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(Math.floor(now() / 1000))}</div></div>`;
+}
+function printSlips(html) {
+  if (!html) return;
+  $('print').innerHTML = html;
+  $('print').hidden = false;
+  setTimeout(() => { window.print(); setTimeout(() => { $('print').hidden = true; }, 300); }, 50);
+}
+// After a buy-in / rebuy / add-on: the money record and the player's seat from the fresh data.
+function slipsFor(r, mode) {
+  const d = S.data, e = r.seat ? d.entries.find((y) => y.status === 'active' && y.tbl === r.seat.table && y.seat === r.seat.seat) : d.entries.find((y) => y.id === r.entry_id);
+  const x = e && d.tx.find((t) => t.entry_id === e.id && t.kind === r.action && !t.voided);
+  let html = '';
+  if (x && (mode === 'both' || mode === 'receipt') && x.amount) html += receiptSlip(x, e);
+  if (e && r.seat && (mode === 'both' || mode === 'seat')) html += seatSlip(e, x);
+  return html;
+}
+function reprint(txId, what) {
+  const x = S.data.tx.find((t) => t.id === txId), e = x && S.data.entries.find((y) => y.id === x.entry_id);
+  if (!x) return;
+  printSlips(what === 'seat' && e ? seatSlip(e, x) : receiptSlip(x, e, 'Copy'));
 }
 
 /* ---------------- start ---------------- */
