@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -96,5 +96,23 @@ const sh = parseSheet([['', '', 'Tue', 'Wed'], ['DEPT.', 'Name', '12/1', '12/2']
 assert.deepEqual(sh.days, ['2026-12-01', '2026-12-02']);
 assert.deepEqual(sh.entries.map((e) => `${e.person.name} ${e.day} ${e.code}`), ['Cey 2026-12-01 DS', 'Cey 2026-12-02 E', 'Jhianna 2026-12-01 N', 'Jhianna 2026-12-02 ', 'Naj 2026-12-01 N', 'Naj 2026-12-02 ']);
 assert.deepEqual(sh.unknownNames, ['Geraldine']); assert.deepEqual(sh.unknownCodes, ['XX']);
+
+// Staff time vs tables: one table 20:00–02:00 (600–960), a second 22:00–00:00 (720–840).
+const ucodes = [{ id: 'E', start: '17:00', end: '01:00', open: true }, { id: 'N', start: '20:00', end: '04:00', open: true }, { id: 'DS', start: '18:00', end: '02:00', open: true }];
+let up = { type: 'regular', shifts: [] };
+for (const [n, c] of [['Wilmer', 'E'], ['Lhen', 'E'], ['Mhaiy', 'DS'], ['Naj', 'N'], ['Shout', 'N']]) up = setPersonShift(up, P(n), c, ucodes);
+const uctx = { templates: ucodes, settings: null, people, leaves: [] };
+const u = usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }, { table: 'T2', from: 720, to: 840 }]);
+assert.equal(u.tableMin, 360 + 120);
+const idleOf = (n) => u.person.find((x) => x.name === n).idleMin;
+assert.equal(idleOf('Wilmer'), 150, 'E 17:00 on, prep from 19:30 → 2.5 h idle');
+assert.equal(idleOf('Naj'), 90, 'N ends 04:00, close-down ends 02:30 → 1.5 h idle');
+assert.equal(idleOf('Mhaiy'), 90, '18:00–19:30 idle; 01:00–02:00 table still open');
+assert.equal(idleOf('Shout'), 90, 'service counts too');
+// Dealers: 19:30–21:30 one table needed (2 dealers) but 4 on (Wilmer, Lhen, Mhaiy, Naj from 20:00) → extras.
+assert.equal(u.extraDealer[600 - 30], 1, '19:30: 3 dealers for 1 table → 1 extra'); assert.equal(u.extraDealer[610], 2, '20:10: 4 dealers, 1 table → 2 extra');
+assert.equal(u.extraDealer[750], 1, '22:30: 2 tables need 3, 4 on → 1 extra'); assert.equal(u.extraDealer[900], 0, '01:00: T1 only, Mhaiy + Naj = 2 needed'); 
+assert.equal(usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }], ['Naj']).person.some((x) => x.name === 'Naj'), false, 'absent left out');
+assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 600 * 60, closed_at: null }], 1000, 1000 + 700 * 60), [{ table: 'T1', from: 600, to: 700, live: true }]);
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
