@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -114,5 +114,10 @@ assert.equal(u.extraDealer[600 - 30], 1, '19:30: 3 dealers for 1 table → 1 ext
 assert.equal(u.extraDealer[750], 1, '22:30: 2 tables need 3, 4 on → 1 extra'); assert.equal(u.extraDealer[900], 0, '01:00: T1 only, Mhaiy + Naj = 2 needed'); 
 assert.equal(usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }], ['Naj']).person.some((x) => x.name === 'Naj'), false, 'absent left out');
 assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 600 * 60, closed_at: null }], 1000, 1000 + 700 * 60), [{ table: 'T1', from: 600, to: 700, live: true }]);
+
+// Overtime: N ends 04:00 → left 05:30 = 90 min; E ends 01:00 → left 00:30 = 0; not planned → null.
+assert.deepEqual(overtimeOf(up, uctx, 'Naj', '05:30'), { from: 1080, to: 1170, minutes: 90 });
+assert.equal(overtimeOf(up, uctx, 'Wilmer', '00:30').minutes, 0);
+assert.equal(overtimeOf(up, uctx, 'Cey', '03:00'), null);
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
