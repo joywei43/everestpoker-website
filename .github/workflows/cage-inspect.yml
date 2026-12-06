@@ -44,6 +44,7 @@ jobs:
             echo ',"players":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='players'"
             echo ',"shifts":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='shifts'"
             echo ',"manpower":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='manpower'"
+            echo ',"midori":'; q "SELECT id, data, deleted FROM cage_docs WHERE coll='midori'"
             echo ',"ppm":'; q "SELECT version, data FROM ppm WHERE id=1"
             echo ',"room":'; q "SELECT version, data FROM room WHERE id=1"
             echo '}'
