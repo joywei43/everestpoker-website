@@ -696,28 +696,33 @@ const line = (l, r, b) => `<div class="pl${b ? ' b' : ''}"><span>${l}</span><spa
 const head = () => `<div class="ph">EVEREST POKER ROOM</div><div class="pc">${esc(S.data.tourney.name)}</div>`;
 function receiptSlip(x, e, copy) {
   const cfg = S.data.config, paidIn = { cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)', free: 'Free' }[x.method] || x.method;
-  const who = e ? `${esc(e.name)}${e.member_no ? '<br>#' + esc(e.member_no) : ' (guest)'}` : '';
+  const who = e ? `${esc(e.name)}${e.member_no ? ' · #' + esc(e.member_no) : ' (guest)'}` : '';
   if (x.kind === 'payout') {
     return `<div class="slip">${head()}<div class="pt">PRIZE RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
       <div class="pw">${who}</div>${line('Place', e && e.place ? placeText(e) : '')}${line('Paid in', paidIn)}<div class="hr"></div>${line('PRIZE', C.peso(x.amount), true)}
       <div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div><div class="pf">${esc(copy || 'Cage copy')}</div></div>`;
   }
-  return `<div class="slip">${head()}<div class="pt">${esc(KIND(x.kind).toUpperCase())} RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
+  return `<div class="slip">${head()}<div class="pt">${esc(KIND(x.kind).toUpperCase())} RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
     <div class="pw">${who}</div><div class="hr"></div>
-    ${line('Prize pool', C.peso(x.contrib))}${x.fee ? line('Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}${line('Paid in', paidIn)}${line('Chips', C.fmt(x.chips))}
-    ${e && e.tbl ? line('Seat', `${esc(e.tbl)} · ${e.seat}`) : ''}<div class="hr"></div><div class="pf">Cashier · ${esc(x.actor || S.user)}<br>No refunds after the tournament starts.<br>Thank you · Good luck!</div></div>`;
+    ${line('Prize pool' + (x.fee ? ' + fee' : ''), C.peso(x.contrib) + (x.fee ? ' + ' + C.peso(x.fee) : ''))}${line('TOTAL', C.peso(x.amount), true)}${line('Paid in · chips', paidIn + ' · ' + C.fmt(x.chips))}
+    ${e && e.tbl ? line('Seat', `${esc(e.tbl)} · ${e.seat}`) : ''}<div class="pf">Cashier ${esc(x.actor || S.user)} · No refunds after the start · Good luck!</div></div>`;
 }
 function seatSlip(e, x) {
   const L = S.data.config.levels, at = clockNow();
-  return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT ${e.seat}</div>
+  return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="seatrow"><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT<br>${e.seat}</div></div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
     <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(Math.floor(now() / 1000))}</div></div>`;
 }
 function printSlips(html) {
   if (!html) return;
-  $('print').innerHTML = html;
-  $('print').hidden = false;
-  setTimeout(() => { window.print(); setTimeout(() => { $('print').hidden = true; }, 300); }, 50);
+  const box = $('print');
+  box.innerHTML = html; box.hidden = false;
+  // Measure each slip and give it a page exactly that tall (+2 mm), so the printer does not feed blank paper.
+  const mm = (px) => Math.ceil(px * 25.4 / 96) + 2;
+  const css = [...box.querySelectorAll('.slip')].map((el, i) => `#print .slip:nth-child(${i + 1}){page:slip${i}}@page slip${i}{size:80mm ${mm(el.getBoundingClientRect().height)}mm;margin:0}`).join('');
+  let st = $('print-pages'); if (!st) { st = document.createElement('style'); st.id = 'print-pages'; document.head.appendChild(st); }
+  st.textContent = css;
+  setTimeout(() => { window.print(); setTimeout(() => { box.hidden = true; }, 300); }, 50);
 }
 // After a buy-in / rebuy / add-on: the money record and the player's seat from the fresh data.
 function slipsFor(r, mode) {
