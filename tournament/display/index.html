@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="../../admin/favicon.png">
+<title>Everest Tournament Display</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&display=swap">
+<script src="/config.js"></script>
+<style>
+:root{--bg:#081525;--panel:#0d2038;--line:#21405f;--ink:#eef3f9;--sub:#9db2c9;--gold:#efcd8c;--gold2:#d9ab55}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html,body{margin:0;height:100%;background:radial-gradient(ellipse at top,#10294a,var(--bg) 70%);color:var(--ink);font-family:'Barlow Condensed',sans-serif;overflow:hidden}
+.screen{height:100vh;display:grid;grid-template-rows:auto 1fr auto;padding:1.2vh 1.2vw;gap:1.2vh}
+.head{display:grid;grid-template-columns:14vw 1fr 14vw;align-items:center;border-bottom:1px solid var(--line);padding-bottom:1vh}
+.head img{height:9vh;object-fit:contain}
+.head .spade{justify-self:end;font-size:9vh;color:var(--gold2);line-height:1}
+.title{text-align:center}.title h1{margin:0;font-size:7.4vh;font-weight:700;letter-spacing:.03em;line-height:1}.title div{color:var(--gold2);font-size:2.8vh;letter-spacing:.14em;font-weight:600}
+.body{display:grid;grid-template-columns:24vw 1fr 27vw;gap:1.2vw;min-height:0}
+.panel{background:rgba(13,32,56,.85);border:1px solid var(--line);border-radius:1.2vh;padding:1.6vh 1.4vw;min-height:0;overflow:hidden}
+.stat{border-bottom:1px solid var(--line);padding:1.1vh 0}.stat:last-child{border:none}
+.stat span{display:block;font-size:2.1vh;color:var(--sub);letter-spacing:.08em;font-weight:600}
+.stat b{font-size:5.4vh;font-weight:700;line-height:1.05}.stat b.s{font-size:3.6vh}
+.center{display:flex;flex-direction:column;align-items:center;justify-content:space-between;text-align:center}
+.lv{font-size:4.4vh;color:var(--sub);letter-spacing:.14em;font-weight:600}
+.blinds{font-size:12vh;font-weight:700;color:var(--gold);line-height:1}
+.ante{font-size:4.2vh;font-weight:600;letter-spacing:.04em}
+.time{font-size:27vh;font-weight:700;line-height:.95;letter-spacing:.01em}
+.time.paused{color:#f6d98f}
+.next{width:100%;border-top:1px solid var(--line);padding-top:1vh}.next span{font-size:2.2vh;color:var(--sub);letter-spacing:.1em;font-weight:600}.next b{display:block;font-size:5.4vh}
+.foot2{display:grid;grid-template-columns:1fr 1fr;width:100%;border-top:1px solid var(--line);padding-top:1vh}.foot2>div+div{border-left:1px solid var(--line)}.foot2 span{font-size:2.2vh;color:var(--sub);letter-spacing:.1em;font-weight:600}.foot2 b{display:block;font-size:4.6vh}
+.pay h2{margin:0 0 .6vh;display:flex;justify-content:space-between;align-items:baseline;color:var(--gold);font-size:5vh}.pay h2 small{color:var(--sub);font-size:2.2vh}
+.prow{display:flex;justify-content:space-between;font-size:4.3vh;font-weight:600;border-bottom:1px solid rgba(33,64,95,.7);padding:.35vh 0;line-height:1.25}.prow .a{font-weight:700}.prow.empty{color:#3b5778}
+.prow .note{font-size:2.6vh;color:var(--gold2);margin-left:.6vw}
+.pool{display:flex;justify-content:space-between;align-items:baseline;gap:1vw;border-top:2px solid var(--line);margin-top:1vh;padding-top:1vh}.pool span{color:var(--sub);font-size:2.4vh;letter-spacing:.1em;font-weight:600}.pool b{color:var(--gold);font-size:5.8vh;white-space:nowrap}
+.foot{text-align:center;color:var(--sub);font-size:2.4vh;letter-spacing:.14em;font-weight:600;min-height:3vh}
+.banner{position:fixed;left:0;right:0;top:40%;text-align:center;font-size:7vh;font-weight:700;background:rgba(194,55,47,.92);padding:1.4vh 0;letter-spacing:.06em}
+.ann{background:rgba(217,171,85,.18);border:1px solid var(--gold2);color:var(--gold);border-radius:1vh;padding:.6vh 1vw;font-size:3.2vh;font-weight:600;text-align:center}
+.ticker{color:var(--ink);font-size:2.6vh;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ticker b{color:#f2a9a9}
+/* seats board */
+.board{display:grid;gap:1.2vw;grid-template-columns:repeat(auto-fit,minmax(22vw,1fr));align-content:start;min-height:0;overflow:hidden}
+.tb{background:rgba(13,32,56,.85);border:1px solid var(--line);border-radius:1.2vh;padding:1vh 1vw}
+.tb h3{margin:0 0 .6vh;font-size:4.4vh;color:var(--gold);display:flex;justify-content:space-between}.tb h3 small{color:var(--sub);font-size:2.6vh}
+.tb .s{display:flex;gap:.8vw;font-size:3vh;line-height:1.35;border-bottom:1px solid rgba(33,64,95,.6)}.tb .s i{font-style:normal;color:var(--sub);width:2.2vw}.tb .s.e{color:#3b5778}
+.hint{position:fixed;right:1vw;bottom:1vh;font-family:system-ui;font-size:12px;color:#7f93aa;background:rgba(0,0,0,.4);padding:4px 8px;border-radius:6px;cursor:pointer}
+.wait{display:flex;height:100vh;align-items:center;justify-content:center;flex-direction:column;gap:2vh}.wait h1{font-size:8vh;margin:0;color:var(--gold)}.wait div{color:var(--sub);font-size:3vh}
+</style>
+</head>
+<body>
+<div id="app"><div class="wait"><h1>EVEREST</h1><div>Loading…</div></div></div>
+<div id="h4h" class="banner" hidden>HAND FOR HAND</div>
+<div id="hint" class="hint">Click once to turn on sound · F11 for full screen</div>
+<script type="module">
+import * as C from '../core.js';
+const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
+const P = new URLSearchParams(location.search), ID = P.get('t') || 'latest', VIEW = P.get('view') === 'tables' ? 'tables' : 'clock';
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+let D = null, skew = 0, layout = '', page = 0, lastIdx = null, audio = null;
+const $ = (id) => document.getElementById(id);
+
+document.addEventListener('click', () => { try { audio = audio || new (window.AudioContext || window.webkitAudioContext)(); audio.resume(); } catch {} $('hint').hidden = true; });
+function beep(times = 3) {
+  if (!audio) return;
+  for (let i = 0; i < times; i++) { const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime + i * 0.45; o.frequency.value = 880; o.connect(g); g.connect(audio.destination); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.4, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.35); o.start(t); o.stop(t + 0.4); }
+}
+
+async function poll() {
+  try {
+    const t0 = Date.now(), r = await fetch(API + '/tournament/public?id=' + encodeURIComponent(ID), { cache: 'no-store' });
+    const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Error');
+    skew = d.serverNow - Math.round((t0 + Date.now()) / 2); D = d; draw(true);
+  } catch (e) { if (!D) $('app').innerHTML = `<div class="wait"><h1>EVEREST</h1><div>Cannot connect · retrying…</div></div>`; }
+}
+setInterval(poll, 3000); poll();
+setInterval(() => draw(false), 250);
+setInterval(() => { page++; draw(true); }, 8000);
+
+function draw(full) {
+  if (!D) return;
+  if (D.none) { $('app').innerHTML = `<div class="wait"><h1>EVEREST</h1><div>No tournament today</div></div>`; return; }
+  const L = D.levels, at = C.clockAt(L, D.clock, Date.now() + skew);
+  if (lastIdx != null && at.idx !== lastIdx) beep(at.idx > lastIdx ? 3 : 1);
+  lastIdx = at.idx;
+  $('h4h').hidden = !D.h4h;
+  if (VIEW === 'tables') { if (full) drawTables(at); else clockBits(at); return; }
+  if (full || layout !== 'clock') drawClock(at); else clockBits(at);
+}
+function head() {
+  return `<div class="head"><img src="../../admin/logo.png" alt=""><div class="title"><h1>${esc(D.name)}</h1><div>${esc(D.subtitle || '')}</div></div><div class="spade">♠</div></div>`;
+}
+function drawClock(at) {
+  layout = 'clock';
+  const s = D.stats, rows = D.payouts, per = 10, pages = Math.max(1, Math.ceil(rows.length / per)), pg = page % pages;
+  const show = rows.slice(pg * per, pg * per + per);
+  while (show.length < Math.min(per, Math.max(6, rows.length))) show.push(null);
+  const last = D.busted && D.busted[0];
+  $('app').innerHTML = `<div class="screen">${head()}<div class="body">
+    <div class="panel">
+      <div class="stat"><span>PLAYERS REMAINING</span><b>${s.remaining}</b></div>
+      <div class="stat"><span>TOTAL ENTRIES</span><b>${s.entries}</b></div>
+      <div class="stat"><span>${esc(D.rebuyLabel.toUpperCase())}S${D.addonOn || s.addons ? ' / ADD-ONS' : ''}</span><b class="s">${s.rebuys}${D.addonOn || s.addons ? ' / ' + s.addons : ''}</b></div>
+      <div class="stat"><span>CHIPS IN PLAY</span><b>${C.fmt(s.chips)}</b></div>
+      <div class="stat"><span>AVERAGE STACK</span><b>${C.fmt(s.avg)}</b><span data-k="avgbb"></span></div>
+      <div class="stat"><span>ITM</span><b class="s">${s.paid} Paid</b></div>
+    </div>
+    <div class="panel center">
+      ${D.announcement ? `<div class="ann">${esc(D.announcement)}</div>` : ''}
+      <div class="lv" data-k="lv"></div><div class="blinds" data-k="bl"></div><div class="ante" data-k="ante"></div>
+      <div class="time" data-k="time"></div>
+      <div class="next"><span>NEXT BLINDS</span><b data-k="next"></b></div>
+      <div class="foot2"><div><span>NEXT BREAK IN</span><b data-k="brk"></b></div><div><span>LATE REG</span><b data-k="reg"></b></div></div>
+    </div>
+    <div class="panel pay"><h2>PAYOUTS <small>${pages > 1 ? pg + 1 + ' / ' + pages : ''}</small></h2>
+      ${show.map((r, i) => r ? `<div class="prow"><span>${pg * per + i + 1}</span><span class="a">${r.amount ? C.peso(r.amount) : ''}${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}</span></div>` : '<div class="prow empty"><span>—</span><span>—</span></div>').join('')}
+      <div class="pool"><span>${s.guaranteed && s.pool <= s.guaranteed ? 'GUARANTEED' : 'PRIZE POOL'}</span><b>${C.peso(s.pool)}</b></div>
+    </div></div>
+    <div class="foot">${last ? `<div class="ticker">OUT: ${D.busted.slice(0, 5).map((b) => `<b>${esc(b.nick)}</b>${b.place ? ' ' + (b.place_to && b.place_to !== b.place ? C.ordinal(b.place) + '–' + C.ordinal(b.place_to) : C.ordinal(b.place)) : ''}`).join(' · ')}</div>` : esc((D.footer || '').toUpperCase())}</div></div>`;
+  clockBits(at);
+}
+function clockBits(at) {
+  const L = D.levels, it = L[at.idx] || {}, nx = L[at.idx + 1];
+  const set = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { if (el.innerHTML !== v) el.innerHTML = v; });
+  set('lv', esc(C.itemLabel(L, at.idx).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : ''));
+  set('bl', it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}`);
+  set('ante', it.type === 'break' ? (nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
+  if (D.status === 'finished') {
+    set('lv', 'FINISHED'); set('bl', D.winner ? 'WINNER' : ''); set('ante', ''); set('next', '—'); set('brk', '—'); set('reg', 'CLOSED'); set('avgbb', '');
+    document.querySelectorAll('[data-k="time"]').forEach((el) => { const v = esc(D.winner || 'FINISHED'); if (el.innerHTML !== v) { el.innerHTML = v; el.style.fontSize = '16vh'; } });
+    return;
+  }
+  set('time', C.mmss(at.remaining));
+  set('next', nx ? (nx.type === 'break' ? `BREAK · ${nx.minutes} MIN` : esc(C.blindsText(nx))) : '—');
+  const nb = C.nextBreakIn(L, at); set('brk', nb == null ? '—' : C.mmss(nb));
+  const reg = D.status !== 'finished' && C.regOpen(L, { lateRegIdx: D.lateRegIdx, regClosed: D.regClosed }, at);
+  set('reg', reg ? (at.started ? C.mmss(C.lateRegLeft(L, { lateRegIdx: D.lateRegIdx, regClosed: D.regClosed }, at)) : 'OPEN') : 'CLOSED');
+  set('avgbb', it.bb && D.stats.avg ? `${Math.round(D.stats.avg / it.bb)} BB` : '');
+  document.querySelectorAll('[data-k="time"]').forEach((el) => el.classList.toggle('paused', !at.running && at.started));
+}
+function drawTables(at) {
+  layout = 'tables';
+  const T = D.tables;
+  $('app').innerHTML = `<div class="screen">${head()}<div class="board">${T.map((t) => `<div class="tb"><h3>${esc(t.name)} <small>${t.seats.filter(Boolean).length} players</small></h3>
+    ${t.seats.map((n, i) => `<div class="s ${n ? '' : 'e'}"><i>${i + 1}</i>${n ? esc(n) : '—'}</div>`).join('')}</div>`).join('') || '<div class="wait"><div>No tables open</div></div>'}</div>
+    <div class="foot" style="display:flex;justify-content:space-between"><span><span data-k="lv"></span> · <span data-k="bl"></span> · <span data-k="time"></span></span><span>${D.stats.remaining} PLAYERS · AVG ${C.fmt(D.stats.avg)}</span></div></div>`;
+  clockBits(at);
+}
+</script>
+</body>
+</html>

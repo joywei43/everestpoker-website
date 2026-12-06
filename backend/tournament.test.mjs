@@ -1,0 +1,166 @@
+import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
+import worker from './worker.mjs';
+import { staffSql } from './create-staff.mjs';
+import * as C from '../tournament/core.js';
+
+const sql = new DatabaseSync(':memory:');
+const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
+sql.exec(schema); sql.exec(schema);
+const stmt = (q) => { let a = []; return { bind(...v) { a = v; return this; }, async first() { return sql.prepare(q).get(...a) || null; }, async all() { return { results: sql.prepare(q).all(...a) }; }, async run() { const p = sql.prepare(q); if (/^\s*SELECT/i.test(q)) { p.all(...a); return { meta: { changes: 0 } }; } const r = p.run(...a); return { meta: { changes: Number(r.changes) } }; } }; };
+const DB = { prepare: stmt, async batch(l) { sql.exec('BEGIN'); try { const o = []; for (const s of l) o.push(await s.run()); sql.exec('COMMIT'); return o; } catch (e) { sql.exec('ROLLBACK'); throw e; } } };
+const env = { DB, ADMIN_PASSWORD: 'x', MASTER_USERS: 'Boss' };
+const call = async (path, method = 'GET', data, token) => {
+  const res = await worker.fetch(new Request('https://api.test' + path, { method, headers: { Origin: 'https://everestpokerroom.com', ...(token ? { Authorization: 'Bearer ' + token } : {}) }, ...(data ? { body: JSON.stringify(data) } : {}) }), env);
+  return { status: res.status, body: await res.json() };
+};
+sql.exec(await staffSql(['Boss:boss-pass', 'Maria:maria-pass:staff', 'Sen:sen-pass:senior']));
+const tok = async (u, p) => (await call('/login', 'POST', { username: u, password: p })).body.token;
+const boss = await tok('Boss', 'boss-pass'), maria = await tok('Maria', 'maria-pass'), sen = await tok('Sen', 'sen-pass');
+const ins = sql.prepare("INSERT INTO members(member_no,surname,family_name,nickname,nationality,status,created_at,updated_at) VALUES(?,?,?,?,?,?,0,0)");
+for (let i = 1; i <= 12; i++) ins.run('EV-' + String(i).padStart(6, '0'), 'First' + i, 'Last' + i, 'Nick' + i, i % 2 ? 'Taiwan' : 'Philippines', 'active');
+ins.run('EV-000099', 'Banned', 'Guy', 'Bad', 'X', 'banned');
+const cageEntries = () => sql.prepare("SELECT data FROM cage_docs WHERE coll='entries' ORDER BY rev").all().map((r) => JSON.parse(r.data));
+
+// Sign-in needed; TV is public.
+assert.equal((await call('/tournament')).status, 401);
+assert.deepEqual((await call('/tournament/public')).body.none, true);
+
+// Create: ₱1,000 = ₱900 prize + ₱100 fee; rebuy same; 2 tables of 6; 15% round down; guarantee ₱10,000.
+const cfg = { ...C.defaultConfig(), buyin: { contrib: 900, fee: 100, stack: 20000 }, rebuy: { enabled: true, label: 'Rebuy', contrib: 900, fee: 100, stack: 20000, max: 2 },
+  addon: { enabled: true, contrib: 500, fee: 0, stack: 10000, max: 1 }, lateRegIdx: 1, itm: { template: 'p15' }, prize: { mode: 'guaranteed', guarantee: 10000, unit: 100 },
+  tables: [{ name: 'T1', seats: 6, open: true }, { name: 'T2', seats: 6, open: true }] };
+let r = await call('/tournament/create', 'POST', { name: 'Daily 1K', day: '2026-12-07', config: cfg }, maria);
+assert.equal(r.status, 200); const id = r.body.id;
+assert.equal((await call(`/tournament/${id}/register`, 'POST', { action: 'buyin', member_no: '1', method: 'cash' }, sen)).status, 403, 'senior dealer read only');
+
+// Buy-ins by member number; the seat is given; money lands in the cage (cash in the on-day pouch, fee as income).
+const reg = (no, action = 'buyin', method = 'cash') => call(`/tournament/${id}/register`, 'POST', { action, member_no: no, method }, maria);
+for (let i = 1; i <= 10; i++) { r = await reg(String(i)); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.seat.table); }
+assert.equal((await reg('1')).status, 409, 'second buy-in refused: use Rebuy');
+assert.match((await reg('99')).body.error, /banned/);
+assert.equal((await reg('5', 'rebuy')).status, 409, 'still playing: rebuy only after busting');
+let v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+assert.equal(v.summary.entries, 10); assert.equal(v.summary.contributions, 9000); assert.equal(v.summary.pool, 10000); assert.equal(v.summary.overlay, 1000);
+assert.deepEqual(C.tableCounts(v.config.tables, v.entries.map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }))).map((t) => t.n), [5, 5], 'tables filled evenly');
+let ce = cageEntries();
+assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'day', m: 'cash', v: 1000 }]); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
+assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(ce[0].date));
+
+// Start the clock; bust during late registration (no place), then rebuy gets a new seat.
+assert.equal((await call(`/tournament/${id}/clock`, 'POST', { action: 'start' }, maria)).status, 200);
+const e3 = v.entries.find((e) => e.member_no === 'EV-000003');
+r = await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [e3.id] }, maria); assert.equal(r.body.placed, false);
+r = await reg('3', 'rebuy', 'chips'); assert.equal(r.status, 200); assert.equal(r.body.label, 'Rebuy');
+assert.deepEqual(cageEntries().pop().legs, [{ a: 'chip', m: 'chips', v: 1000 }], 'paid in chips goes to the chip float');
+r = await reg('4', 'addon'); assert.equal(r.status, 200); assert.equal((await reg('4', 'addon')).status, 400, 'one add-on only');
+v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+assert.equal(v.summary.entries, 11, 'buy-ins + rebuys'); assert.equal(v.summary.addons, 1); assert.equal(v.summary.chips, 11 * 20000 + 10000);
+
+// Cancel the add-on: the cage record is voided too.
+const addTx = v.tx.find((x) => x.kind === 'addon');
+assert.equal((await call(`/tournament/${id}/void`, 'POST', { tx_id: addTx.id }, maria)).status, 400, 'reason needed');
+assert.equal((await call(`/tournament/${id}/void`, 'POST', { tx_id: addTx.id, reason: 'wrong player' }, maria)).status, 200);
+assert.equal(cageEntries().find((x) => x.amount === 500).voided, true);
+
+// Close registration, then bust with places. 10 players left → 15% of 11 = 1 place … use custom 3 places to test payouts.
+let c2 = { ...v.config, regClosed: true, itm: { template: 'custom', places: 3 } };
+assert.equal((await call(`/tournament/${id}/setup`, 'POST', { config: c2 }, maria)).status, 200);
+assert.equal((await reg('11')).status, 400, 'registration closed');
+v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+const act = () => v.entries.filter((e) => e.status === 'active');
+assert.equal(act().length, 10);
+// A move that would double a seat is refused; a good move works.
+const [a1, a2] = act();
+assert.equal((await call(`/tournament/${id}/move`, 'POST', { moves: [{ id: a1.id, table: a2.tbl, seat: a2.seat }] }, maria)).status, 409);
+// Bust seven one by one (places 10 … 4).
+for (const e of act().slice(0, 7)) { r = await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [e.id] }, maria); assert.equal(r.status, 200); }
+v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+assert.deepEqual(v.entries.filter((e) => e.place).map((e) => e.place).sort((a, b) => a - b), [4, 5, 6, 7, 8, 9, 10]);
+assert.ok(v.advice.some((x) => x.kind === 'final'), 'three left: final table advice');
+// Undo the last bust and bust again.
+const lastOut = v.entries.filter((e) => e.place === 4)[0];
+assert.equal((await call(`/tournament/${id}/unbust`, 'POST', { entry_id: lastOut.id }, maria)).status, 200);
+assert.equal((await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [lastOut.id] }, maria)).status, 200);
+// Two out in the same hand: they share 2nd and 3rd; the last one wins.
+v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+const [w, x2, x3] = act();
+r = await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [x2.id, x3.id], tie: true }, maria); assert.equal(r.status, 200);
+v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+assert.equal(v.entries.find((e) => e.id === w.id).place, 1);
+const rows = v.summary.payouts.rows.map((q) => q.amount); assert.equal(rows.reduce((s, q) => s + q, 0), 10000);
+const t2 = v.entries.find((e) => e.id === x2.id), t3 = v.entries.find((e) => e.id === x3.id);
+assert.deepEqual([t2.place, t2.place_to], [2, 3]); assert.equal(t2.due + t3.due, rows[1] + rows[2]);
+
+// Pay: the exact prize, or a different amount with a reason. Cash out of the on-day pouch.
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, amount: 1 }, maria)).status, 400, 'different amount needs a reason');
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, method: 'cash' }, maria)).status, 200);
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id }, maria)).status, 400, 'paid once');
+assert.deepEqual(cageEntries().pop().legs, [{ a: 'day', m: 'cash', v: -t2.due }]);
+// Finish: overlay recorded once as a cost.
+assert.equal((await call(`/tournament/${id}/finish`, 'POST', {}, maria)).status, 200);
+const ov = cageEntries().find((e) => e.type === 'tourney_adj');
+assert.equal(ov.pl.cat, 'Tournament overlay'); assert.equal(ov.pl.v, -(10000 - 9900));
+assert.equal((await call(`/tournament/${id}/clock`, 'POST', { action: 'next' }, maria)).status, 400, 'finished: clock locked');
+
+// TV: nicknames only, no member numbers.
+r = await call('/tournament/public?id=' + id);
+assert.equal(r.status, 200); assert.equal(r.body.name, 'Daily 1K'); assert.ok(!JSON.stringify(r.body).includes('EV-0000'));
+assert.equal(r.body.stats.entries, 11);
+
+// Series, leaderboard, member history.
+assert.equal((await call('/tournament/series', 'POST', { name: 'Q4 2026', from_day: '2026-10-01', to_day: '2026-12-31', points: { type: 'formula', mult: 10 } }, maria)).status, 403, 'manager only');
+assert.equal((await call('/tournament/series', 'POST', { name: 'Q4 2026', from_day: '2026-10-01', to_day: '2026-12-31', points: { type: 'formula', mult: 10 } }, boss)).status, 200);
+const sid = (await call('/tournament/series', 'GET', null, maria)).body.series[0].id;
+assert.equal((await call(`/tournament/${id}/setup`, 'POST', { series_id: sid }, maria)).status, 200);
+r = await call('/tournament/leaderboard?series=' + sid, 'GET', null, maria);
+assert.equal(r.status, 200); assert.equal(r.body.rows[0].member_no, w.member_no); assert.equal(r.body.rows[0].points, C.pointsFor({ type: 'formula', mult: 10 }, 11, 1));
+assert.equal(r.body.rows.find((q) => q.member_no === 'EV-000003').entries, 2, 'buy-in + rebuy');
+r = await call('/tournament/member/3', 'GET', null, maria);
+assert.equal(r.status, 200); assert.equal(r.body.results[0].entries, 2); assert.equal(r.body.results[0].spent, 2000); assert.equal(r.body.totals.played, 1);
+
+// Reopen voids the overlay; a tournament with money cannot be deleted.
+assert.equal((await call(`/tournament/${id}/reopen`, 'POST', {}, maria)).status, 200);
+assert.equal(cageEntries().find((e) => e.type === 'tourney_adj').voided, true);
+assert.equal((await call(`/tournament/${id}/delete`, 'POST', {}, boss)).status, 400);
+// Copy settings into a new tournament; an empty one can be deleted by a manager.
+r = await call('/tournament/create', 'POST', { name: 'Daily 1K #2', copy_from: id }, maria);
+const id2 = r.body.id; v = (await call(`/tournament/${id2}`, 'GET', null, maria)).body;
+assert.equal(v.config.buyin.contrib, 900); assert.equal(v.config.regClosed, false); assert.equal(v.config.payoutOverride, null);
+assert.equal((await call(`/tournament/${id2}/delete`, 'POST', {}, maria)).status, 403);
+assert.equal((await call(`/tournament/${id2}/delete`, 'POST', {}, boss)).status, 200);
+// Removing a table with players on it is refused.
+assert.equal((await call(`/tournament/${id}/setup`, 'POST', { config: { ...v.config, tables: [{ name: 'T9', seats: 9 }] } }, maria)).status, 409);
+// Free tournament (₱0): no money records.
+r = await call('/tournament/create', 'POST', { name: 'Freeroll', config: { ...C.defaultConfig(), buyin: { contrib: 0, fee: 0, stack: 10000 } } }, maria);
+const before = cageEntries().length;
+assert.equal((await call(`/tournament/${r.body.id}/register`, 'POST', { action: 'buyin', member_no: '12' }, maria)).body.method, 'free');
+assert.equal(cageEntries().length, before);
+// Breaking a table closes it.
+r = await call('/tournament/create', 'POST', { name: 'Break test', config: { ...C.defaultConfig(), tables: [{ name: 'A', seats: 9 }, { name: 'B', seats: 9 }] } }, maria);
+const bt = r.body.id;
+for (const no of ['1', '2', '3']) assert.equal((await call(`/tournament/${bt}/register`, 'POST', { action: 'buyin', member_no: no }, maria)).status, 200);
+v = (await call(`/tournament/${bt}`, 'GET', null, maria)).body;
+await call(`/tournament/${bt}/setup`, 'POST', { config: { ...v.config, regClosed: true } }, maria);
+const onB = v.entries.filter((e) => e.tbl === 'B'), freeA = [1, 2, 3, 4, 5, 6, 7, 8, 9].filter((n) => !v.entries.some((e) => e.tbl === 'A' && e.seat === n));
+r = await call(`/tournament/${bt}/move`, 'POST', { why: 'break', table: 'B', moves: onB.map((e, i) => ({ id: e.id, table: 'A', seat: freeA[i] })) }, maria);
+assert.equal(r.status, 200);
+v = (await call(`/tournament/${bt}`, 'GET', null, maria)).body;
+assert.equal(v.config.tables.find((t) => t.name === 'B').open, false, 'broken table closed');
+// Guests (no member card): buy-in by name, rebuy by entry.
+r = await call('/tournament/create', 'POST', { name: 'Guest test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 0, stack: 10000 }, rebuy: { enabled: true, contrib: 500, fee: 0, stack: 10000 } } }, maria);
+const gt = r.body.id;
+r = await call(`/tournament/${gt}/register`, 'POST', { action: 'buyin', guest_name: 'Walk-in Ken' }, maria); assert.equal(r.status, 200);
+await call(`/tournament/${gt}/register`, 'POST', { action: 'buyin', member_no: '1' }, maria);
+v = (await call(`/tournament/${gt}`, 'GET', null, maria)).body;
+const g = v.entries.find((e) => !e.member_no);
+assert.equal(g.name, 'Walk-in Ken');
+await call(`/tournament/${gt}/bust`, 'POST', { entry_ids: [g.id] }, maria);
+r = await call(`/tournament/${gt}/register`, 'POST', { action: 'rebuy', entry_id: g.id }, maria); assert.equal(r.status, 200, JSON.stringify(r.body));
+v = (await call(`/tournament/${gt}`, 'GET', null, maria)).body;
+assert.equal(v.entries.filter((e) => e.name === 'Walk-in Ken').length, 2); assert.equal(v.summary.entries, 3);
+// Version guard: a stale write is retried, not lost.
+const tv = sql.prepare('SELECT version FROM tourneys WHERE id=?').get(id).version;
+assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourneys WHERE id=?)=? THEN 1 ELSE json('conflict') END").all(id, tv - 1); });
+console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history');
