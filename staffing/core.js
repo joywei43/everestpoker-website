@@ -345,3 +345,12 @@ export function overtimeOf(plan, ctx, name, until) {
   const end = Math.max(...bars.map((b) => b.to)), to = (u - 600 + 1440) % 1440;
   return { from: end, to: Math.max(end, to), minutes: Math.max(0, to - end) };
 }
+
+// ---------- Late ----------
+// Minutes late = arrival (clock "HH:MM") after the start of the person's first planned shift that day.
+export function lateOf(plan, ctx, name, arrived) {
+  const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
+  const a = toMin(arrived); if (!bars.length || a == null) return null;
+  const start = Math.min(...bars.map((b) => b.from)), at = (a - 600 + 1440) % 1440;
+  return { start: bars.find((b) => b.from === start).start, minutes: Math.max(0, at - start) };
+}
