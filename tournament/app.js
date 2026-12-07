@@ -495,14 +495,12 @@ function settingsView() {
   const num = (path, v, extra = '') => `<input type="number" data-d="${path}" value="${esc(v)}" ${extra}>`;
   const chk = (path, v, label) => `<label class="chk"><input type="checkbox" data-d="${path}" ${v ? 'checked' : ''}> ${label}</label>`;
   const seriesOpts = (S.list ? S.list.series : []).map((s) => `<option value="${s.id}" ${String(D.series_id) === String(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  return `<div class="row" style="margin-bottom:12px"><button class="pri big" data-act="save" ${readOnly() ? 'disabled' : ''}>Save settings</button><button data-act="draft-reset">Undo changes</button>
-    <label class="btn-file" style="margin:0"><input type="file" id="xlsxf" accept=".xlsx,.csv" hidden><span class="fakebtn">⬆ Upload Excel</span></label><a href="./everest-tournament-template.xlsx" download><button>⬇ Excel template</button></a>
-    <span class="sub">Upload fills the form; check it, then press Save settings. Changes show on the TV right after saving.</span></div>${S.importNote ? `<div class="note ok">${S.importNote}</div>` : ''}
-  <div class="grid g2"><div class="card"><h2>Tournament</h2>
+  const tab = S.setTab || 'info';
+  const SECTIONS = [['info', 'Tournament Info'], ['blinds', 'Blind Structure'], ['payout', 'Payout & ITM'], ['tables', 'Tables & Floor'], ['display', 'Display'], ['cancel', 'Cancel / Delete']];
+  const body = {
+    info: `
     <label>Name</label><input data-d="name" value="${esc(D.name)}">
     <div class="f2"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
-    <label>TV subtitle</label><input data-d="config.subtitle" value="${esc(c.subtitle)}" placeholder="e.g. RE-ENTRY ₱100 + ADD-ON ₱200">
-    <label>TV footer</label><input data-d="config.display.footer" value="${esc(c.display.footer)}" placeholder="e.g. Boost your chips, contact staff">
     <h2 style="margin-top:18px">Buy-in</h2><div class="f3"><div><label>Prize pool ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Reg. fee ₱ (house)</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
     <h2 style="margin-top:18px">Rebuy / re-entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
     <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>Prize pool ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
@@ -512,29 +510,40 @@ function settingsView() {
     <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
-    <h2 style="margin-top:18px">Prize pool</h2><div class="f3"><div><label>Mode</label><select data-d="config.prize.mode"><option value="normal" ${c.prize.mode === 'normal' ? 'selected' : ''}>From players</option><option value="guaranteed" ${c.prize.mode === 'guaranteed' ? 'selected' : ''}>Guaranteed</option><option value="manual" ${c.prize.mode === 'manual' ? 'selected' : ''}>Fixed amount</option></select></div>
-      <div><label>Guarantee ₱</label>${num('config.prize.guarantee', c.prize.guarantee)}</div><div><label>Fixed amount ₱</label>${num('config.prize.manual', c.prize.manual)}</div></div>
-    <div class="f3"><div><label>ITM template</label><select data-d="config.itm.template">${C.ITM_TEMPLATES.map((t) => `<option value="${t.id}" ${c.itm.template === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div><label>Fixed places (if fixed)</label>${num('config.itm.places', c.itm.places)}</div><div><label>Round each cash prize to</label><select data-d="config.prize.unit" data-num="1">${[1, 10, 50, 100, 500, 1000].map((u) => `<option value="${u}" ${c.prize.unit === u ? 'selected' : ''}>₱${u}</option>`).join('')}</select></div></div>
-    <div class="f2"><div><label>Staff / Service fee % (0–10, off the prize pool)</label>${num('config.prize.servicePct', c.prize.servicePct, 'step="0.5" min="0" max="10"')}</div><div><label>Tournament Leaderboard % (0–3, off the prize pool)</label>${num('config.prize.leaderboardPct', c.prize.leaderboardPct, 'step="0.5" min="0" max="3"')}</div></div>
-    <label>Ticket prizes (taken off the prize pool before the cash split)</label>
-    ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
-    <button data-act="tk-add">+ Ticket prize</button>
-    <h2 style="margin-top:18px">Registration fee split (report)</h2><div class="f2"><div><label>PAGCOR %</label>${num('config.regFee.pagcorPct', c.regFee.pagcorPct)}</div><div><label>CDC %</label>${num('config.regFee.cdcPct', c.regFee.cdcPct)}</div></div>
-  </div><div>
-    <div class="card"><h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
-      <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
-        <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
-      <button data-act="tb-add" style="margin-top:8px">+ Table</button>
-      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div></div>
-    <div class="card" style="margin-top:14px"><h2>Blind structure</h2>
+`,
+    blinds: `    <h2>Blind structure</h2>
       <table><tr><th></th><th>Type</th><th>SB</th><th>BB</th><th>BB ante</th><th>Min</th><th title="Chip race during this break, e.g. 25">Chip race</th><th></th></tr>${L.map((l, i) => `<tr class="lv-row"><td class="sub mini" style="white-space:nowrap">${esc(C.itemLabel(L, i))}</td><td><select data-lv="${i}.type" style="min-width:86px"><option value="level" ${l.type !== 'break' ? 'selected' : ''}>Level</option><option value="break" ${l.type === 'break' ? 'selected' : ''}>Break</option></select></td>
         ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" data-lv="${i}.sb" value="${l.sb}"></td><td><input type="number" data-lv="${i}.bb" value="${l.bb}"></td><td><input type="number" data-lv="${i}.ante" value="${l.ante}"></td>`}
         <td><input type="number" step="0.5" data-lv="${i}.minutes" value="${l.minutes}" style="width:70px"></td><td>${l.type === 'break' ? `<input data-lv="${i}.chipRace" value="${esc(l.chipRace || '')}" placeholder="e.g. 25" style="width:80px">` : ''}</td><td class="r" style="white-space:nowrap"><button class="link" data-act="lv-up" data-i="${i}">↑</button><button class="link" data-act="lv-down" data-i="${i}">↓</button><button class="link" data-act="lv-ins" data-i="${i}">+</button><button class="link" data-act="lv-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><button data-act="lv-add" data-k="level">+ Level</button><button data-act="lv-add" data-k="break">+ Break</button><button data-act="lv-mins">Set all level minutes…</button></div>
-      <div class="sub" style="margin-top:8px">To replace the whole structure, edit the Blind Structure sheet of the Excel template and use ⬆ Upload Excel at the top.</div></div>
-    <div class="card" style="margin-top:14px"><h2>Cancel / delete</h2><div class="sub">Only a tournament without money can be cancelled (cancel the buy-ins first). Delete removes it completely (manager).</div>
-      <div class="row" style="margin-top:8px"><button data-act="cancel-t">Cancel tournament</button>${isManager() ? '<button class="bad" data-act="delete-t">Delete tournament</button>' : ''}</div></div>
-  </div></div>`;
+      <div class="sub" style="margin-top:8px">To replace the whole structure, edit the Blind Structure sheet of the Excel template and use ⬆ Upload Excel at the top.</div>`,
+    payout: `    <h2>Prize pool</h2><div class="f3"><div><label>Mode</label><select data-d="config.prize.mode"><option value="normal" ${c.prize.mode === 'normal' ? 'selected' : ''}>From players</option><option value="guaranteed" ${c.prize.mode === 'guaranteed' ? 'selected' : ''}>Guaranteed</option><option value="manual" ${c.prize.mode === 'manual' ? 'selected' : ''}>Fixed amount</option></select></div>
+      <div><label>Guarantee ₱</label>${num('config.prize.guarantee', c.prize.guarantee)}</div><div><label>Fixed amount ₱</label>${num('config.prize.manual', c.prize.manual)}</div></div>
+    <div class="f3"><div><label>ITM template</label><select data-d="config.itm.template">${C.ITM_TEMPLATES.map((t) => `<option value="${t.id}" ${c.itm.template === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div><label>Fixed places (if fixed)</label>${num('config.itm.places', c.itm.places)}</div><div><label>Round each cash prize to</label><select data-d="config.prize.unit" data-num="1">${[1, 10, 50, 100, 500, 1000].map((u) => `<option value="${u}" ${c.prize.unit === u ? 'selected' : ''}>₱${u}</option>`).join('')}</select></div></div>
+    <div class="f2"><div><label>Staff / Service fee % (0–10, off the prize pool)</label>${num('config.prize.servicePct', c.prize.servicePct, 'step="0.5" min="0" max="10"')}</div><div><label>Tournament Leaderboard % (0–3, off the prize pool)</label>${num('config.prize.leaderboardPct', c.prize.leaderboardPct, 'step="0.5" min="0" max="3"')}</div></div>
+    <div class="sub" style="margin:8px 0">Paid places with this template — ${[20, 40, 60, 80, 100, 150].map((n) => `${n} entries → <b>${C.paidPlaces(n, c.itm)}</b>`).join(' · ')}</div>
+    <label>Ticket prizes (taken off the prize pool before the cash split)</label>
+    ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
+    <button data-act="tk-add">+ Ticket prize</button>
+    <h2 style="margin-top:18px">Registration fee split (report)</h2><div class="f2"><div><label>PAGCOR %</label>${num('config.regFee.pagcorPct', c.regFee.pagcorPct)}</div><div><label>CDC %</label>${num('config.regFee.cdcPct', c.regFee.cdcPct)}</div></div>
+`,
+    tables: `<h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
+      <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
+        <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
+      <button data-act="tb-add" style="margin-top:8px">+ Table</button>
+      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>`,
+    display: `<h2>TV display</h2>    <label>TV subtitle</label><input data-d="config.subtitle" value="${esc(c.subtitle)}" placeholder="e.g. RE-ENTRY ₱100 + ADD-ON ₱200">
+    <label>TV footer</label><input data-d="config.display.footer" value="${esc(c.display.footer)}" placeholder="e.g. Boost your chips, contact staff">
+<div class="sub" style="margin-top:10px">Announcements and hand-for-hand are on the Clock tab. TV links: Open TV / Seats TV at the top.</div>`,
+    cancel: `    <h2>Cancel / delete</h2><div class="sub">Only a tournament without money can be cancelled (cancel the buy-ins first). Delete removes it completely (manager).</div>
+      <div class="row" style="margin-top:8px"><button data-act="cancel-t">Cancel tournament</button>${isManager() ? '<button class="bad" data-act="delete-t">Delete tournament</button>' : ''}</div>`,
+  }[tab];
+  return `<div class="row" style="margin-bottom:12px"><button class="pri big" data-act="save" ${readOnly() ? 'disabled' : ''}>Save settings</button><button data-act="draft-reset">Undo changes</button>
+    <label class="btn-file" style="margin:0"><input type="file" id="xlsxf" accept=".xlsx,.csv" hidden><span class="fakebtn">⬆ Upload Excel</span></label><a href="./everest-tournament-template.xlsx" download><button>⬇ Excel template</button></a>
+    <span class="sub">Upload fills the form; check it, then press Save settings. Changes show on the TV right after saving.</span></div>${S.importNote ? `<div class="note ok">${S.importNote}</div>` : ''}
+  <div class="setgrid"><aside class="setnav">${SECTIONS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="settab" data-k="${k}">${l}</button>`).join('')}
+    <div class="sub mini" style="margin-top:10px">All sections are saved together with <b>Save settings</b>. ⬆ Upload Excel fills every section found in the file.</div></aside>
+    <div class="card">${body}</div></div>`;
 }
 
 /* ---------------- report ---------------- */
@@ -903,6 +912,7 @@ const H = {
     try { await api(`/tournament/${S.tid}/setup`, 'POST', { name: D.name, day: D.day, series_id: D.series_id ? Number(D.series_id) : null, config: D.config, log: S.importNote ? 'Settings uploaded from Excel' : 'Settings saved' }); S.draft = null; S.importNote = ''; toast('Settings saved'); await loadT(); }
     catch (x) { toast(x.message, true); }
   },
+  settab(b) { S.setTab = b.dataset.k; render(); },
   'draft-reset'() { S.draft = null; S.importNote = ''; render(); },
   'report-print'() { reportPrint(); },
   'report-csv'() { reportCsv(); },
