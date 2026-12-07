@@ -2,9 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<script>if (location.pathname.replace(/\/+$/, "") === "/staffing" && !location.pathname.endsWith("/")) location.replace("/staffing/" + location.pathname.slice(9).replace(/^\//, "") + location.search + location.hash);</script>
+
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex, nofollow">
-<link rel="icon" type="image/png" href="../admin/favicon.png">
+<link rel="icon" type="image/png" href="/admin/favicon.png">
 <title>Everest Staffing — Test mode</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
@@ -96,9 +98,9 @@ dialog{border:0;border-radius:14px;padding:0;max-width:680px;width:calc(100% - 2
 <b>TEST MODE</b><span>Sample data, kept only in this browser — nothing reaches the live system. Sign in as <b>manager</b> or <b>staff</b> (any password).</span>
 <button type="button" id="demoReset" style="margin-left:auto;height:28px;border:1px solid #B7791F;background:#fff;border-radius:6px;cursor:pointer">Reset test data</button></div>
 <div id="root"></div>
-<script type="module" src="./demo.js"></script>
-<script type="module">import { resetDemo } from './demo.js'; document.getElementById('demoReset').onclick = () => { if (confirm('Clear everything entered in test mode and start again from the sample data?')) { resetDemo(); location.reload(); } };</script>
-<script type="module" src="./app.js"></script>
+<script type="module" src="/staffing/demo.js"></script>
+<script type="module">import { resetDemo } from '/staffing/demo.js'; document.getElementById('demoReset').onclick = () => { if (confirm('Clear everything entered in test mode and start again from the sample data?')) { resetDemo(); location.reload(); } };</script>
+<script type="module" src="/staffing/app.js"></script>
 
 </body>
 </html>
