@@ -412,6 +412,107 @@ export function buildReport(view) {
   };
 }
 
+/* ---------------- Excel template import ---------------- */
+// The Excel template (tournament/everest-tournament-template.xlsx) has the sheets Tournament (Field | Value),
+// Blind Structure, Ticket Prizes and Tables. Any sheet that is missing keeps the current settings.
+export const TEMPLATE_FIELDS = [
+  ['Tournament name', 'name', 'text'], ['Day', 'day', 'day'], ['TV subtitle', 'subtitle', 'text'], ['TV footer', 'display.footer', 'text'],
+  ['Buy-in prize pool', 'buyin.contrib', 'money'], ['Buy-in reg. fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
+  ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Rebuy name', 'rebuy.label', 'text'], ['Rebuy prize pool', 'rebuy.contrib', 'money'], ['Rebuy reg. fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
+  ['Rebuy max per player', 'rebuy.max', 'int'], ['Rebuy while still playing', 'rebuy.whileActive', 'yesno'], ['Rebuy keeps the same seat', 'rebuy.sameSeat', 'yesno'],
+  ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on prize pool', 'addon.contrib', 'money'], ['Add-on reg. fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
+  ['Late registration until', 'lateRegIdx', 'latereg'],
+  ['Prize pool type', 'prize.mode', 'mode'], ['Guaranteed prize pool', 'prize.guarantee', 'money'], ['Fixed prize pool', 'prize.manual', 'money'],
+  ['Staff / Service fee %', 'prize.servicePct', 'pct'], ['Tournament Leaderboard %', 'prize.leaderboardPct', 'pct'],
+  ['ITM template', 'itm.template', 'itm'], ['Fixed paid places', 'itm.places', 'int'], ['Minimum paid places', 'itm.min', 'int'], ['Round each cash prize to', 'prize.unit', 'money'],
+  ['PAGCOR % of reg. fee', 'regFee.pagcorPct', 'pct'], ['CDC % of reg. fee', 'regFee.cdcPct', 'pct'],
+  ['Balance tables when they differ by', 'balance.threshold', 'int'], ['Final table at (players)', 'balance.finalSize', 'int'], ['Final table name', 'balance.finalTable', 'text'],
+];
+export const MODE_NAMES = { normal: 'From players', guaranteed: 'Guaranteed', manual: 'Fixed amount' };
+const norm = (v) => String(v ?? '').toLowerCase().replace(/[^a-z0-9%]/g, '');
+const findSheet = (sheets, ...names) => { const k = Object.keys(sheets).find((n) => names.some((x) => norm(n) === norm(x))); return k ? sheets[k] : null; };
+const yes = (v) => /^(y|yes|true|1|on|是|有)$/i.test(String(v).trim());
+const numOf = (v) => Number(String(v ?? '').replace(/[₱,\s%]/g, ''));
+
+// Text such as "Level 8", "Break 1", "End of Level 8", "8", "None" → the item index (or -1).
+export function lateRegIndex(levels, v) {
+  const t = String(v ?? '').trim();
+  if (!t || /^(none|no|closed|no late reg.*|-1)$/i.test(t)) return -1;
+  const m = /(break|level|lv|l)?\s*(\d+)/i.exec(t);
+  if (!m) throw new Error(`Late registration "${t}": write e.g. Level 8, Break 1 or None.`);
+  const isBreak = /^b/i.test(m[1] || ''), n = Number(m[2]);
+  let c = 0;
+  for (let i = 0; i < levels.length; i++) if ((levels[i].type === 'break') === isBreak && ++c === n) return i;
+  throw new Error(`Late registration "${t}": there is no ${isBreak ? 'Break' : 'Level'} ${n} in the blind structure.`);
+}
+export function lateRegText(levels, idx) { return idx < 0 || !levels[idx] ? 'None' : itemLabel(levels, idx); }
+
+// sheets: { name: rows } → { config, name, day, changed: [what was read] }. Throws a readable Error.
+export function importWorkbook(sheets, base) {
+  const cfg = JSON.parse(JSON.stringify(base || defaultConfig())), out = { name: null, day: null, changed: [] };
+  const blinds = findSheet(sheets, 'Blind Structure', 'Blinds', 'Structure', 'Levels');
+  if (blinds) {
+    const rows = blinds.filter((r) => r.some((x) => String(x).trim()));
+    const head = rows.length && rows[0].map(norm);
+    const at = (names, d) => { const i = head ? head.findIndex((h) => names.includes(h)) : -1; return i >= 0 ? i : d; };
+    const c = { sb: at(['sb', 'smallblind'], 1), bb: at(['bb', 'bigblind'], 2), ante: at(['ante', 'bbante'], 3), min: at(['minutes', 'min', 'duration'], 4), type: at(['type'], 5), race: at(['chiprace'], 6) };
+    const levels = [];
+    rows.slice(head && head.some((h) => ['sb', 'bb', 'type', 'minutes', 'duration'].includes(h)) ? 1 : 0).forEach((r, i) => {
+      const type = /break/i.test(r[c.type] || '') || /break/i.test(r[0] || '') ? 'break' : 'level', minutes = numOf(r[c.min]);
+      if (!(minutes > 0)) throw new Error(`Blind Structure row ${i + 2}: Minutes is missing.`);
+      const race = String(r[c.race] ?? '').trim();
+      if (type === 'break') { levels.push({ type, sb: 0, bb: 0, ante: 0, minutes, ...(race ? { chipRace: race } : {}) }); return; }
+      const sb = numOf(r[c.sb]), bb = numOf(r[c.bb]), ante = numOf(r[c.ante]) || 0;
+      if (!(bb > 0) || !(sb >= 0)) throw new Error(`Blind Structure row ${i + 2}: SB / BB are not numbers.`);
+      levels.push({ type, sb, bb, ante, minutes, ...(race ? { chipRace: race } : {}) });
+    });
+    if (!levels.length) throw new Error('The Blind Structure sheet is empty.');
+    cfg.levels = levels; out.changed.push(`Blind structure: ${levels.filter((l) => l.type !== 'break').length} levels, ${levels.filter((l) => l.type === 'break').length} breaks`);
+  }
+  const info = findSheet(sheets, 'Tournament', 'Settings', 'Conditions');
+  let lateRaw = null;
+  if (info) {
+    const byLabel = new Map(TEMPLATE_FIELDS.map((f) => [norm(f[0]), f]));
+    let n = 0;
+    info.forEach((r, i) => {
+      const f = byLabel.get(norm(r[0])); if (!f) return;
+      const raw = r[1] ?? '', [, path, type] = f;
+      if (String(raw).trim() === '' && type !== 'text') return;
+      let v;
+      if (type === 'text') v = String(raw).trim();
+      else if (type === 'yesno') v = yes(raw);
+      else if (type === 'money' || type === 'int' || type === 'pct') { v = numOf(raw); if (!Number.isFinite(v) || v < 0) throw new Error(`Tournament sheet row ${i + 1} (${f[0]}): "${raw}" is not a number.`); }
+      else if (type === 'day') { const d = String(raw).trim(); v = /^\d{5}(\.\d+)?$/.test(d) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+d) * 864e5).toISOString().slice(0, 10) : d; if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) throw new Error(`Day "${raw}": write it as YYYY-MM-DD.`); }
+      else if (type === 'mode') { v = Object.keys(MODE_NAMES).find((k) => norm(MODE_NAMES[k]) === norm(raw) || norm(k) === norm(raw)) || (/gtd|guarant/i.test(raw) ? 'guaranteed' : /fix|manual/i.test(raw) ? 'manual' : null); if (!v) throw new Error(`Prize pool type "${raw}": use From players, Guaranteed or Fixed amount.`); }
+      else if (type === 'itm') { const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(raw) || norm(x.id) === norm(raw) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(raw).trim()))); v = t ? t.id : /fix|custom/i.test(raw) ? 'custom' : null; if (!v) throw new Error(`ITM template "${raw}": use 7% round up, 10% round up, 12% round up, 15% round down or Fixed number of places.`); }
+      else if (type === 'latereg') { lateRaw = raw; n++; return; }
+      if (path === 'name') out.name = v; else if (path === 'day') out.day = v;
+      else { const ps = path.split('.'); let o = cfg; for (const k of ps.slice(0, -1)) o = o[k] = o[k] || {}; o[ps[ps.length - 1]] = v; }
+      n++;
+    });
+    if (n) out.changed.push(`Tournament conditions: ${n} fields`);
+  }
+  if (lateRaw != null) cfg.lateRegIdx = lateRegIndex(cfg.levels, lateRaw);
+  const tk = findSheet(sheets, 'Ticket Prizes', 'Tickets');
+  if (tk) {
+    const rows = tk.slice(1).filter((r) => r.slice(0, 4).some((x) => String(x).trim()) && !(Number.isNaN(numOf(r[0])) && !String(r[2] ?? '').trim()));
+    cfg.prize.tickets = rows.map((r, i) => {
+      const from = numOf(r[0]), to = numOf(r[1]) || from, value = numOf(r[2]);
+      if (!(from >= 1) || !(value > 0)) throw new Error(`Ticket Prizes row ${i + 2}: From place and Value are needed.`);
+      return { from, to: Math.max(from, to), value, note: String(r[3] ?? '').trim() };
+    });
+    out.changed.push(`Ticket prizes: ${cfg.prize.tickets.length} row${cfg.prize.tickets.length === 1 ? "" : "s"}`);
+  }
+  const tb = findSheet(sheets, 'Tables');
+  if (tb) {
+    const rows = tb.slice(1).filter((r) => String(r[0] ?? '').trim() && String(r[0]).trim().length <= 12);
+    if (rows.length) { cfg.tables = rows.map((r) => ({ name: String(r[0]).trim(), seats: numOf(r[1]) || 9, open: String(r[2] ?? '').trim() === '' ? true : yes(r[2]) })); out.changed.push(`Tables: ${cfg.tables.length}`); }
+  }
+  if (!out.changed.length) throw new Error('No Tournament / Blind Structure / Ticket Prizes / Tables sheet found. Use the Everest template.');
+  out.config = cleanConfig(cfg);
+  return out;
+}
+
 /* ---------------- Formatting ---------------- */
 export const fmt = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
 export const peso = (n) => (Number(n) < 0 ? '−' : '') + '₱' + fmt(Math.abs(Number(n) || 0));

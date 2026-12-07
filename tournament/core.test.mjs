@@ -108,4 +108,21 @@ assert.equal(C.cleanConfig({ payoutOverride: [{ amount: 5000 }, { amount: 2000, 
 assert.equal(C.parseLevels('Level,SB,BB,Ante,Duration,Type\n1,100,200,200,20,Level\n,,,,10,Break').length, 2);
 assert.throws(() => C.parseLevels('1,100,200,0,,Level'), /duration/);
 assert.equal(C.mmss(15 * 60000), '15:00'); assert.equal(C.mmss(130 * 60000), '2:10:00'); assert.equal(C.ordinal(22), '22nd');
-console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config');
+// Excel template import (rows as the browser reader returns them: strings).
+const wbk = {
+  Tournament: [['Field', 'Value'], ['Tournament name', 'Sunday Deepstack'], ['Day', '46363'], ['Buy-in prize pool', '1,000'], ['Buy-in reg. fee', '200'], ['Rebuy allowed', 'No'],
+    ['Late registration until', 'Level 3'], ['Prize pool type', 'Guaranteed'], ['Guaranteed prize pool', '20000'], ['Staff / Service fee %', '10%'], ['ITM template', '12%'], ['Unknown row', 'x']],
+  'Blind Structure': [['Level', 'SB', 'BB', 'BB Ante', 'Minutes', 'Type', 'Chip race'], ['1', '100', '200', '200', '20', 'Level'], ['2', '200', '400', '400', '20', 'Level'], ['', '', '', '', '10', 'Break', '25'], ['3', '300', '600', '600', '20', 'Level']],
+  'Ticket Prizes': [['From place', 'To place', 'Value', 'Label'], ['1', '3', '1200', 'Ticket']],
+};
+const im = C.importWorkbook(wbk, C.defaultConfig());
+assert.equal(im.name, 'Sunday Deepstack'); assert.equal(im.day, '2026-12-07');
+assert.equal(im.config.buyin.contrib, 1000); assert.equal(im.config.rebuy.enabled, false); assert.equal(im.config.prize.mode, 'guaranteed');
+assert.equal(im.config.prize.servicePct, 10); assert.equal(im.config.itm.template, 'p12'); assert.equal(im.config.levels.length, 4);
+assert.equal(im.config.lateRegIdx, 3, 'Level 3 is the 4th row (after the break)'); assert.equal(im.config.levels[2].chipRace, '25'); assert.equal(im.config.prize.tickets[0].to, 3);
+assert.equal(C.importWorkbook({ Tournament: [['Late registration until', 'Break 1']], 'Blind Structure': wbk['Blind Structure'] }).config.lateRegIdx, 2);
+assert.throws(() => C.importWorkbook({ Tournament: [['Prize pool type', 'Free money']] }), /Prize pool type/);
+assert.throws(() => C.importWorkbook({ Tournament: [['Late registration until', 'Level 99']] }), /no Level 99/);
+assert.throws(() => C.importWorkbook({ 'Blind Structure': [['Level', 'SB', 'BB', 'Ante', 'Minutes'], ['1', '100', 'x', '0', '20']] }), /row 2/);
+assert.throws(() => C.importWorkbook({ Sheet1: [['a']] }), /No Tournament/);
+console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');

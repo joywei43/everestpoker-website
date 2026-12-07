@@ -1,6 +1,7 @@
 // Everest Tournament Director: lobby, clock, cage registration (member cards), tables (seats, eliminations, balancing),
 // players, payouts, settings, series leaderboard and member results. Talks to the Everest API (/tournament…).
 import * as C from './core.js';
+import { readWorkbook } from './xlsx.js';
 
 const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
 const KEY = 'tourney-token';
@@ -58,7 +59,7 @@ async function route() {
   S.route = parseRoute(); S.tile = null; S.plan = null; S.moveTo = null; S.picked = []; S.multi = false; S.payEdit = null; S.deal = null; S.voidId = null; S.payFor = null;
   if (S.route.page === 't') {
     if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; }
-    if (S.route.view !== 'settings') S.draft = null;
+    if (S.route.view !== 'settings') { S.draft = null; S.importNote = ''; }
     render(); loadT().catch((e) => toast(e.message, true));
   } else {
     S.tid = null; S.data = null; render();
@@ -133,6 +134,7 @@ function lobbyView() {
       <div><label>Series (leaderboard)</label><select name="series_id"><option value="">— none —</option>${L.series.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div></div>
       <label>Copy the settings of</label><select name="copy_from"><option value="">— Everest default structure —</option>${L.tournaments.filter((t) => t.status !== 'cancelled').slice(0, 40).map((t) => `<option value="${t.id}">${esc(t.day)} · ${esc(t.name)}</option>`).join('')}</select>
       <div class="sub" style="margin-top:6px">Buy-in, structure, tables and ITM template are copied. Players and money are not.</div>
+      <label>…or settings from Excel (<a href="./everest-tournament-template.xlsx" download>template</a>)</label><input type="file" id="newxlsx" accept=".xlsx,.csv">
       <button class="pri" style="margin-top:12px" ${readOnly() ? 'disabled' : ''}>Create</button></form>
       ${seriesBox(L.series)}
     </div></div>`;
@@ -434,7 +436,9 @@ function settingsView() {
   const num = (path, v, extra = '') => `<input type="number" data-d="${path}" value="${esc(v)}" ${extra}>`;
   const chk = (path, v, label) => `<label class="chk"><input type="checkbox" data-d="${path}" ${v ? 'checked' : ''}> ${label}</label>`;
   const seriesOpts = (S.list ? S.list.series : []).map((s) => `<option value="${s.id}" ${String(D.series_id) === String(s.id) ? 'selected' : ''}>${esc(s.name)}</option>`).join('');
-  return `<div class="row" style="margin-bottom:12px"><button class="pri big" data-act="save" ${readOnly() ? 'disabled' : ''}>Save settings</button><button data-act="draft-reset">Undo changes</button><span class="sub">Changes show on the TV right after saving.</span></div>
+  return `<div class="row" style="margin-bottom:12px"><button class="pri big" data-act="save" ${readOnly() ? 'disabled' : ''}>Save settings</button><button data-act="draft-reset">Undo changes</button>
+    <label class="btn-file" style="margin:0"><input type="file" id="xlsxf" accept=".xlsx,.csv" hidden><span class="fakebtn">⬆ Upload Excel</span></label><a href="./everest-tournament-template.xlsx" download><button>⬇ Excel template</button></a>
+    <span class="sub">Upload fills the form; check it, then press Save settings. Changes show on the TV right after saving.</span></div>${S.importNote ? `<div class="note ok">${S.importNote}</div>` : ''}
   <div class="grid g2"><div class="card"><h2>Tournament</h2>
     <label>Name</label><input data-d="name" value="${esc(D.name)}">
     <div class="f2"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
@@ -467,7 +471,7 @@ function settingsView() {
         ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" data-lv="${i}.sb" value="${l.sb}"></td><td><input type="number" data-lv="${i}.bb" value="${l.bb}"></td><td><input type="number" data-lv="${i}.ante" value="${l.ante}"></td>`}
         <td><input type="number" step="0.5" data-lv="${i}.minutes" value="${l.minutes}" style="width:70px"></td><td>${l.type === 'break' ? `<input data-lv="${i}.chipRace" value="${esc(l.chipRace || '')}" placeholder="e.g. 25" style="width:80px">` : ''}</td><td class="r" style="white-space:nowrap"><button class="link" data-act="lv-up" data-i="${i}">↑</button><button class="link" data-act="lv-down" data-i="${i}">↓</button><button class="link" data-act="lv-ins" data-i="${i}">+</button><button class="link" data-act="lv-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><button data-act="lv-add" data-k="level">+ Level</button><button data-act="lv-add" data-k="break">+ Break</button><button data-act="lv-mins">Set all level minutes…</button></div>
-      <label>Import from a spreadsheet (CSV: Level, SB, BB, Ante, Duration, Type) — replaces the structure</label><div class="row"><input type="file" id="csvf" accept=".csv,.txt,text/csv" style="flex:1"><button data-act="csv-tpl">Download template</button></div></div>
+      <div class="sub" style="margin-top:8px">To replace the whole structure, edit the Blind Structure sheet of the Excel template and use ⬆ Upload Excel at the top.</div></div>
     <div class="card" style="margin-top:14px"><h2>Cancel / delete</h2><div class="sub">Only a tournament without money can be cancelled (cancel the buy-ins first). Delete removes it completely (manager).</div>
       <div class="row" style="margin-top:8px"><button data-act="cancel-t">Cancel tournament</button>${isManager() ? '<button class="bad" data-act="delete-t">Delete tournament</button>' : ''}</div></div>
   </div></div>`;
@@ -531,6 +535,23 @@ function reportCsv() {
   for (const x of [...R.promos, ...R.ticketList]) rows.push([new Date(x.at * 1000).toLocaleString('en-GB'), x.name, x.member_no, KIND(x.kind), x.method === 'ticket' ? 'Ticket' : x.promo, x.list_price, x.amount, x.ticket_value, x.note, x.approved_by]);
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' }));
   a.download = `${R.tournament.day} ${R.tournament.name} report.csv`; a.click();
+}
+
+/* ---------------- Excel upload ---------------- */
+async function readImport(file, base) {
+  if (/\.csv$/i.test(file.name)) { const levels = C.parseLevels(await file.text()); return { config: C.cleanConfig({ ...base, levels }), name: null, day: null, changed: [`Blind structure: ${levels.length} rows (CSV)`] }; }
+  return C.importWorkbook(await readWorkbook(file), base);
+}
+async function importFile(file) {
+  try {
+    const D = S.draft, r = await readImport(file, D.config);
+    const act = S.data.entries.filter((e) => e.status === 'active');
+    const lost = act.filter((e) => !r.config.tables.some((t) => t.name === e.tbl && t.open && e.seat <= t.seats));
+    if (!confirm(`Use ${file.name}?\n\n${r.changed.join('\n')}${r.name ? '\nName: ' + r.name : ''}${lost.length ? `\n\nWarning: ${lost.length} players sit at tables that are closed or missing in the file — move them first or Save will refuse.` : ''}`)) return;
+    D.config = r.config; if (r.name) D.name = r.name; if (r.day) D.day = r.day;
+    S.importNote = `Read from <b>${esc(file.name)}</b>: ${r.changed.map(esc).join(' · ')}. Late registration until ${esc(C.lateRegText(r.config.levels, r.config.lateRegIdx))}. <b>Press Save settings to use it.</b>`;
+    render();
+  } catch (x) { toast(x.message, true); }
 }
 
 /* ---------------- log ---------------- */
@@ -664,7 +685,8 @@ document.addEventListener('input', (e) => {
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
-  if (el.id === 'csvf' && el.files[0]) { const f = el.files[0]; f.text().then((t) => { try { const L = C.parseLevels(t); if (!confirm(`Replace the structure with ${L.length} rows from ${f.name}?`)) return; S.draft.config.levels = L; render(); toast('Structure imported — press Save settings.'); } catch (x) { toast(x.message, true); } }); return; }
+  if (el.id === 'xlsxf' && el.files[0]) { importFile(el.files[0]); el.value = ''; return; }
+  if (el.id === 'newxlsx') { S.newImport = null; if (el.files[0]) readImport(el.files[0], C.defaultConfig()).then((r) => { S.newImport = r; const f = $('newf'); if (f && r.name && !f.name.value) f.name.value = r.name; if (f && r.day) f.day.value = r.day; toast('Read: ' + r.changed.join(' · ')); }).catch((x) => { el.value = ''; toast(x.message, true); }); return; }
   if (el.id === 'pappr') { S.pappr = el.value; render(); return; }
   if (el.id === 'payappr') { S.payAppr = el.value; render(); return; }
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
@@ -683,7 +705,7 @@ function draftInput(el) {
 document.addEventListener('submit', async (e) => {
   if (e.target.id === 'newf') {
     e.preventDefault(); const f = new FormData(e.target);
-    try { const r = await api('/tournament/create', 'POST', { name: f.get('name'), day: f.get('day'), series_id: f.get('series_id') || null, copy_from: f.get('copy_from') || null }); location.hash = `#/t/${r.id}/settings`; toast('Tournament created. Check the settings.'); }
+    try { const r = await api('/tournament/create', 'POST', { name: f.get('name'), day: f.get('day'), series_id: f.get('series_id') || null, copy_from: S.newImport ? null : f.get('copy_from') || null, config: S.newImport ? S.newImport.config : undefined }); S.newImport = null; location.hash = `#/t/${r.id}/settings`; toast('Tournament created. Check the settings.'); }
     catch (x) { toast(x.message, true); }
   }
   if (e.target.id === 'serf') {
@@ -800,10 +822,10 @@ const H = {
     const D = S.draft;
     try { C.cleanConfig(D.config); } catch (x) { toast(x.message, true); return; }
     if (readOnly()) return;
-    try { await api(`/tournament/${S.tid}/setup`, 'POST', { name: D.name, day: D.day, series_id: D.series_id ? Number(D.series_id) : null, config: D.config, log: 'Settings saved' }); S.draft = null; toast('Settings saved'); await loadT(); }
+    try { await api(`/tournament/${S.tid}/setup`, 'POST', { name: D.name, day: D.day, series_id: D.series_id ? Number(D.series_id) : null, config: D.config, log: S.importNote ? 'Settings uploaded from Excel' : 'Settings saved' }); S.draft = null; S.importNote = ''; toast('Settings saved'); await loadT(); }
     catch (x) { toast(x.message, true); }
   },
-  'draft-reset'() { S.draft = null; render(); },
+  'draft-reset'() { S.draft = null; S.importNote = ''; render(); },
   'report-print'() { reportPrint(); },
   'report-csv'() { reportCsv(); },
   'tk-add'() { S.draft.config.prize.tickets.push({ from: 1, to: 3, value: 1200, note: 'Ticket' }); render(); },
@@ -819,8 +841,6 @@ const H = {
   'lv-add'(b) { const L = S.draft.config.levels, last = [...L].reverse().find((l) => l.type !== 'break') || { sb: 100, bb: 200, ante: 200, minutes: 15 };
     L.push(b.dataset.k === 'break' ? { type: 'break', sb: 0, bb: 0, ante: 0, minutes: 10 } : { type: 'level', sb: last.sb * 2, bb: last.bb * 2, ante: last.ante * 2, minutes: last.minutes }); render(); },
   'lv-mins'() { const v = Number(prompt('Minutes for every level (breaks stay):', '15')); if (!(v > 0)) return; S.draft.config.levels.forEach((l) => { if (l.type !== 'break') l.minutes = v; }); render(); },
-  'csv-tpl'() { const rows = ['Level,SB,BB,Ante,Duration,Type', ...S.draft.config.levels.map((l, i) => `${i + 1},${l.sb},${l.bb},${l.ante},${l.minutes},${l.type === 'break' ? 'Break' : 'Level'}`)];
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.join('\n')], { type: 'text/csv' })); a.download = 'blind-structure.csv'; a.click(); },
   async 'cancel-t'() { if (!confirm('Cancel this tournament?')) return; await act('cancel', {}, 'Cancelled'); },
   async 'delete-t'() { if (!confirm('Delete this tournament completely? This cannot be undone.')) return; try { await api(`/tournament/${S.tid}/delete`, 'POST', {}); toast('Deleted'); location.hash = '#/'; } catch (x) { toast(x.message, true); } },
 };
