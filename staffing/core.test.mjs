@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { lateOf, overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -119,5 +119,9 @@ assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 600 * 60, 
 assert.deepEqual(overtimeOf(up, uctx, 'Naj', '05:30'), { from: 1080, to: 1170, minutes: 90 });
 assert.equal(overtimeOf(up, uctx, 'Wilmer', '00:30').minutes, 0);
 assert.equal(overtimeOf(up, uctx, 'Cey', '03:00'), null);
+
+// Late: E starts 17:00 → arrived 17:25 = 25 min; early arrival = 0.
+assert.deepEqual(lateOf(up, uctx, 'Wilmer', '17:25'), { start: '17:00', minutes: 25 });
+assert.equal(lateOf(up, uctx, 'Wilmer', '16:50').minutes, 0);
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
