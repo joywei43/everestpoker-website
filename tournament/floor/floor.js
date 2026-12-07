@@ -83,7 +83,7 @@ function render() {
 }
 function topBar() {
   const d = S.data, s = d.summary;
-  return `<div class="top"><div class="r1"><span class="tn">${esc(d.tourney.name)}</span>${d.config.h4h ? '<span class="pill red">HAND-FOR-HAND</span>' : ''}<span class="pill" data-k="reg"></span><button class="pill" data-act="switch" style="border:none">Switch</button></div>
+  return `<div class="top"><div class="r1"><span class="tn">${esc(d.tourney.name)}</span>${d.config.h4h ? `<button class="pill red" data-act="hand" style="border:none">H4H · hand done −${d.config.h4hMinutes} min</button>` : ''}<span class="pill" data-k="reg"></span><button class="pill" data-act="switch" style="border:none">Switch</button></div>
     <div class="r2"><span class="lv" data-k="lv"></span><span class="bl" data-k="bl"></span><span class="tm" data-k="tm"></span></div>
     <div class="r3"><span>Left <b>${s.remaining}</b></span><span>Entries <b>${s.entries}</b></span><span>Avg <b>${C.fmt(s.avg)}</b></span><span>Paid <b>${s.payouts.places}</b></span><span>Next <b data-k="nx"></b></span></div></div>`;
 }
@@ -115,7 +115,7 @@ function popView(a) {
 }
 function alertsView(live) {
   return (S.plan ? planView() : '') + (live.map(alertCard).join('') || '<div class="sub" style="padding:20px;text-align:center">Nothing to do right now.</div>') +
-    `<div class="stack"><button class="btn wide ${S.data.config.h4h ? 'red' : ''}" data-act="h4h">${S.data.config.h4h ? 'Hand-for-hand is ON · turn off' : 'Start hand-for-hand'}</button></div>`;
+    `<div class="stack">${S.data.config.h4h ? `<button class="btn gold wide" data-act="hand" style="min-height:58px;font-size:18px">Hand finished · −${S.data.config.h4hMinutes} min</button>` : ''}<button class="btn wide ${S.data.config.h4h ? 'red' : ''}" data-act="h4h">${S.data.config.h4h ? 'Hand-for-hand is ON · turn off' : 'Start hand-for-hand'}</button></div>`;
 }
 function planView() {
   const p = S.plan, ents = new Map(S.data.entries.map((e) => [e.id, e]));
@@ -228,7 +228,8 @@ const H = {
   'plan-x'() { S.plan = null; render(); },
   async 'plan-go'() { const p = S.plan; S.plan = null; await act('move', { moves: p.moves.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: p.why, table: p.table }, p.why === 'final' ? 'Final table seats drawn' : `${p.table} broken`); },
   async close(b) { S.pop = null; await saveCfg({ tables: S.data.config.tables.map((t) => (t.name === b.dataset.t ? { ...t, open: false } : t)) }, `${b.dataset.t} closed`); },
-  async h4h() { S.pop = null; const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand ON' : 'Hand-for-hand OFF', on ? 'Hand-for-hand started (floor)' : 'Hand-for-hand ended (floor)'); },
+  async h4h() { S.pop = null; const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand ON · clock stopped' : 'Hand-for-hand OFF · clock running'); },
+  async hand() { await act('clock', { action: 'hand', arg: Math.round(S.data.config.h4hMinutes * 60) }, `Hand finished · −${S.data.config.h4hMinutes} min`); },
   'pop-ok'() { S.pop = null; render(); },
   pick(b) { S.tid = Number(b.dataset.id); store.set('floor-tid', String(S.tid)); S.data = null; S.first = true; load().catch((e) => toast(e.message, true)); render(); },
   switch() { S.tid = null; S.data = null; store.del('floor-tid'); load().catch(() => {}); render(); },

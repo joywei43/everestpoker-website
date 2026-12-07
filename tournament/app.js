@@ -57,6 +57,7 @@ function parseRoute() {
   return { page: 'lobby' };
 }
 window.addEventListener('hashchange', route);
+window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
 async function embedRoute() {
   await loadList().catch(() => {});
   const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
@@ -67,8 +68,14 @@ async function embedRoute() {
   if (S.tid !== id) { S.tid = id; S.data = null; S.sel = null; S.ticket = null; }
   render(); loadT().catch((e) => toast(e.message, true));
 }
+let lastHash = location.hash;
 async function route() {
   if (EMBED) return embedRoute();
+  const next = parseRoute();
+  if (S.route.view === 'settings' && isDirty() && !(next.page === 't' && next.view === 'settings' && next.id === S.tid)) {
+    if (!confirm('You have unsaved settings. Leave without saving?')) { history.replaceState(null, '', lastHash || '#/'); return; }
+  }
+  lastHash = location.hash;
   S.route = parseRoute(); S.tile = null; S.plan = null; S.moveTo = null; S.picked = []; S.multi = false; S.payEdit = null; S.deal = null; S.voidId = null; S.payFor = null;
   if (S.route.page === 't') {
     if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; }
@@ -221,6 +228,7 @@ function clockView() {
     <div class="row"><input id="ann" value="${esc(cfg.announcement)}" placeholder="e.g. Add-on at the break · Dinner break 20 min" style="flex:1"><button data-act="ann">Show</button><button data-act="ann-clear">Clear</button></div>
     <div class="row" style="margin-top:10px">
       <button data-act="h4h" class="${cfg.h4h ? 'bad' : ''}">${cfg.h4h ? 'Hand-for-hand ON · turn off' : 'Start hand-for-hand'}</button>
+      ${cfg.h4h ? `<button class="gold big" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}
       <button data-act="reg-toggle" data-clk="regbtn">${cfg.regClosed ? 'Reopen registration' : 'Close registration now'}</button>
       ${d.tourney.status === 'finished' ? `<button data-act="reopen">Reopen tournament</button>` : `<button data-act="finish" class="gold">Finish tournament…</button>`}
     </div>
@@ -366,7 +374,7 @@ function tablesView() {
   return `${adviceBox()}${infoAlerts()}
     <div class="row" style="margin-bottom:12px"><label class="chk" style="margin:0"><input type="checkbox" data-act="multi" ${S.multi ? 'checked' : ''}> Several out in the same hand</label>
       ${S.multi ? `<span class="sub">Click each player who is out (${S.picked.length} chosen)</span><button class="bad" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places (same hand)</button><button class="bad" data-act="bust-multi" data-tie="0" ${S.picked.length ? '' : 'disabled'}>Out in the order clicked</button>` : '<span class="sub">Click a player to bust or move. Drag a player onto a seat or a table name to move (onto a taken seat = swap).</span>'}
-      ${cfg.h4h ? '<span class="pill out">HAND-FOR-HAND</span>' : ''}<span class="sub" style="margin-left:auto">${act.length} playing · ${open.length} tables open</span></div>
+      ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing · ${open.length} tables open</span></div>
     <div class="ppm"><aside class="tlist">${open.map((t) => { const n = map.get(t.name).size, src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
         return `<button class="titem ${t.name === S.selTable ? 'on' : ''} ${src ? 'src' : ''} ${dst ? 'dst' : ''}" data-act="seltable" data-t="${esc(t.name)}" data-drop-t="${esc(t.name)}"><b>${esc(t.name)}</b><span class="num">${n} / ${t.seats}</span><div class="bar"><i style="width:${Math.round(n / t.seats * 100)}%"></i></div></button>`; }).join('')}
       <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. The last open table breaks first.</div></aside>
@@ -456,7 +464,7 @@ function payoutsView() {
   const pe = S.payEdit;
   const total = (pe || rows).reduce((a, r) => a + (Number(r.amount) || 0), 0);
   return `<div class="split"><div>
-    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
+    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.gtd ? '<span class="pill itm">guaranteed table</span>' : ''}${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
     ${pe ? `<div class="card"><div class="sub">Type the amount for each place. A note can name a non-cash prize (e.g. "Main Event ticket"). The list stays fixed even if more players enter.</div>
         <table><tr><th>Place</th><th>Amount ₱</th><th>Note</th><th></th></tr>${pe.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-pe="${i}.amount" value="${r.amount}"></td><td><input data-pe="${i}.note" value="${esc(r.note || '')}"></td><td><button class="link" data-act="pe-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
         <div class="row" style="margin-top:8px"><button data-act="pe-add">+ Place</button><span class="sub">Total <b data-pe-total>${C.peso(total)}</b> · prize pool ${C.peso(s.pool)}</span></div>
@@ -488,9 +496,23 @@ function payoutsView() {
 }
 
 /* ---------------- settings ---------------- */
+// Guaranteed tournaments: the payout table can be typed by hand; the system checks it as you type.
+function gtdBox(c) {
+  const rows = c.prize.gtdTable || [], chk = C.gtdCheck(c);
+  const tk = C.ticketPrizes(c.prize, rows.length);
+  return `<div class="card" style="margin:12px 0;background:#0e1d31"><b>Guaranteed payouts (optional)</b>
+    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee; when more players come and the pool is bigger, the ITM template takes over.</div>
+    ${rows.length ? `<table style="margin-top:8px"><tr><th>Place</th><th>Cash ₱</th><th>Note</th><th></th></tr>${rows.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-d="config.prize.gtdTable.${i}.amount" value="${r.amount}" data-live="gtd"></td><td><input data-d="config.prize.gtdTable.${i}.note" value="${esc(r.note)}" placeholder="${tk[i] ? esc(tk[i].note) : ''}"></td><td><button class="link" data-act="gtd-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>` : ''}
+    <div class="row" style="margin-top:8px"><button data-act="gtd-add">+ Place</button><button data-act="gtd-fill">Fill from ITM template</button>${rows.length ? '<button data-act="gtd-clear">Clear</button>' : ''}</div>
+    <div id="gtdcheck">${gtdCheckHtml(chk)}</div></div>`;
+}
+function gtdCheckHtml(chk) {
+  if (!chk) return '';
+  return `<div style="margin-top:10px">${chk.errors.map((t) => `<div class="note bad" style="margin:4px 0">✗ ${esc(t)}</div>`).join('')}${chk.warnings.map((t) => `<div class="note warn" style="margin:4px 0">⚠ ${esc(t)}</div>`).join('')}${chk.ok.map((t) => `<div class="sub" style="margin:2px 0;color:#9fe3bd">✓ ${esc(t)}</div>`).join('')}</div>`;
+}
 function settingsView() {
   const d = S.data;
-  if (!S.draft) S.draft = { name: d.tourney.name, day: d.tourney.day, series_id: d.tourney.series_id || '', config: JSON.parse(JSON.stringify(d.config)) };
+  if (!S.draft) { S.draft = { name: d.tourney.name, day: d.tourney.day, series_id: d.tourney.series_id || '', config: JSON.parse(JSON.stringify(d.config)) }; S.draftBase = JSON.stringify(S.draft); }
   const D = S.draft, c = D.config, L = c.levels;
   const num = (path, v, extra = '') => `<input type="number" data-d="${path}" value="${esc(v)}" ${extra}>`;
   const chk = (path, v, label) => `<label class="chk"><input type="checkbox" data-d="${path}" ${v ? 'checked' : ''}> ${label}</label>`;
@@ -522,6 +544,7 @@ function settingsView() {
     <div class="f3"><div><label>ITM template</label><select data-d="config.itm.template">${C.ITM_TEMPLATES.map((t) => `<option value="${t.id}" ${c.itm.template === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div><label>Fixed places (if fixed)</label>${num('config.itm.places', c.itm.places)}</div><div><label>Round each cash prize to</label><select data-d="config.prize.unit" data-num="1">${[1, 10, 50, 100, 500, 1000].map((u) => `<option value="${u}" ${c.prize.unit === u ? 'selected' : ''}>₱${u}</option>`).join('')}</select></div></div>
     <div class="f2"><div><label>Staff / Service fee % (0–10, off the prize pool)</label>${num('config.prize.servicePct', c.prize.servicePct, 'step="0.5" min="0" max="10"')}</div><div><label>Tournament Leaderboard % (0–3, off the prize pool)</label>${num('config.prize.leaderboardPct', c.prize.leaderboardPct, 'step="0.5" min="0" max="3"')}</div></div>
     <div class="sub" style="margin:8px 0">Paid places with this template — ${[20, 40, 60, 80, 100, 150].map((n) => `${n} entries → <b>${C.paidPlaces(n, c.itm)}</b>`).join(' · ')}</div>
+    ${c.prize.mode === 'guaranteed' ? gtdBox(c) : ''}
     <label>Ticket prizes (taken off the prize pool before the cash split)</label>
     ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
     <button data-act="tk-add">+ Ticket prize</button>
@@ -531,7 +554,7 @@ function settingsView() {
       <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
         <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <button data-act="tb-add" style="margin-top:8px">+ Table</button>
-      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>`,
+      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Hand-for-hand: minutes off per hand</label>${num('config.h4hMinutes', c.h4hMinutes, 'step="0.5" min="0.5" max="10"')}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>`,
     display: `<h2>TV display</h2>    <label>TV subtitle</label><input data-d="config.subtitle" value="${esc(c.subtitle)}" placeholder="e.g. RE-ENTRY ₱100 + ADD-ON ₱200">
     <label>TV footer</label><input data-d="config.display.footer" value="${esc(c.display.footer)}" placeholder="e.g. Boost your chips, contact staff">
 <div class="sub" style="margin-top:10px">Announcements and hand-for-hand are on the Clock tab. TV links: Open TV / Seats TV at the top.</div>`,
@@ -543,8 +566,18 @@ function settingsView() {
     <span class="sub">Upload fills the form; check it, then press Save settings. Changes show on the TV right after saving.</span></div>${S.importNote ? `<div class="note ok">${S.importNote}</div>` : ''}
   <div class="setgrid"><aside class="setnav">${SECTIONS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="settab" data-k="${k}">${l}</button>`).join('')}
     <div class="sub mini" style="margin-top:10px">All sections are saved together with <b>Save settings</b>. ⬆ Upload Excel fills every section found in the file.</div></aside>
-    <div class="card">${body}</div></div>`;
+    <div class="card">${body}</div></div>
+  <div class="savebar" id="savebar">${saveBarHtml()}</div>`;
 }
+// Always-visible save bar at the bottom of Settings: shows whether there are unsaved changes.
+const isDirty = () => !!S.draft && JSON.stringify(S.draft) !== S.draftBase;
+function saveBarHtml() {
+  const dirty = isDirty();
+  return `<span class="state ${dirty ? 'dirty' : ''}">${dirty ? '● Unsaved changes' : '✓ All changes saved'}</span>
+    <span class="sub">${dirty ? 'Nothing is used until you press Save — the TV, Cage and floor still use the saved settings.' : 'The TV, Cage and floor use these settings.'}</span>
+    <button data-act="draft-reset" ${dirty ? '' : 'disabled'}>Undo changes</button><button class="go big" data-act="save" ${readOnly() || !dirty ? 'disabled' : ''}>💾 Save settings</button>`;
+}
+function updateSaveBar() { const b = $('savebar'); if (b) b.innerHTML = saveBarHtml(); }
 
 /* ---------------- report ---------------- */
 function reportHtml(R, forPrint) {
@@ -752,7 +785,8 @@ document.addEventListener('input', (e) => {
   if (el.id === 'payamt') { S.payAmt = el.value; return; }
   if (el.id === 'paynote') { S.payNote = el.value; return; }
   if (el.dataset.pe && S.payEdit) { const [i, k] = el.dataset.pe.split('.'); S.payEdit[i][k] = k === 'amount' ? Number(el.value) || 0 : el.value; const t = document.querySelector('[data-pe-total]'); if (t) t.textContent = C.peso(S.payEdit.reduce((a, r) => a + (Number(r.amount) || 0), 0)); return; }
-  draftInput(el);
+  if (S.draft) setTimeout(updateSaveBar, 0);
+  if (draftInput(el) && el.dataset.live === 'gtd') { const box = $('gtdcheck'); if (box) box.innerHTML = gtdCheckHtml(C.gtdCheck(S.draft.config)); }
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
@@ -809,7 +843,8 @@ const H = {
   async settime() { const m = /^(\d{1,3}):([0-5]\d)$/.exec($('settime').value.trim()); if (!m) { toast('Type the time as mm:ss, e.g. 12:30', true); return; } await act('clock', { action: 'set', arg: Number(m[1]) * 60 + Number(m[2]) }); },
   async ann() { await saveCfg({ announcement: $('ann').value }, 'Announcement on the TV'); },
   async 'ann-clear'() { await saveCfg({ announcement: '' }, 'Announcement cleared'); },
-  async h4h() { const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand started' : 'Hand-for-hand ended', on ? 'Hand-for-hand started' : 'Hand-for-hand ended'); },
+  async hand() { await act('clock', { action: 'hand', arg: Math.round(S.data.config.h4hMinutes * 60) }, `Hand finished · −${S.data.config.h4hMinutes} min`); },
+  async h4h() { const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand started · clock stopped' : 'Hand-for-hand ended · clock running'); },
   async 'reg-toggle'() { const closed = !S.data.config.regClosed; if (closed && !confirm('Close registration now? No more buy-ins or rebuys.')) return; await saveCfg({ regClosed: closed }, closed ? 'Registration closed' : 'Registration reopened', closed ? 'Registration closed by hand' : 'Registration reopened'); },
   async finish() {
     const act2 = S.data.entries.filter((e) => e.status === 'active');
@@ -916,6 +951,10 @@ const H = {
   'draft-reset'() { S.draft = null; S.importNote = ''; render(); },
   'report-print'() { reportPrint(); },
   'report-csv'() { reportCsv(); },
+  'gtd-add'() { S.draft.config.prize.gtdTable.push({ amount: 0, note: '' }); render(); },
+  'gtd-del'(b) { S.draft.config.prize.gtdTable.splice(Number(b.dataset.i), 1); render(); },
+  'gtd-clear'() { if (confirm('Clear the guaranteed payout table (use the ITM template)?')) { S.draft.config.prize.gtdTable = []; render(); } },
+  'gtd-fill'() { const c = S.draft.config; if (!c.prize.guarantee) { toast('Type the guarantee first.', true); return; } if (!(c.buyin.contrib > 0)) { toast('Type the buy-in prize pool part first.', true); return; } c.prize.gtdTable = C.gtdFromTemplate(c); render(); },
   'tk-add'() { S.draft.config.prize.tickets.push({ from: 1, to: 3, value: 1200, note: 'Ticket' }); render(); },
   'tk-del'(b) { S.draft.config.prize.tickets.splice(Number(b.dataset.i), 1); render(); },
   'tb-add'() { const T = S.draft.config.tables; let n = T.length + 1; while (T.some((t) => t.name === 'T' + n)) n++; T.push({ name: 'T' + n, seats: 9, open: true }); render(); },

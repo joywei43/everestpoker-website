@@ -33,6 +33,8 @@ lines = [
     ('• Paid places (ITM) = (buy-ins + rebuys) × ITM %. Add-ons do not count.', False),
     ('• Prize pool = prize pool part of every buy-in / rebuy / add-on, minus Staff / Service fee % and Tournament Leaderboard %.', False),
     ('• Guaranteed: if the prize pool is lower than the guarantee, the house pays the difference (overlay).', False),
+    ('• Guaranteed Payouts (optional): your own amounts per place for a guaranteed tournament; they must add up to the guarantee.', False),
+    ('• Hand-for-hand: the clock stops; each finished hand takes the set minutes off (2 by default).', False),
     ('• Ticket prizes are taken off the prize pool first; the rest is split as cash by the ITM template.', False),
     ('• Bounty: paid with the buy-in / rebuy, kept apart from the prize pool; the eliminator collects it at the Cage with their member card. The winner gets their own bounty.', False),
     ('• The reg. fee is house income; PAGCOR % and CDC % of it are shown in the tournament report.', False),
@@ -82,6 +84,7 @@ rows = [
     ('Round each cash prize to', 100, '₱1 / 10 / 50 / 100 / 500 / 1000. The rest goes to 1st place.'),
     ('PAGCOR % of reg. fee', 25, 'For the report.'),
     ('CDC % of reg. fee', 5, 'For the report.'),
+    ('Hand-for-hand minutes per hand', 2, 'During hand-for-hand the clock stops; each finished hand takes this many minutes off.'),
     ('Balance tables when they differ by', 2, 'Players (2 or more).'),
     ('Final table at (players)', 9, ''),
     ('Final table name', '', 'Empty = the first open table.'),
@@ -120,6 +123,18 @@ for i, l in enumerate(levels, 2):
 d = DataValidation(type='list', formula1='"Level,Break"', allow_blank=False); ws.add_data_validation(d); d.add('F2:F200')
 for col, w in zip('ABCDEFG', [10, 12, 12, 12, 10, 10, 12]): ws.column_dimensions[col].width = w
 ws.freeze_panes = 'A2'
+
+# ---------- Guaranteed Payouts ----------
+ws = wb.create_sheet('Guaranteed Payouts')
+header(ws, 1, ['Place', 'Cash (₱)', 'Note'])
+for i, (amt, note) in enumerate([(6400, ''), (4000, ''), (2800, ''), (1800, ''), (1400, '')], 2):
+    for j, v in enumerate([i - 1, amt, note], 1):
+        c = ws.cell(row=i, column=j, value=v); c.border = box
+        if j > 1: c.fill = edit_fill
+        if j == 2: c.number_format = '#,##0'
+ws.cell(row=1, column=5, value='Optional, only for Prize pool type = Guaranteed. Cash + ticket prizes of these places must add up to the guarantee (the system checks it). Used while the pool is at the guarantee; above it the ITM template is used. Delete the rows to use the ITM template.').font = Font(color='666666', italic=True)
+for col, w in zip('ABC', [8, 14, 30]): ws.column_dimensions[col].width = w
+ws.column_dimensions['E'].width = 120
 
 # ---------- Ticket Prizes ----------
 ws = wb.create_sheet('Ticket Prizes')

@@ -125,4 +125,16 @@ assert.throws(() => C.importWorkbook({ Tournament: [['Prize pool type', 'Free mo
 assert.throws(() => C.importWorkbook({ Tournament: [['Late registration until', 'Level 99']] }), /no Level 99/);
 assert.throws(() => C.importWorkbook({ 'Blind Structure': [['Level', 'SB', 'BB', 'Ante', 'Minutes'], ['1', '100', 'x', '0', '20']] }), /row 2/);
 assert.throws(() => C.importWorkbook({ Sheet1: [['a']] }), /No Tournament/);
+// Hand-for-hand: −2 min a hand, paused, rolls into the next level.
+let hk = C.clockAction(L, { idx: 0 }, 'pause', t0); hk = C.clockAction(L, hk, 'hand', t0, 120);
+assert.equal(C.clockAt(L, hk, t0 + 999999).remaining, 13 * 60000); assert.equal(hk.running, false);
+hk = C.clockAction(L, { idx: 0, remaining: 60000 }, 'hand', t0, 120); assert.equal(C.clockAt(L, hk, t0).idx, 1); assert.equal(C.clockAt(L, hk, t0).remaining, 14 * 60000);
+// Guaranteed table: must add up; checks.
+const gc = C.cleanConfig({ buyin: { contrib: 1000, fee: 200, stack: 1 }, itm: { template: 'p10' }, prize: { mode: 'guaranteed', guarantee: 10000, gtdTable: [{ amount: 5000 }, { amount: 3000 }, { amount: 2000 }] } });
+assert.equal(C.gtdCheck(gc).errors.length, 0);
+assert.equal(C.payoutList(gc, 5, 10000).gtd, true); assert.equal(C.payoutList(gc, 5, 10000).rows[0].amount, 5000);
+assert.equal(C.payoutList(gc, 30, 30000).gtd, undefined, 'bigger pool: template');
+assert.throws(() => C.cleanConfig({ ...gc, prize: { ...gc.prize, gtdTable: [{ amount: 5000 }, { amount: 4000 }] } }), /short by ₱1,000/);
+assert.ok(C.gtdCheck({ ...gc, prize: { ...gc.prize, gtdTable: [{ amount: 3000 }, { amount: 7000 }] } }).warnings.some((w) => /2nd place gets more/.test(w)));
+assert.equal(C.gtdFromTemplate(gc).reduce((a, r) => a + r.amount, 0), 10000);
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');
