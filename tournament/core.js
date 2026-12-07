@@ -263,7 +263,7 @@ export function defaultConfig() {
   return {
     subtitle: '',
     buyin: { contrib: 0, fee: 0, stack: 20000 },
-    rebuy: { enabled: true, label: 'Rebuy', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
     lateRegIdx: 8, regClosed: false,
     prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [], gtdTable: [] },
@@ -481,11 +481,11 @@ export function buildReport(view) {
 // Blind Structure, Ticket Prizes and Tables. Any sheet that is missing keeps the current settings.
 export const TEMPLATE_FIELDS = [
   ['Tournament name', 'name', 'text'], ['Day', 'day', 'day'], ['TV subtitle', 'subtitle', 'text'], ['TV footer', 'display.footer', 'text'],
-  ['Buy-in prize pool', 'buyin.contrib', 'money'], ['Buy-in reg. fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
-  ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Rebuy name', 'rebuy.label', 'text'], ['Rebuy prize pool', 'rebuy.contrib', 'money'], ['Rebuy reg. fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
+  ['Buy-in', 'buyin.contrib', 'money'], ['Buy-in Registration Fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
+  ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Re-Entry name', 'rebuy.label', 'text'], ['Re-Entry', 'rebuy.contrib', 'money'], ['Re-Entry Registration Fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
   ['Rebuy max per player', 'rebuy.max', 'int'], ['Rebuy while still playing', 'rebuy.whileActive', 'yesno'], ['Rebuy keeps the same seat', 'rebuy.sameSeat', 'yesno'],
   ['Bounty per entry', 'bounty.amount', 'money'],
-  ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on prize pool', 'addon.contrib', 'money'], ['Add-on reg. fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
+  ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on', 'addon.contrib', 'money'], ['Add-on Registration Fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
   ['Late registration until', 'lateRegIdx', 'latereg'],
   ['Prize pool type', 'prize.mode', 'mode'], ['Guaranteed prize pool', 'prize.guarantee', 'money'], ['Fixed prize pool', 'prize.manual', 'money'],
   ['Staff / Service fee %', 'prize.servicePct', 'pct'], ['Tournament Leaderboard %', 'prize.leaderboardPct', 'pct'],
@@ -539,6 +539,8 @@ export function importWorkbook(sheets, base) {
   let lateRaw = null;
   if (info) {
     const byLabel = new Map(TEMPLATE_FIELDS.map((f) => [norm(f[0]), f]));
+    // Labels of the first template version still work.
+    for (const [a, b] of [['Buy-in prize pool', 'Buy-in'], ['Buy-in reg. fee', 'Buy-in Registration Fee'], ['Rebuy prize pool', 'Re-Entry'], ['Rebuy reg. fee', 'Re-Entry Registration Fee'], ['Add-on prize pool', 'Add-on'], ['Add-on reg. fee', 'Add-on Registration Fee'], ['Rebuy name', 'Re-Entry name']]) byLabel.set(norm(a), byLabel.get(norm(b)));
     let n = 0;
     info.forEach((r, i) => {
       const f = byLabel.get(norm(r[0])); if (!f) return;

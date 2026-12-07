@@ -31,7 +31,7 @@ lines = [
     ('', False),
     ('Rules', True),
     ('• Paid places (ITM) = (buy-ins + rebuys) × ITM %. Add-ons do not count.', False),
-    ('• Prize pool = prize pool part of every buy-in / rebuy / add-on, minus Staff / Service fee % and Tournament Leaderboard %.', False),
+    ('• Prize pool = the Buy-in / Re-Entry / Add-on amounts (not the Registration Fee), minus Staff / Service fee % and Tournament Leaderboard %.', False),
     ('• Guaranteed: if the prize pool is lower than the guarantee, the house pays the difference (overlay).', False),
     ('• Guaranteed Payouts (optional): your own amounts per place for a guaranteed tournament; they must add up to the guarantee.', False),
     ('• Hand-for-hand: the clock stops; each finished hand takes the set minutes off (2 by default).', False),
@@ -55,21 +55,21 @@ rows = [
     ('Day', '', 'YYYY-MM-DD. Leave empty to keep the day you chose.'),
     ('TV subtitle', 'BUY-IN ₱1,200 · REBUY ₱1,200 · ₱20,000 GTD', 'Line under the name on the TV.'),
     ('TV footer', 'Boost your chips, contact staff', ''),
-    ('Buy-in prize pool', 1000, '₱ that goes into the prize pool.'),
-    ('Buy-in reg. fee', 200, '₱ registration fee (house). Total buy-in = prize pool + reg. fee.'),
+    ('Buy-in', 1000, '₱ that goes into the prize pool.'),
+    ('Buy-in Registration Fee', 200, '₱ house income. The player pays Buy-in + Registration Fee (+ Bounty).'),
     ('Buy-in chips', 20000, 'Starting stack.'),
     ('Rebuy allowed', 'Yes', 'Yes / No'),
-    ('Rebuy name', 'Rebuy', 'Rebuy or Re-entry (what staff and the TV call it).'),
-    ('Rebuy prize pool', 1000, '₱'),
-    ('Rebuy reg. fee', 200, '₱'),
+    ('Re-Entry name', 'Re-Entry', 'Re-Entry or Rebuy (what staff and the TV call it).'),
+    ('Re-Entry', 1000, '₱ that goes into the prize pool.'),
+    ('Re-Entry Registration Fee', 200, '₱ house income.'),
     ('Rebuy chips', 20000, ''),
     ('Rebuy max per player', 0, '0 = no limit.'),
     ('Rebuy while still playing', 'No', 'Yes = a player may top up without busting.'),
     ('Rebuy keeps the same seat', 'No', 'Yes = after busting, the same seat if it is still free.'),
     ('Bounty per entry', 0, '₱ bounty in every buy-in / rebuy (0 = no bounty). Not in the prize pool; the player who knocks someone out collects it.'),
     ('Add-on allowed', 'No', 'Yes / No (can also be turned on at the add-on break).'),
-    ('Add-on prize pool', 500, '₱'),
-    ('Add-on reg. fee', 0, '₱'),
+    ('Add-on', 500, '₱ that goes into the prize pool.'),
+    ('Add-on Registration Fee', 0, '₱ house income.'),
     ('Add-on chips', 10000, ''),
     ('Add-on max per entry', 1, ''),
     ('Late registration until', 'Break 1', 'Level 8, Break 1 … or None.'),
@@ -101,7 +101,7 @@ def dv(options, *fields):
     d = DataValidation(type='list', formula1='"' + ','.join(options) + '"', allow_blank=True); ws.add_data_validation(d)
     for f in fields: d.add(f'B{row_of[f]}')
 dv(['Yes', 'No'], 'Rebuy allowed', 'Rebuy while still playing', 'Rebuy keeps the same seat', 'Add-on allowed')
-dv(['Rebuy', 'Re-entry'], 'Rebuy name')
+dv(['Re-Entry', 'Rebuy'], 'Re-Entry name')
 dv(['From players', 'Guaranteed', 'Fixed amount'], 'Prize pool type')
 dv(['7% round up', '10% round up', '12% round up', '15% round down', 'Fixed number of places'], 'ITM template')
 dv(['1', '10', '50', '100', '500', '1000'], 'Round each cash prize to')
