@@ -264,3 +264,24 @@ CREATE TABLE IF NOT EXISTS ppm_events(key TEXT PRIMARY KEY, at INTEGER NOT NULL,
 
 -- Staffing (manpower): staff directory, shift templates, day plans, attendance, leave and settings, as JSON documents by kind.
 CREATE TABLE IF NOT EXISTS staffing_docs(kind TEXT NOT NULL, id TEXT NOT NULL, data TEXT NOT NULL, deleted INTEGER NOT NULL DEFAULT 0, version INTEGER NOT NULL, updated INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '', PRIMARY KEY(kind,id));
+
+-- Tournaments (tournament.mjs). A tourney row holds its settings (config JSON: buy-in parts, structure, tables, ITM) and the clock.
+-- Each entry is one seat life (a buy-in, or a rebuy after busting); tourney_tx is the money (buy-in, rebuy, add-on, prize paid).
+CREATE TABLE IF NOT EXISTS tourney_series(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, from_day TEXT NOT NULL DEFAULT '', to_day TEXT NOT NULL DEFAULT '', points TEXT NOT NULL DEFAULT '{}', active INTEGER NOT NULL DEFAULT 1, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '');
+CREATE TABLE IF NOT EXISTS tourneys(id INTEGER PRIMARY KEY AUTOINCREMENT, series_id INTEGER, name TEXT NOT NULL, day TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'setup', config TEXT NOT NULL, clock TEXT NOT NULL DEFAULT '{}', version INTEGER NOT NULL DEFAULT 1,
+ overlay_cage TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, finished_at INTEGER);
+CREATE INDEX IF NOT EXISTS tourneys_status ON tourneys(status,day);
+CREATE INDEX IF NOT EXISTS tourneys_series ON tourneys(series_id,day);
+CREATE TABLE IF NOT EXISTS tourney_entries(id INTEGER PRIMARY KEY AUTOINCREMENT, tourney_id INTEGER NOT NULL, member_id INTEGER, member_no TEXT NOT NULL DEFAULT '', name TEXT NOT NULL, nick TEXT NOT NULL DEFAULT '', nationality TEXT NOT NULL DEFAULT '',
+ status TEXT NOT NULL DEFAULT 'active', tbl TEXT NOT NULL DEFAULT '', seat INTEGER NOT NULL DEFAULT 0, place INTEGER, place_to INTEGER, busted_at INTEGER, busted_level TEXT NOT NULL DEFAULT '',
+ prize INTEGER NOT NULL DEFAULT 0, paid_at INTEGER, paid_by TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '',
+ elim_by INTEGER, bounty INTEGER NOT NULL DEFAULT 0, bounty_paid_at INTEGER, bounty_tx INTEGER);
+CREATE INDEX IF NOT EXISTS tourney_entries_t ON tourney_entries(tourney_id,status);
+CREATE INDEX IF NOT EXISTS tourney_entries_member ON tourney_entries(member_id);
+CREATE TABLE IF NOT EXISTS tourney_tx(id INTEGER PRIMARY KEY AUTOINCREMENT, tourney_id INTEGER NOT NULL, entry_id INTEGER, member_id INTEGER, kind TEXT NOT NULL, method TEXT NOT NULL DEFAULT 'cash',
+ amount INTEGER NOT NULL DEFAULT 0, contrib INTEGER NOT NULL DEFAULT 0, fee INTEGER NOT NULL DEFAULT 0, chips INTEGER NOT NULL DEFAULT 0, voided INTEGER NOT NULL DEFAULT 0, void_reason TEXT NOT NULL DEFAULT '',
+ at INTEGER NOT NULL, actor TEXT NOT NULL DEFAULT '', cage_id TEXT NOT NULL DEFAULT '',
+ list_price INTEGER NOT NULL DEFAULT 0, discount INTEGER NOT NULL DEFAULT 0, ticket_value INTEGER NOT NULL DEFAULT 0, promo TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '', approved_by TEXT NOT NULL DEFAULT '', card_uid TEXT NOT NULL DEFAULT '', bounty INTEGER NOT NULL DEFAULT 0);
+CREATE INDEX IF NOT EXISTS tourney_tx_t ON tourney_tx(tourney_id,id);
+CREATE TABLE IF NOT EXISTS tourney_events(id INTEGER PRIMARY KEY AUTOINCREMENT, tourney_id INTEGER NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS tourney_events_t ON tourney_events(tourney_id,id);

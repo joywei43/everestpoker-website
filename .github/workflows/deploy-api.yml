@@ -9,7 +9,7 @@ name: Deploy API
 on:
   push:
     branches: [main]
-    paths: ['backend/**', '.github/workflows/deploy-api.yml']
+    paths: ['backend/**', 'tournament/core.js', '.github/workflows/deploy-api.yml']
   workflow_dispatch:
 
 concurrency: deploy-api
@@ -37,7 +37,7 @@ jobs:
           done
           exit $missing
       - name: Run tests
-        run: node test.mjs && node ppm.test.mjs && node members.test.mjs && node member-app.test.mjs && node operation.test.mjs && node cage.test.mjs && node ppmlink.test.mjs && node staffing.test.mjs
+        run: node test.mjs && node ppm.test.mjs && node members.test.mjs && node member-app.test.mjs && node operation.test.mjs && node cage.test.mjs && node ppmlink.test.mjs && node staffing.test.mjs && node tournament.test.mjs && node ../tournament/core.test.mjs
       - name: Point wrangler.toml at the live database
         run: sed -i "s/REPLACE_WITH_D1_DATABASE_ID/${D1_DATABASE_ID}/" wrangler.toml
       - name: Open the reward types (one time; the API checks the type; the copy keeps every reward)

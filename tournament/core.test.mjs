@@ -1,0 +1,128 @@
+import assert from 'node:assert/strict';
+import * as C from './core.js';
+
+// ITM: base is buy-ins + rebuys; 7/10/12 round up, 15 rounds down.
+const P = (n, t) => C.paidPlaces(n, { template: t });
+assert.equal(P(100, 'p15'), 15, '50 buy-ins + 50 rebuys at 15% = 15');
+assert.equal(P(100, 'p7'), 7, 'float 7.000000000000001 must not become 8');
+assert.equal(P(100, 'p10'), 10); assert.equal(P(100, 'p12'), 12);
+assert.equal(P(150, 'p7'), 11); assert.equal(P(10, 'p12'), 2); assert.equal(P(10, 'p15'), 1);
+assert.equal(P(200, 'p15'), 30); assert.equal(P(6, 'p15'), 1, 'at least one place');
+assert.equal(P(0, 'p10'), 0);
+assert.equal(C.paidPlaces(30, { template: 'p15', min: 3 }), 4);
+assert.equal(C.paidPlaces(5, { template: 'custom', places: 9 }), 5, 'never more places than entries');
+
+// Percentages add up to 100; groups of three from 10th.
+for (const n of [1, 2, 3, 7, 10, 12, 15, 30, 45]) {
+  const p = C.payoutPercents(n);
+  assert.equal(p.length, n); assert.equal(Math.round(p.reduce((s, v) => s + v, 0) * 10) / 10, 100);
+  for (let i = 1; i < n; i++) assert.ok(p[i] <= p[i - 1], 'never more than the place above');
+}
+assert.deepEqual(C.payoutPercents(7), [38.6, 19.3, 12.9, 9.6, 7.7, 6.4, 5.5]);
+const p15 = C.payoutPercents(15); assert.equal(p15[0], 30); assert.equal(p15[9], p15[11]); assert.equal(p15[12], p15[14]);
+
+// Amounts: rounded down to ₱100, leftover to first, total exact.
+const a = C.payoutAmounts(100000, 15);
+assert.equal(a.reduce((s, v) => s + v, 0), 100000);
+assert.ok(a.slice(1).every((v) => v % 100 === 0));
+assert.equal(a[9], a[10]);
+assert.deepEqual(C.payoutAmounts(10000, 1), [10000]);
+assert.deepEqual(C.tieShares([500, 300, 201], 2, 3), [251, 250]);
+
+// Prize pool modes.
+assert.deepEqual(C.prizePool({ mode: 'guaranteed', guarantee: 10000 }, 3000), { pool: 10000, contributions: 3000, service: 0, leaderboard: 0, net: 3000, overlay: 7000 });
+assert.equal(C.prizePool({ mode: 'guaranteed', guarantee: 10000 }, 12000).overlay, 0);
+assert.equal(C.prizePool({ mode: 'normal' }, 5000).pool, 5000);
+assert.equal(C.prizePool({ mode: 'manual', manual: 8000 }, 9000).overlay, -1000);
+
+// Service fee 10% + ticket prizes for 1st–3rd: 20,000 → 18,000 → 18,000 − 3,600 split as cash.
+const pz = { mode: 'normal', unit: 100, servicePct: 10, leaderboardPct: 0, tickets: [{ from: 1, to: 3, value: 1200, note: 'Ticket' }] };
+const pp = C.prizePool(pz, 20000); assert.equal(pp.service, 2000); assert.equal(pp.pool, 18000);
+const pl3 = C.payoutList({ itm: { template: 'p10' }, prize: pz }, 40, pp.pool);
+assert.equal(pl3.places, 4); assert.equal(pl3.tickets, 3600); assert.equal(pl3.rows.reduce((a, r) => a + r.amount, 0), 14400);
+assert.equal(pl3.rows[0].note, 'Ticket'); assert.equal(pl3.rows[3].ticket, 0);
+assert.equal(C.prizePool({ servicePct: 5, leaderboardPct: 2, mode: 'guaranteed', guarantee: 10000 }, 10000).overlay, 700);
+assert.throws(() => C.cleanConfig({ prize: { servicePct: 12 } }), /0–10%/); assert.throws(() => C.cleanConfig({ prize: { leaderboardPct: 4 } }), /0–3%/);
+
+// Clock: runs on by itself, pause / add time / next.
+const L = [{ type: 'level', sb: 100, bb: 100, ante: 100, minutes: 15 }, { type: 'level', sb: 100, bb: 200, ante: 200, minutes: 15 }, { type: 'break', minutes: 10 }, { type: 'level', sb: 200, bb: 400, ante: 400, minutes: 15 }];
+const t0 = 1_000_000;
+let ck = C.clockAction(L, { idx: 0 }, 'start', t0);
+assert.equal(C.clockAt(L, ck, t0 + 60000).remaining, 14 * 60000);
+let at = C.clockAt(L, ck, t0 + 16 * 60000); assert.equal(at.idx, 1); assert.equal(at.remaining, 14 * 60000);
+assert.equal(C.clockAt(L, ck, t0 + 31 * 60000).idx, 2);
+assert.equal(C.itemLabel(L, 2), 'Break 1'); assert.equal(C.itemLabel(L, 3), 'Level 3');
+assert.equal(C.nextBreakIn(L, C.clockAt(L, ck, t0)), 30 * 60000);
+ck = C.clockAction(L, ck, 'pause', t0 + 5 * 60000);
+assert.equal(C.clockAt(L, ck, t0 + 99 * 60000).remaining, 10 * 60000, 'paused clock stays');
+ck = C.clockAction(L, ck, 'add', t0, 60); assert.equal(C.clockAt(L, ck, 0).remaining, 11 * 60000);
+ck = C.clockAction(L, ck, 'next', t0); assert.deepEqual([C.clockAt(L, ck, 0).idx, C.clockAt(L, ck, 0).remaining], [1, 15 * 60000]);
+const end = C.clockAt(L, C.clockAction(L, { idx: 0 }, 'start', t0), t0 + 999 * 60000); assert.equal(end.idx, 3); assert.equal(end.ended, true);
+assert.equal(C.blindsText(L[1]), '100 / 200 / 200');
+
+// Late registration: open before the start, closes at the END of the chosen item.
+const cfg = { lateRegIdx: 1 };
+assert.equal(C.regOpen(L, cfg, { started: false }), true);
+ck = C.clockAction(L, { idx: 0 }, 'start', t0);
+assert.equal(C.regOpen(L, cfg, C.clockAt(L, ck, t0 + 20 * 60000)), true);
+assert.equal(C.lateRegLeft(L, cfg, C.clockAt(L, ck, t0 + 20 * 60000)), 10 * 60000);
+assert.equal(C.regOpen(L, cfg, C.clockAt(L, ck, t0 + 31 * 60000)), false);
+assert.equal(C.regOpen(L, { lateRegIdx: -1 }, C.clockAt(L, ck, t0)), false);
+assert.equal(C.regOpen(L, { lateRegIdx: 3, regClosed: true }, C.clockAt(L, ck, t0)), false);
+
+// Seats: fewest players first, no double seats.
+let seq = 0; const rand = () => ((seq = (seq * 9301 + 49297) % 233280) / 233280);
+const tables = [{ name: 'T1', seats: 9, open: true }, { name: 'T2', seats: 9, open: true }, { name: 'T3', seats: 9, open: true }];
+let players = [];
+for (let i = 0; i < 20; i++) { const s = C.assignSeat(tables, players, rand); players.push({ id: i, ...s }); }
+assert.deepEqual(C.tableCounts(tables, players).map((t) => t.n).sort(), [6, 7, 7]);
+assert.equal(new Set(players.map((p) => p.table + p.seat)).size, 20);
+// Balance advice when a table is 2 short.
+players = players.filter((p) => !(p.table === 'T1' && p.seat !== players.find((x) => x.table === 'T1').seat)).slice(0); // T1 keeps one player
+let adv = C.floorAdvice(tables, players, { threshold: 2 });
+assert.equal(adv[0].kind, 'break', 'with 14 players, T3 should break (18 seats left)');
+assert.ok(!C.floorAdvice(tables, players, { threshold: 2, regOpen: true }).some((a) => a.kind === 'break'), 'no table break while registration is open');
+const moves = C.breakPlan(tables, players, 'T3', rand);
+assert.equal(moves.length, players.filter((p) => p.table === 'T3').length);
+const after = players.map((p) => { const m = moves.find((x) => x.id === p.id); return m ? { ...p, table: m.table, seat: m.seat } : p; });
+assert.ok(after.every((p) => p.table !== 'T3')); assert.equal(new Set(after.map((p) => p.table + p.seat)).size, after.length);
+const four = [{ id: 1, table: 'T1', seat: 1 }, { id: 2, table: 'T2', seat: 1 }, { id: 3, table: 'T2', seat: 2 }, { id: 4, table: 'T2', seat: 3 }, ...Array.from({ length: 16 }, (_, i) => ({ id: 10 + i, table: 'T3', seat: (i % 9) + 1 })).slice(0, 9), ...Array.from({ length: 8 }, (_, i) => ({ id: 30 + i, table: 'T1', seat: i + 2 }))];
+adv = C.floorAdvice(tables, four, { threshold: 2 });
+assert.equal(adv[0].kind, 'balance'); assert.equal(adv[0].from, 'T1'); assert.equal(adv[0].to, 'T2');
+// Final table.
+const nine = Array.from({ length: 9 }, (_, i) => ({ id: i, table: i < 5 ? 'T1' : 'T2', seat: (i % 5) + 1 }));
+adv = C.floorAdvice(tables.slice(0, 2), nine, { finalSize: 9 }); assert.equal(adv[0].kind, 'final'); assert.equal(adv[0].table, 'T1');
+const fp = C.finalPlan(tables, nine, 'T1', rand); assert.equal(new Set(fp.map((m) => m.seat)).size, 9); assert.ok(fp.every((m) => m.table === 'T1'));
+
+// Points.
+assert.equal(C.pointsFor({ type: 'formula', mult: 10 }, 100, 1), 100);
+assert.equal(C.pointsFor({ type: 'formula', mult: 10 }, 100, 4), 50);
+assert.equal(C.pointsFor({ type: 'formula', mult: 10, itmOnly: true }, 100, 20, 15), 0);
+assert.equal(C.pointsFor({ type: 'table', table: [100, 60, 40] }, 50, 2), 60);
+
+// Config cleaning and the payout list.
+const c = C.cleanConfig({ ...C.defaultConfig(), itm: { template: 'p15' }, prize: { mode: 'guaranteed', guarantee: 10000, unit: 100 } });
+const pl = C.payoutList(c, 30, 10000); assert.equal(pl.places, 4); assert.equal(pl.rows.reduce((s, r) => s + r.amount, 0), 10000);
+assert.throws(() => C.cleanConfig({ tables: [{ name: 'A' }, { name: 'a' }] }), /Two tables/);
+assert.equal(C.cleanConfig({ payoutOverride: [{ amount: 5000 }, { amount: 2000, note: 'Ticket' }] }).payoutOverride.length, 2);
+assert.equal(C.parseLevels('Level,SB,BB,Ante,Duration,Type\n1,100,200,200,20,Level\n,,,,10,Break').length, 2);
+assert.throws(() => C.parseLevels('1,100,200,0,,Level'), /duration/);
+assert.equal(C.mmss(15 * 60000), '15:00'); assert.equal(C.mmss(130 * 60000), '2:10:00'); assert.equal(C.ordinal(22), '22nd');
+// Excel template import (rows as the browser reader returns them: strings).
+const wbk = {
+  Tournament: [['Field', 'Value'], ['Tournament name', 'Sunday Deepstack'], ['Day', '46363'], ['Buy-in prize pool', '1,000'], ['Buy-in reg. fee', '200'], ['Rebuy allowed', 'No'],
+    ['Late registration until', 'Level 3'], ['Prize pool type', 'Guaranteed'], ['Guaranteed prize pool', '20000'], ['Staff / Service fee %', '10%'], ['ITM template', '12%'], ['Unknown row', 'x']],
+  'Blind Structure': [['Level', 'SB', 'BB', 'BB Ante', 'Minutes', 'Type', 'Chip race'], ['1', '100', '200', '200', '20', 'Level'], ['2', '200', '400', '400', '20', 'Level'], ['', '', '', '', '10', 'Break', '25'], ['3', '300', '600', '600', '20', 'Level']],
+  'Ticket Prizes': [['From place', 'To place', 'Value', 'Label'], ['1', '3', '1200', 'Ticket']],
+};
+const im = C.importWorkbook(wbk, C.defaultConfig());
+assert.equal(im.name, 'Sunday Deepstack'); assert.equal(im.day, '2026-12-07');
+assert.equal(im.config.buyin.contrib, 1000); assert.equal(im.config.rebuy.enabled, false); assert.equal(im.config.prize.mode, 'guaranteed');
+assert.equal(im.config.prize.servicePct, 10); assert.equal(im.config.itm.template, 'p12'); assert.equal(im.config.levels.length, 4);
+assert.equal(im.config.lateRegIdx, 3, 'Level 3 is the 4th row (after the break)'); assert.equal(im.config.levels[2].chipRace, '25'); assert.equal(im.config.prize.tickets[0].to, 3);
+assert.equal(C.importWorkbook({ Tournament: [['Late registration until', 'Break 1']], 'Blind Structure': wbk['Blind Structure'] }).config.lateRegIdx, 2);
+assert.throws(() => C.importWorkbook({ Tournament: [['Prize pool type', 'Free money']] }), /Prize pool type/);
+assert.throws(() => C.importWorkbook({ Tournament: [['Late registration until', 'Level 99']] }), /no Level 99/);
+assert.throws(() => C.importWorkbook({ 'Blind Structure': [['Level', 'SB', 'BB', 'Ante', 'Minutes'], ['1', '100', 'x', '0', '20']] }), /row 2/);
+assert.throws(() => C.importWorkbook({ Sheet1: [['a']] }), /No Tournament/);
+console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');
