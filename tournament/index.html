@@ -53,7 +53,7 @@ button.pri{background:var(--blue);border-color:var(--blue);color:#fff;font-weigh
 button.go{background:var(--green);border-color:var(--green);color:#fff;font-weight:600}
 button.bad{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
 button.gold{background:var(--gold);border-color:var(--gold);color:#1b1407;font-weight:700}
-label.btn-file{display:inline-block;cursor:pointer}.fakebtn{display:inline-block;border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 14px;font-weight:500}
+label.btn-file{display:inline-block;cursor:pointer;font-size:14.5px;color:var(--ink);margin:0}.fakebtn{display:inline-block;border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 14px;font-weight:500}
 button.link{background:none;border:none;color:#9cc6f5;padding:2px 4px}
 button.big{padding:14px 18px;font-size:17px}
 .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -89,6 +89,12 @@ button.big{padding:14px 18px;font-size:17px}
 .seat.sel{border-color:var(--gold);background:#2b220c}
 .seat.picked{border-color:var(--red);background:#2d1414}
 .sheet{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#0f2138;border:1px solid #3c6390;border-radius:16px;padding:14px 16px;z-index:40;width:min(640px,calc(100% - 24px));box-shadow:0 10px 40px rgba(0,0,0,.5)}
+/* settings menu (like the old Tournament Director) */
+.setgrid{display:grid;grid-template-columns:210px 1fr;gap:16px;align-items:start}
+.setnav{display:flex;flex-direction:column;gap:4px;position:sticky;top:120px}
+.setnav button{text-align:left;background:transparent;border-color:transparent;color:var(--sub);padding:10px 12px}
+.setnav button.on{background:var(--panel2);color:var(--ink);border-color:var(--line)}
+@media (max-width:900px){.setgrid{grid-template-columns:1fr}.setnav{flex-direction:row;flex-wrap:wrap;position:static}}
 /* PPM-style floor */
 .ppm{display:grid;grid-template-columns:200px 1fr;gap:16px;align-items:start}
 .tlist{display:flex;flex-direction:column;gap:6px}
