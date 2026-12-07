@@ -261,6 +261,7 @@ export function defaultConfig() {
     lateRegIdx: 8, regClosed: false,
     prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [] },
     regFee: { pagcorPct: 25, cdcPct: 5 },
+    bounty: { amount: 0 },
     itm: { template: 'p10', places: 0, min: 1 },
     payoutOverride: null,
     levels: DEFAULT_LEVELS.map((l) => ({ ...l })),
@@ -311,6 +312,8 @@ export function cleanConfig(input) {
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
       tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 5).map((t) => ({ from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 40) })).filter((t) => t.value > 0) },
     regFee: { pagcorPct: pct((c.regFee || {}).pagcorPct ?? 25, 100, 'PAGCOR'), cdcPct: pct((c.regFee || {}).cdcPct ?? 5, 100, 'CDC') },
+    // Bounty: a fixed amount in every buy-in / rebuy, outside the prize pool; whoever knocks the player out collects it.
+    bounty: { amount: int((c.bounty || {}).amount) },
     itm: { template: ITM_TEMPLATES.some((t) => t.id === i.template) ? i.template : 'p10', places: int(i.places, 0, 500), min: int(i.min ?? 1, 1, 50) },
     payoutOverride: override, payoutOverrideBy: override && c.payoutOverrideBy ? { name: txt(c.payoutOverrideBy.name, 40), at: int(c.payoutOverrideBy.at) } : null,
     levels, tables,
@@ -406,6 +409,12 @@ export function buildReport(view) {
     fees: view.summary.fees, discounts: sum(money, 'discount'),
     service: view.summary.service || 0, leaderboard: view.summary.leaderboard || 0, servicePct: view.config.prize.servicePct || 0, leaderboardPct: view.config.prize.leaderboardPct || 0,
     ticketPrizes: view.summary.payouts.tickets || 0,
+    bounty: (() => {
+      const amt = view.config.bounty ? view.config.bounty.amount : 0, inn = sum(money, 'bounty'), paid = sum(live.filter((x) => x.kind === 'bounty'), 'amount');
+      const won = new Map();
+      for (const v of view.entries) if (v.elim_by && v.bounty) { const k = ents.get(v.elim_by); if (!k) continue; const key = k.member_id ? 'm' + k.member_id : 'e' + k.id; const w = won.get(key) || { name: k.name, nick: k.nick, member_no: k.member_no, count: 0, amount: 0, paid: 0 }; w.count++; w.amount += v.bounty; if (v.bounty_paid_at) w.paid += v.bounty; won.set(key, w); }
+      return { amount: amt, collected: inn, paid, unpaid: [...won.values()].reduce((a, w) => a + w.amount - w.paid, 0), noEliminator: view.entries.filter((v) => v.status === 'busted' && !v.elim_by && amt).length, winners: [...won.values()].sort((a, b) => b.amount - a.amount) };
+    })(),
     regFee: (() => { const r = view.config.regFee || { pagcorPct: 25, cdcPct: 5 }, f = view.summary.fees, pg = Math.round(f * r.pagcorPct / 100), cdc = Math.round(f * r.cdcPct / 100); return { total: f, pagcorPct: r.pagcorPct, cdcPct: r.cdcPct, pagcor: pg, cdc, net: f - pg - cdc }; })(), contributions: view.summary.contributions, pool: view.summary.pool, overlay: view.summary.overlay,
     paidOut: sum(payouts, 'amount'), paidPlaces, itm,
     voided: view.tx.filter((x) => x.voided).length,
@@ -420,6 +429,7 @@ export const TEMPLATE_FIELDS = [
   ['Buy-in prize pool', 'buyin.contrib', 'money'], ['Buy-in reg. fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
   ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Rebuy name', 'rebuy.label', 'text'], ['Rebuy prize pool', 'rebuy.contrib', 'money'], ['Rebuy reg. fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
   ['Rebuy max per player', 'rebuy.max', 'int'], ['Rebuy while still playing', 'rebuy.whileActive', 'yesno'], ['Rebuy keeps the same seat', 'rebuy.sameSeat', 'yesno'],
+  ['Bounty per entry', 'bounty.amount', 'money'],
   ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on prize pool', 'addon.contrib', 'money'], ['Add-on reg. fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
   ['Late registration until', 'lateRegIdx', 'latereg'],
   ['Prize pool type', 'prize.mode', 'mode'], ['Guaranteed prize pool', 'prize.guarantee', 'money'], ['Fixed prize pool', 'prize.manual', 'money'],

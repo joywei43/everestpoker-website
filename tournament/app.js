@@ -5,6 +5,8 @@ import { readWorkbook } from './xlsx.js';
 
 const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
 const KEY = 'tourney-token';
+// Inside the Cage page (Cage → Tournament tab): only buy-ins, prizes and bounties, no header.
+const EMBED = new URLSearchParams(location.search).get('embed') === 'cage';
 const S = {
   token: sessionStorage.getItem(KEY) || sessionStorage.getItem('cage-token') || sessionStorage.getItem('ppm-session') || '',
   user: '', role: '', route: { page: 'lobby' }, list: null, data: null, tid: null, skew: 0, loading: false,
@@ -55,7 +57,18 @@ function parseRoute() {
   return { page: 'lobby' };
 }
 window.addEventListener('hashchange', route);
+async function embedRoute() {
+  await loadList().catch(() => {});
+  const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+  let id = Number(localStorage.getItem('cage-tourney')) || 0;
+  if (!live.some((t) => t.id === id)) id = live[0] ? live[0].id : 0;
+  S.route = { page: 't', id, view: 'cage' };
+  if (!id) { S.tid = null; S.data = null; render(); return; }
+  if (S.tid !== id) { S.tid = id; S.data = null; S.sel = null; S.ticket = null; }
+  render(); loadT().catch((e) => toast(e.message, true));
+}
 async function route() {
+  if (EMBED) return embedRoute();
   S.route = parseRoute(); S.tile = null; S.plan = null; S.moveTo = null; S.picked = []; S.multi = false; S.payEdit = null; S.deal = null; S.voidId = null; S.payFor = null;
   if (S.route.page === 't') {
     if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; }
@@ -73,7 +86,11 @@ async function route() {
 // Polling must not wipe what someone is typing.
 function safeRender() {
   const a = document.activeElement;
-  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#root') && a.type !== 'checkbox') { tick(); return; }
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && a.closest('#root') && a.type !== 'checkbox') {
+    // An empty box that only has the focus (e.g. the member search waiting for a card) does not stop the refresh.
+    if (a.id && a.tagName === 'INPUT' && !a.value) { const id = a.id; render(); const n = $(id); if (n) n.focus(); return; }
+    tick(); return;
+  }
   render();
 }
 function render() {
@@ -82,6 +99,15 @@ function render() {
   const r = S.route, d = S.data;
   const tabs = [['clock', 'Clock'], ['cage', 'Cage · Register'], ['tables', 'Tables'], ['players', 'Players'], ['payouts', 'Payouts'], ['settings', 'Settings'], ['report', 'Report'], ['log', 'Log']];
   const st = d && d.tourney.status;
+  if (EMBED) {
+    const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+    root.innerHTML = `<div class="row" style="padding:10px 18px;border-bottom:1px solid var(--line);background:#0d1b2e"><b class="cond" style="font-size:20px;color:var(--gold)">TOURNAMENT</b>
+      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)}</option>`).join('')}</select>` : ''}
+      ${d ? statusPill(st) : ''}<span class="sub">Buy-in · Rebuy · Add-on · Prizes · Bounties — tap the member card</span>
+      <a href="/tournament/${S.tid ? '#/t/' + S.tid + '/clock' : ''}" target="_blank" rel="noopener" style="margin-left:auto"><button>Tournament Director ↗</button></a></div>
+      <main id="view">${!S.tid ? '<div class="note warn">No tournament is open today. Create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
+    tick(); return;
+  }
   root.innerHTML = `<header class="top"><a href="#/" class="brand" style="text-decoration:none">EVEREST<small>TOURNAMENT DIRECTOR</small></a>
     ${r.page === 't' && d ? `<span class="tname">${esc(d.tourney.name)}</span>${statusPill(st)}<span class="sub">${esc(d.tourney.day)}</span>
       <a href="./display/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Open TV ↗</button></a><a href="./display/?t=${d.tourney.id}&view=tables" target="_blank" rel="noopener"><button>Seats TV ↗</button></a><a href="./floor/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Floor phone ↗</button></a>` : ''}
@@ -236,13 +262,15 @@ function planBox() {
 /* ---------------- cage / registration ---------------- */
 function cageView() {
   const d = S.data, cfg = d.config, at = clockNow(), reg = regInfo(at), m = S.sel;
-  const price = (p) => p.contrib + p.fee;
+  const bty = cfg.bounty ? cfg.bounty.amount : 0;
+  const price = (p) => p.contrib + p.fee + (p === cfg.addon ? 0 : bty);
   const pay = d.entries.filter((e) => e.place && !e.paid_at && (e.due > 0 || e.due_note) && e.status !== 'void').sort((a, b) => a.place - b.place);
   let mine = [], activeE = null, rebuysUsed = 0;
   if (m) { mine = d.entries.filter((e) => e.status !== 'void' && (m.member_no ? e.member_no === m.member_no : e.id === m.entry_id)); activeE = mine.find((e) => e.status === 'active'); rebuysUsed = mine.reduce((a, e) => a + e.rebuys, 0); }
   const can = { buyin: m && !mine.length && reg.open, rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && cfg.addon.enabled && activeE && activeE.addons < cfg.addon.max };
   const promo = S.method === 'ticket' ? '' : S.promo;
-  const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib)} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee ? ` (${C.peso(p.contrib)} + ${C.peso(p.fee)} fee)` : ''}`;
+  const bPart = (p) => (p === cfg.addon ? 0 : bty);
+  const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' fee' : ''})` : ''}`;
   const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`;
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : ''}` : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
@@ -252,7 +280,7 @@ function cageView() {
       <div style="flex:1;min-width:240px;position:relative"><input id="mq" placeholder="Member number or name" autocomplete="off" value="${esc(S.q)}"><div class="sugg" id="msugg">${S.search.map((x, i) => `<button data-act="pick" data-i="${i}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.nationality || '')}</span></button>`).join('')}</div></div></div>
     ${S.selErr ? `<div class="note bad">${esc(S.selErr)}</div>` : ''}
     ${m ? `<div class="mcard" style="margin-top:12px">${m.member_no ? `<div class="photo" id="mphoto">${esc((m.nickname || m.name || '?').slice(0, 2).toUpperCase())}</div>` : ''}<div style="flex:1">
-      <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : '· guest'} ${m.nationality ? '· ' + esc(m.nationality) : ''}</div>
+      <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : '· guest'} ${m.nationality ? '· ' + esc(m.nationality) : ''} ${m.card_uid ? '<span class="pill run">card ✓</span>' : m.member_no ? '<span class="pill setup">typed, no card</span>' : ''}</div>
       <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
@@ -260,35 +288,55 @@ function cageView() {
       <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}</div>
     </div></div>` : ''}
     <div class="row" style="margin-top:12px"><input id="guest" placeholder="Guest name (no member card)" value="${esc(S.guest)}" style="max-width:300px"><button data-act="guest">Use guest</button></div>
+    ${bountyBox()}
     <h2 style="margin-top:22px">Prizes to pay</h2>
     <div class="card" style="padding:0"><table><tr><th>Place</th><th>Player</th><th class="r">Prize</th><th></th></tr>
       ${pay.map((e) => `<tr><td><b>${placeText(e)}</b></td><td>${esc(nick(e))} <span class="sub">${esc(e.member_no)}</span></td><td class="r num"><b>${C.peso(e.due)}</b>${e.due_note ? ` <span class="pill itm">${esc(e.due_note)}</span>` : ''}</td>
-        <td class="r"><button data-act="payfor" data-id="${e.id}" ${readOnly() ? 'disabled' : ''}>Pay…</button></td></tr>${S.payFor === e.id ? `<tr><td colspan="4">${payForm(e)}</td></tr>` : ''}`).join('') || '<tr><td colspan="4" class="sub">Nobody to pay right now.</td></tr>'}</table></div>
+        <td class="r"><button data-act="payfor" data-k="prize" data-id="${e.id}" ${readOnly() ? 'disabled' : ''}>Pay…</button></td></tr>${S.payFor === e.id && S.payKind !== 'bounty' ? `<tr><td colspan="4">${payForm(e)}</td></tr>` : ''}`).join('') || '<tr><td colspan="4" class="sub">Nobody to pay right now.</td></tr>'}</table></div>
   </div><div>
     ${stats()}
     <h2 style="margin-top:18px">Money records</h2><div class="card" style="padding:0;max-height:620px;overflow:auto"><table><tr><th>Time</th><th>What</th><th>Player</th><th class="r">₱</th><th></th></tr>
-      ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}</span>` : ''}${x.kind === 'payout' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' ? '−' : ''}${C.fmt(x.amount)}</td>
-        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap"><button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && e.status === 'active' ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
+      ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}</span>` : ''}${x.kind === 'payout' || x.kind === 'bounty' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' || x.kind === 'bounty' ? '−' : ''}${C.fmt(x.amount)}</td>
+        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && e.status === 'active' ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
   </div></div>`;
 }
 function ticketBox() {
   const t = S.ticket;
   return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)} · ${esc(t.who)} · ${C.peso(t.amount)} ${esc(t.method)}</div>
     ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
-    <div class="row" style="justify-content:center;margin-top:8px"><button data-act="print">Print again</button><button data-act="ticket-close">OK</button></div></div>`;
+    <div class="row" style="justify-content:center;margin-top:8px">${printMode() === 'off' ? '' : '<button data-act="print">Print again</button>'}<button data-act="ticket-close">OK</button></div></div>`;
+}
+// Bounties waiting to be collected, one line per player who knocked others out.
+function bountyList() {
+  const d = S.data, ents = new Map(d.entries.map((e) => [e.id, e])), by = new Map();
+  for (const v of d.entries) if (v.elim_by && v.bounty > 0 && !v.bounty_paid_at && v.status !== 'void') {
+    const k = ents.get(v.elim_by); if (!k) continue;
+    const key = k.member_no || 'e' + k.id, w = by.get(key) || { entry: k, victims: [], amount: 0 };
+    if (k.id > w.entry.id) w.entry = k;
+    w.victims.push(v); w.amount += v.bounty; by.set(key, w);
+  }
+  return [...by.values()].sort((a, b) => b.amount - a.amount);
+}
+function bountyBox() {
+  const cfg = S.data.config; if (!cfg.bounty || !cfg.bounty.amount) return '';
+  const list = bountyList();
+  return `<h2 style="margin-top:22px">Bounties to collect · ${C.peso(cfg.bounty.amount)} each</h2><div class="card" style="padding:0"><table><tr><th>Player</th><th>Knocked out</th><th class="r">Bounty</th><th></th></tr>
+    ${list.map((w) => `<tr><td><b>${esc(nick(w.entry))}</b> <span class="sub">${esc(w.entry.member_no || 'guest')}</span></td><td class="sub">${w.victims.map((v) => esc(v.elim_by === v.id ? nick(v) + ' (own bounty)' : nick(v))).join(', ')}</td><td class="r num"><b>${C.peso(w.amount)}</b></td>
+      <td class="r"><button data-act="payfor" data-k="bounty" data-id="${w.entry.id}" ${readOnly() ? 'disabled' : ''}>Pay…</button></td></tr>${S.payFor === w.entry.id && S.payKind === 'bounty' ? `<tr><td colspan="4">${payForm(w.entry, w.amount)}</td></tr>` : ''}`).join('') || '<tr><td colspan="4" class="sub">No bounty to pay right now.</td></tr>'}</table></div>`;
 }
 const placeText = (e) => e.place_to && e.place_to !== e.place ? `${C.ordinal(e.place)}–${C.ordinal(e.place_to)}` : C.ordinal(e.place);
 // Paying a prize: the winner taps their own member card first (a guest: a supervisor checks the ID).
-function payForm(e) {
+function payForm(e, bountyAmount) {
+  const isB = bountyAmount != null;
   const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
   const ready = e.member_no ? !!(pc && pc.ok) : !!S.payAppr;
   const idBox = e.member_no
     ? (pc && pc.ok ? `<div class="note ok">✓ Member card checked: ${esc(pc.name)} · #${esc(e.member_no)}</div>`
-      : `<div class="tap" style="padding:12px;margin-bottom:8px"><div><b>Tap ${esc(nick(e))}'s member card now</b> to confirm the winner. Prizes are paid only to the member.</div>${pc && !pc.ok ? `<div class="note bad" style="width:100%">${esc(pc.err)}</div>` : ''}</div>`)
+      : `<div class="tap" style="padding:12px;margin-bottom:8px"><div><b>Tap ${esc(nick(e))}'s member card now</b> to confirm it is ${isB ? 'them' : 'the winner'}. ${isB ? 'Bounties' : 'Prizes'} are paid only to the member.</div>${pc && !pc.ok ? `<div class="note bad" style="width:100%">${esc(pc.err)}</div>` : ''}</div>`)
     : `<div class="row" style="margin-bottom:8px"><span class="sub">Guest (no card) · ID checked by</span><select id="payappr" style="width:auto"><option value="">choose…</option>${(S.data.approvers || []).map((a) => `<option ${S.payAppr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
   return `${idBox}<div class="row"><span class="sub">Pay</span><div class="seg"><button data-act="paym" data-k="cash" class="${S.method !== 'chips' ? 'on' : ''}">Cash</button><button data-act="paym" data-k="chips" class="${S.method === 'chips' ? 'on' : ''}">Chips</button></div>
-    <input id="payamt" type="number" value="${S.payAmt ?? e.due}" style="width:130px"><input id="paynote" placeholder="Reason if the amount is different (deal)" value="${esc(S.payNote)}" style="flex:1;min-width:200px">
-    <button class="go" data-act="pay-go" data-id="${e.id}" ${ready ? '' : 'disabled'}>Pay ${esc(nick(e))} &amp; print receipt</button><button data-act="payfor" data-id="">Cancel</button></div>`;
+    ${isB ? `<b class="num" style="font-size:18px">${C.peso(bountyAmount)}</b>` : `<input id="payamt" type="number" value="${S.payAmt ?? e.due}" style="width:130px"><input id="paynote" placeholder="Reason if the amount is different (deal)" value="${esc(S.payNote)}" style="flex:1;min-width:200px">`}
+    <button class="go" data-act="${isB ? 'paybounty-go' : 'pay-go'}" data-id="${e.id}" ${ready ? '' : 'disabled'}>Pay ${esc(nick(e))}${printMode() !== 'off' ? ' &amp; print receipt' : ''}</button><button data-act="payfor" data-id="">Cancel</button></div>`;
 }
 
 /* ---------------- tables ---------------- */
@@ -358,7 +406,18 @@ document.addEventListener('drop', async (e) => {
   await act('move', { moves, why: 'manual' }, other ? `${nick(me)} ⇄ ${nick(other)}` : `${nick(me)} → ${t} seat ${s}`);
 });
 
+// Bounty tournaments: who knocked the player out (players at the same table first).
+function koSheet() {
+  const k = S.ko, ents = S.data.entries, out = k.ids.map((id) => ents.find((e) => e.id === id));
+  const act = ents.filter((e) => e.status === 'active' && !k.ids.includes(e.id)), same = act.filter((e) => e.tbl === out[0].tbl), other = act.filter((e) => e.tbl !== out[0].tbl);
+  return `<div class="sheet"><b style="font-size:18px">${out.map((e) => esc(nick(e))).join(', ')} out — who knocked them out?</b>
+    <div class="sub">Bounty ${C.peso(S.data.config.bounty.amount * out.length)} goes to that player (collect at the Cage with their card).</div>
+    <div class="row" style="margin-top:10px">${same.map((e) => `<button class="gold" data-act="ko" data-by="${e.id}">${esc(nick(e))} <span class="sub">#${e.seat}</span></button>`).join('')}</div>
+    ${other.length ? `<div class="row" style="margin-top:8px"><select id="koother" style="width:auto"><option value="">Other table…</option>${other.map((e) => `<option value="${e.id}">${esc(nick(e))} · ${esc(e.tbl)} #${e.seat}</option>`).join('')}</select><button data-act="ko-other">OK</button></div>` : ''}
+    <div class="row" style="margin-top:10px"><button data-act="ko" data-by="">Not recorded</button><button data-act="ko-x">Cancel</button></div></div>`;
+}
 function tileSheet() {
+  if (S.ko) return koSheet();
   if (!S.tile || S.multi) return '';
   const e = S.data.entries.find((x) => x.id === S.tile && x.status === 'active');
   if (!e) return '';
@@ -450,6 +509,7 @@ function settingsView() {
     <div class="f2"><div><label>Max per player (0 = no limit)</label>${num('config.rebuy.max', c.rebuy.max)}</div><div>${chk('config.rebuy.whileActive', c.rebuy.whileActive, 'Also while still playing (top-up)')}${chk('config.rebuy.sameSeat', c.rebuy.sameSeat, 'After busting, keep the same seat if free')}</div></div>
     <h2 style="margin-top:18px">Add-on</h2>${chk('config.addon.enabled', c.addon.enabled, 'Add-on on (turn on at the add-on break)')}
     <div class="f4"><div><label>Prize pool ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
+    <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
     <h2 style="margin-top:18px">Prize pool</h2><div class="f3"><div><label>Mode</label><select data-d="config.prize.mode"><option value="normal" ${c.prize.mode === 'normal' ? 'selected' : ''}>From players</option><option value="guaranteed" ${c.prize.mode === 'guaranteed' ? 'selected' : ''}>Guaranteed</option><option value="manual" ${c.prize.mode === 'manual' ? 'selected' : ''}>Fixed amount</option></select></div>
@@ -500,6 +560,8 @@ function reportHtml(R, forPrint) {
       ${R.overlay > 0 ? kv('Overlay paid by the house', C.peso(R.overlay)) : R.overlay < 0 ? kv('Prize pool kept by the house', C.peso(-R.overlay)) : ''}
       ${kv('Prize pool', C.peso(R.pool), 1)}${R.ticketPrizes ? kv('— ticket prizes', C.peso(R.ticketPrizes)) + kv('— cash prizes', C.peso(R.pool - R.ticketPrizes)) : ''}${kv('Prizes paid', C.peso(R.paidOut))}${kv('Prizes not paid yet', C.peso(Math.max(0, R.itm.reduce((a, x) => a + (x.paid ? 0 : x.due), 0))))}
     </table></div></div>
+    ${R.bounty.amount ? `<h2>Bounties · ${C.peso(R.bounty.amount)} each</h2><table>${kv('Bounty money collected', C.peso(R.bounty.collected))}${kv('Bounties paid', C.peso(R.bounty.paid))}${kv('Won but not collected yet', C.peso(R.bounty.unpaid))}${R.bounty.noEliminator ? kv('Players out with no eliminator recorded', R.bounty.noEliminator) : ''}
+      ${R.bounty.winners.map((w) => `<tr><td>${esc(w.nick || w.name)} <span class="sub">${esc(w.member_no)}</span> · ${w.count} KO</td><td class="r num">${C.peso(w.amount)}${w.paid < w.amount ? ' (not collected ' + C.peso(w.amount - w.paid) + ')' : ' ✓'}</td></tr>`).join('')}</table>` : ''}
     <h2>In the money · ${R.paidPlaces} paid</h2><table><tr><th>Place</th><th>Player</th><th>Member</th><th>Nationality</th><th class="r">Prize</th><th class="r">Paid</th><th>How</th><th>Identity</th></tr>
       ${R.itm.map((x) => `<tr><td><b>${x.place_to && x.place_to !== x.place ? C.ordinal(x.place) + '–' + C.ordinal(x.place_to) : C.ordinal(x.place)}</b></td><td>${esc(x.nick || x.name)}<div class="sub">${esc(x.name)}</div></td><td>${esc(x.member_no || 'guest')}</td><td>${esc(x.nationality)}</td>
         <td class="r num">${C.peso(x.due)}${x.note ? ' + ' + esc(x.note) : ''}</td><td class="r num">${x.paid_at ? C.peso(x.paid) : '<b>NOT PAID</b>'}</td><td>${x.paid_at ? esc(x.method) + ' · ' + tm(x.paid_at) : ''}${x.deal ? '<div class="sub">' + esc(x.deal) + '</div>' : ''}</td><td>${x.paid_at ? (x.card ? 'Member card ✓' : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '') : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">Nobody in the money yet.</td></tr>'}</table>
@@ -630,7 +692,7 @@ async function cardTap(raw) {
     const r = await api('/cage/card/' + encodeURIComponent(uid));
     if (r.unknown) { S.sel = null; S.selErr = `Card ${uid} is not linked to a member. Link it at Cage → Member Card.`; }
     else if (r.inactive) { S.sel = null; S.selErr = `This card was turned off (lost / replaced)${r.member ? ' — ' + r.member.name + ' #' + r.member.member_no : ''}.`; }
-    else selectMember(r.member);
+    else { selectMember(r.member); S.sel.card_uid = uid; render(); }
   } catch (e) { S.selErr = e.message; }
   render();
 }
@@ -689,6 +751,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'newxlsx') { S.newImport = null; if (el.files[0]) readImport(el.files[0], C.defaultConfig()).then((r) => { S.newImport = r; const f = $('newf'); if (f && r.name && !f.name.value) f.name.value = r.name; if (f && r.day) f.day.value = r.day; toast('Read: ' + r.changed.join(' · ')); }).catch((x) => { el.value = ''; toast(x.message, true); }); return; }
   if (el.id === 'pappr') { S.pappr = el.value; render(); return; }
   if (el.id === 'payappr') { S.payAppr = el.value; render(); return; }
+  if (el.id === 'embedt') { try { localStorage.setItem('cage-tourney', el.value); } catch {} S.tid = null; embedRoute(); return; }
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
@@ -768,12 +831,19 @@ const H = {
     S.tile = S.tile === id ? null : id; render();
   },
   'tile-close'() { S.tile = null; S.moveTo = null; render(); },
-  async bust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.tile = null; await act('bust', { entry_ids: [e.id] }, (r) => `${nick(e)} out${r.placed ? '' : ' (can still ' + S.data.config.rebuy.label.toLowerCase() + ')'}`); },
+  async bust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id));
+    if (S.data.config.bounty && S.data.config.bounty.amount) { S.ko = { ids: [e.id], tie: false }; S.tile = null; render(); return; }
+    if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.tile = null; await act('bust', { entry_ids: [e.id] }, (r) => `${nick(e)} out${r.placed ? '' : ' (can still ' + S.data.config.rebuy.label.toLowerCase() + ')'}`); },
   async 'bust-multi'(b) {
     const tie = b.dataset.tie === '1', names = S.picked.map((id) => nick(S.data.entries.find((e) => e.id === id))).join(', ');
     if (!confirm(`${names} out${tie ? ' in the same hand (they share their places)' : ' in this order'}?`)) return;
-    const ids = S.picked; S.picked = []; S.multi = false; await act('bust', { entry_ids: ids, tie }, 'Players out');
+    const ids = S.picked; S.picked = []; S.multi = false;
+    if (S.data.config.bounty && S.data.config.bounty.amount) { S.ko = { ids, tie }; render(); return; }
+    await act('bust', { entry_ids: ids, tie }, 'Players out');
   },
+  async ko(b) { const k = S.ko; S.ko = null; await act('bust', { entry_ids: k.ids, tie: k.tie, by: Number(b.dataset.by) || undefined }, b.dataset.by ? 'Out · bounty to ' + nick(S.data.entries.find((x) => x.id === Number(b.dataset.by))) : 'Out'); },
+  'ko-x'() { S.ko = null; render(); },
+  async 'ko-other'() { const v = ($('koother') || {}).value; if (!v) return; await H.ko({ dataset: { by: v } }); },
   async unbust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (confirm(`Put ${nick(e)} back in at ${e.tbl} seat ${e.seat}?`)) await act('unbust', { entry_id: e.id }, `${nick(e)} back in`); },
   async 'move-here'(b) { const e = S.data.entries.find((x) => x.id === S.tile); S.tile = null; await act('move', { moves: [{ id: e.id, table: b.dataset.t, seat: Number(b.dataset.s) }], why: 'manual' }, `${nick(e)} → ${b.dataset.t} seat ${b.dataset.s}`); },
   async 'move-go'(b) { S.tile = null; S.moveTo = null; await act('move', { moves: [{ id: Number(b.dataset.id), table: b.dataset.t, seat: Number(b.dataset.s) }], why: b.dataset.why }, 'Moved'); },
@@ -787,7 +857,7 @@ const H = {
     const m = S.sel; if (!m) return;
     const promo = S.method === 'ticket' ? '' : S.promo;
     const r = await act('register', { action: b.dataset.k, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
-      promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo ? S.preason : undefined, approved_by: promo ? S.pappr : undefined });
+      card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo ? S.preason : undefined, approved_by: promo ? S.pappr : undefined });
     if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
   },
@@ -797,8 +867,16 @@ const H = {
   'ticket-close'() { S.ticket = null; S.sel = null; render(); const q = $('mq'); if (q) q.focus(); },
   void(b) { S.voidId = Number(b.dataset.id); render(); const i = $('vreason'); if (i) i.focus(); },
   async 'void-go'(b) { const reason = ($('vreason') || {}).value || ''; if (!reason.trim()) { toast('Write why.', true); return; } S.voidId = null; await act('void', { tx_id: Number(b.dataset.id), reason }, 'Cancelled — the cage record is cancelled too'); },
-  payfor(b) { S.payFor = Number(b.dataset.id) || null; S.payCard = null; S.payAmt = null; S.payNote = ''; S.payAppr = ''; render(); },
-  'payfor-go'(b) { location.hash = `#/t/${S.tid}/cage`; setTimeout(() => { S.payFor = Number(b.dataset.id); S.payCard = null; S.payAmt = null; S.payNote = ''; render(); }, 50); },
+  payfor(b) { S.payFor = Number(b.dataset.id) || null; S.payKind = b.dataset.k || 'prize'; S.payCard = null; S.payAmt = null; S.payNote = ''; S.payAppr = ''; render(); },
+  async 'paybounty-go'(b) {
+    const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), w = bountyList().find((x) => x.entry.id === e.id);
+    if (!w || !confirm(`Pay ${nick(e)} ${C.peso(w.amount)} bounty (${w.victims.length}) in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
+    const pc = S.payCard; S.payFor = null; S.payCard = null;
+    const r = await act('paybounty', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', card_uid: pc && pc.ok ? pc.uid : undefined, approved_by: e.member_no ? undefined : S.payAppr }, `Paid ${nick(e)} ${C.peso(w.amount)} bounty`);
+    const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'bounty' && !t.voided);
+    if (x && printMode() !== 'off') printSlips(receiptSlip(x, e));
+  },
+  'payfor-go'(b) { location.hash = `#/t/${S.tid}/cage`; setTimeout(() => { S.payFor = Number(b.dataset.id); S.payKind = 'prize'; S.payCard = null; S.payAmt = null; S.payNote = ''; render(); }, 50); },
   paym(b) { S.method = b.dataset.k; render(); },
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();
     if (!confirm(`Pay ${nick(e)} ${C.peso(amount)} in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
@@ -860,15 +938,21 @@ document.addEventListener('click', (e) => {
 // Printing goes through Chrome to the receipt printer (set it as this computer's default printer).
 // With Chrome started with --kiosk-printing it prints straight away, without the print window.
 // Each slip is its own page, so a printer set to "cut after each page" cuts between the receipt and the seat card.
-const PRINT_MODES = [['both', 'Receipt + seat card'], ['seat', 'Seat card only'], ['receipt', 'Receipt only'], ['off', 'Do not print']];
-const printMode = () => { try { return localStorage.getItem('tourney-print') || 'both'; } catch { return 'both'; } };
-const KIND = (k) => (k === 'rebuy' ? S.data.config.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize' }[k] || k);
+const PRINT_MODES = [['off', 'Off (no printer yet)'], ['both', 'Receipt + seat card'], ['seat', 'Seat card only'], ['receipt', 'Receipt only']];
+// Off until the receipt printer is installed; each computer turns it on in Cage · Register.
+const printMode = () => { try { return localStorage.getItem('tourney-print') || 'off'; } catch { return 'off'; } };
+const KIND = (k) => (k === 'rebuy' ? S.data.config.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize', bounty: 'Bounty' }[k] || k);
 const when = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const line = (l, r, b) => `<div class="pl${b ? ' b' : ''}"><span>${l}</span><span>${r}</span></div>`;
 const head = () => `<div class="ph">EVEREST POKER ROOM</div><div class="pc">${esc(S.data.tourney.name)}</div>`;
 function receiptSlip(x, e, copy) {
   const cfg = S.data.config, paidIn = { cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)', free: 'Free' }[x.method] || x.method;
   const who = e ? `${esc(e.name)}${e.member_no ? ' · #' + esc(e.member_no) : ' (guest)'}` : '';
+  if (x.kind === 'bounty') {
+    return `<div class="slip">${head()}<div class="pt">BOUNTY RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
+      <div class="pw">${who}</div><div class="pf">Knocked out: ${esc(x.note)}</div>${line('Paid in', paidIn)}${line('Identity', x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '')}
+      <div class="hr"></div>${line('BOUNTY', C.peso(x.amount), true)}<div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div></div>`;
+  }
   if (x.kind === 'payout') {
     return `<div class="slip">${head()}<div class="pt">PRIZE RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
       <div class="pw">${who}</div>${line('Place', e && e.place ? placeText(e) : '')}${line('Paid in', paidIn)}${line('Identity', x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '')}
@@ -924,4 +1008,7 @@ async function start() {
 }
 setInterval(() => { if (document.hidden || !S.token) return; if (S.tid) loadT().catch(() => {}); }, 3000);
 setInterval(() => { if (!document.hidden && S.token && S.route.page === 'lobby') loadList().catch(() => {}); }, 20000);
+// The Cage page forwards card taps to this frame when its Tournament tab is open.
+window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.type === 'everest-card' && S.tid && S.route.view === 'cage') cardTap(e.data.uid); });
+setInterval(() => { if (EMBED && !document.hidden && S.token) loadList().then(() => { if (!S.tid) embedRoute(); }).catch(() => {}); }, 30000);
 start();

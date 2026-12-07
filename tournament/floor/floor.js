@@ -154,7 +154,14 @@ function sheetView() {
   const e = S.data.entries.find((x) => x.id === sh.id && x.status === 'active'); if (!e) return '';
   const cfg = S.data.config, act = S.data.entries.filter((x) => x.status === 'active');
   let body = '';
-  if (sh.step === 'balance') body = `<p class="sub">Move to <b style="color:var(--gold)">${esc(S.balance.to)} seat ${S.balance.seat}</b> to balance the tables.</p><div class="stack"><button class="btn gold wide" data-act="move" data-t="${esc(S.balance.to)}" data-s="${S.balance.seat}" data-why="balance">Move ${esc(nick(e))}</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
+  if (sh.step === 'ko') {
+    const out = sh.ids.map((id) => S.data.entries.find((x) => x.id === id)), rest = act.filter((x) => !sh.ids.includes(x.id));
+    const same = rest.filter((x) => x.tbl === e.tbl), other = rest.filter((x) => x.tbl !== e.tbl);
+    body = `<p class="sub">${out.map((x) => esc(nick(x))).join(', ')} out. <b>Who knocked them out?</b> The bounty (${C.peso(cfg.bounty.amount * out.length)}) goes to that player.</p>
+      <div class="grid2">${same.map((x) => `<button class="btn gold" data-act="ko" data-by="${x.id}">${esc(nick(x))}<br><small>seat ${x.seat}</small></button>`).join('')}</div>
+      ${other.length ? `<p class="sub">Other tables</p><div class="grid2">${other.map((x) => `<button class="btn" data-act="ko" data-by="${x.id}">${esc(nick(x))}<br><small>${esc(x.tbl)} · ${x.seat}</small></button>`).join('')}</div>` : ''}
+      <div class="stack"><button class="btn wide" data-act="ko" data-by="">Not recorded</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
+  } else if (sh.step === 'balance') body = `<p class="sub">Move to <b style="color:var(--gold)">${esc(S.balance.to)} seat ${S.balance.seat}</b> to balance the tables.</p><div class="stack"><button class="btn gold wide" data-act="move" data-t="${esc(S.balance.to)}" data-s="${S.balance.seat}" data-why="balance">Move ${esc(nick(e))}</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   else if (sh.step === 'table') body = `<p class="sub">Move to which table?</p><div class="grid3">${cfg.tables.filter((t) => t.open).map((t) => { const n = act.filter((x) => x.tbl === t.name).length; return `<button class="btn" data-act="move-table" data-t="${esc(t.name)}" ${n >= t.seats ? 'disabled' : ''}>${esc(t.name)}<br><small class="sub">${n}/${t.seats}</small></button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   else if (sh.step === 'seat') { const t = cfg.tables.find((x) => x.name === sh.table); body = `<p class="sub">${esc(sh.table)}: which seat?</p><div class="grid5">${Array.from({ length: t.seats }, (_, i) => i + 1).map((n) => { const o = act.find((x) => x.tbl === sh.table && x.seat === n); return `<button class="btn ${o ? '' : 'green'}" data-act="move" data-t="${esc(sh.table)}" data-s="${n}" data-why="manual" ${o ? 'disabled' : ''}>${n}</button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-back">Back</button></div>`; }
   else body = `<div class="stack"><button class="btn red wide" data-act="bust" style="font-size:20px;min-height:58px">OUT (busted)</button><button class="btn blue wide" data-act="move-start">Move to another seat</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
@@ -198,11 +205,16 @@ const H = {
   'move-table'(b) { S.sheet.step = 'seat'; S.sheet.table = b.dataset.t; render(); },
   async move(b) { const e = S.data.entries.find((x) => x.id === S.sheet.id); S.sheet = null; const why = b.dataset.why; if (why === 'balance') S.balance = null;
     await act('move', { moves: [{ id: e.id, table: b.dataset.t, seat: Number(b.dataset.s) }], why }, `${nick(e)} → ${b.dataset.t} seat ${b.dataset.s}`); },
-  async bust() { const e = S.data.entries.find((x) => x.id === S.sheet.id); if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.sheet = null; await act('bust', { entry_ids: [e.id] }, `${nick(e)} out`); },
+  async bust() { const e = S.data.entries.find((x) => x.id === S.sheet.id);
+    if (S.data.config.bounty && S.data.config.bounty.amount) { S.sheet = { id: e.id, step: 'ko', ids: [e.id], tie: false }; render(); return; }
+    if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.sheet = null; await act('bust', { entry_ids: [e.id] }, `${nick(e)} out`); },
+  async ko(b) { const sh = S.sheet; S.sheet = null; const by = Number(b.dataset.by) || undefined; await act('bust', { entry_ids: sh.ids, tie: sh.tie, by }, by ? 'Out · bounty to ' + nick(S.data.entries.find((x) => x.id === by)) : 'Out'); },
   multi() { S.multi = !S.multi; S.picked = []; S.sheet = null; render(); },
   'multi-x'() { S.multi = false; S.picked = []; render(); },
   async 'bust-multi'(b) { const tie = b.dataset.tie === '1', names = S.picked.map((id) => nick(S.data.entries.find((e) => e.id === id))).join(', ');
-    if (!confirm(`${names} out${tie ? ' in the same hand (share places)' : ' in this order'}?`)) return; const ids = S.picked; S.picked = []; S.multi = false; await act('bust', { entry_ids: ids, tie }, 'Players out'); },
+    if (!confirm(`${names} out${tie ? ' in the same hand (share places)' : ' in this order'}?`)) return; const ids = S.picked; S.picked = []; S.multi = false;
+    if (S.data.config.bounty && S.data.config.bounty.amount) { S.sheet = { id: ids[0], step: 'ko', ids, tie }; render(); return; }
+    await act('bust', { entry_ids: ids, tie }, 'Players out'); },
   async unbust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (confirm(`Put ${nick(e)} back in at ${e.tbl} seat ${e.seat}?`)) await act('unbust', { entry_id: e.id }, `${nick(e)} back in`); },
   balance(b) { S.pop = null; S.balance = { from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat) }; S.tab = 'tables'; S.open.add(b.dataset.from); render(); },
   'balance-x'() { S.balance = null; S.sheet = null; render(); },

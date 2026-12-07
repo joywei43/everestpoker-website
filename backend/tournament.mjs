@@ -29,7 +29,7 @@ import { str, normNo, displayName } from './members.mjs';
 const all = async (s) => (await s.all()).results || [];
 const isManager = (role) => role === 'admin' || role === 'master';
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
-const KIND_LABEL = { buyin: 'Buy-in', rebuy: 'Rebuy', addon: 'Add-on', payout: 'Prize paid' };
+const KIND_LABEL = { buyin: 'Buy-in', rebuy: 'Rebuy', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' };
 const METHODS = ['cash', 'chips', 'ticket', 'free'];
 const rand = () => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296;
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
@@ -57,10 +57,13 @@ export function summarize(s, nowMs) {
   const count = (k) => live.filter((x) => x.kind === k).length;
   const buyins = count('buyin'), rebuys = count('rebuy'), addons = count('addon');
   const entriesN = buyins + rebuys;
-  const contributions = live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0);
-  const fees = live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.fee, 0);
-  const chips = live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.chips, 0);
+  const money = live.filter((x) => x.kind !== 'payout' && x.kind !== 'bounty');
+  const contributions = money.reduce((a, x) => a + x.contrib, 0);
+  const fees = money.reduce((a, x) => a + x.fee, 0);
+  const chips = money.reduce((a, x) => a + x.chips, 0);
   const paidOut = live.filter((x) => x.kind === 'payout').reduce((a, x) => a + x.amount, 0);
+  const bountyIn = live.reduce((a, x) => a + (x.kind !== 'payout' && x.kind !== 'bounty' ? x.bounty || 0 : 0), 0);
+  const bountyPaid = live.filter((x) => x.kind === 'bounty').reduce((a, x) => a + x.amount, 0);
   const pool = C.prizePool(s.cfg.prize, contributions);
   const payouts = C.payoutList(s.cfg, entriesN, pool.pool);
   const active = s.entries.filter((e) => e.status === 'active');
@@ -68,7 +71,7 @@ export function summarize(s, nowMs) {
   return {
     buyins, rebuys, addons, entries: entriesN, players: new Set(s.entries.filter((e) => e.status !== 'void').map((e) => e.member_id ? 'm' + e.member_id : 'g' + e.id)).size,
     remaining: active.length, chips, avg: active.length ? Math.round(chips / active.length) : 0,
-    contributions, fees, pool: pool.pool, overlay: pool.overlay, service: pool.service, leaderboard: pool.leaderboard, net: pool.net, paidOut, payouts,
+    contributions, fees, pool: pool.pool, overlay: pool.overlay, service: pool.service, leaderboard: pool.leaderboard, net: pool.net, paidOut, payouts, bountyIn, bountyPaid,
     at, regOpen: s.t.status !== 'finished' && C.regOpen(s.cfg.levels, s.cfg, at),
   };
 }
@@ -124,8 +127,8 @@ function cageVoidStmts(env, now, user, cid, reason) {
 // Money in: cash goes to the on-day cash, chips to the chip float; the fee is income; a comp ticket costs the house its prize money.
 // Profit and loss = what was paid minus what goes into the prize pool: the fee normally, 0 with the fee waived,
 // a cost when a special price or a ticket is below the prize pool part.
-function moneyIn(method, paid, contrib) {
-  const v = paid - contrib;
+function moneyIn(method, paid, contrib, bounty = 0) {
+  const v = paid - contrib - bounty;
   const pl = v ? { cat: method === 'ticket' ? 'Tournament tickets (comp)' : v > 0 ? 'Tournament fees' : 'Tournament discounts', v } : null;
   if (method === 'cash') return { medium: 'cash', legs: paid ? [{ a: 'day', m: 'cash', v: paid }] : [], pl };
   if (method === 'chips') return { medium: 'chips', legs: paid ? [{ a: 'chip', m: 'chips', v: paid }] : [], pl };
@@ -159,6 +162,12 @@ async function register(env, id, now, user, b) {
   const member = b.member_no ? await memberOf(env, b.member_no) : null;
   const guest = !member && !b.entry_id ? str(b.guest_name, 60) : '';
   if (!member && !guest && !b.entry_id) throw err('Tap the member card or type the member number.');
+  // A tapped member card is checked and kept on the record (typed member numbers stay possible).
+  const cardUid = String(b.card_uid || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (cardUid) {
+    const card = await env.DB.prepare('SELECT member_id,active FROM member_cards WHERE uid=?').bind(cardUid).first();
+    if (!card || !card.active || !member || card.member_id !== member.id) throw err('The tapped card does not belong to this member.', 403);
+  }
   const promo = ['feewaived', 'special'].includes(b.promo) ? b.promo : '';
   const reason = str(b.reason, 120), approvedBy = promo ? okApprover(await approversOf(env), b.approved_by) : '';
   if (promo) {
@@ -172,7 +181,8 @@ async function register(env, id, now, user, b) {
     const activeE = mine.find((e) => e.status === 'active');
     const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : guest || (mine[0] && mine[0].name) || 'Guest';
     const part = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
-    const amount = part.contrib + part.fee; // list price
+    const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
+    const amount = part.contrib + part.fee + bountyPart; // list price
     let method = METHODS.includes(b.method) ? b.method : 'cash';
     if (!amount) method = 'free';
     if (amount && method === 'free') throw err('This costs ' + C.peso(amount) + ': choose cash, chips or ticket.');
@@ -180,12 +190,12 @@ async function register(env, id, now, user, b) {
     if (promo && !amount) throw err('This is free already.');
     // paid = money actually taken; fee = the fee part of it; discount = list price − paid; a ticket is worth the list price.
     let paid = method === 'ticket' || method === 'free' ? 0 : amount;
-    if (promo === 'feewaived') { if (!part.fee) throw err('There is no fee to waive.'); paid = part.contrib; }
+    if (promo === 'feewaived') { if (!part.fee) throw err('There is no fee to waive.'); paid = part.contrib + bountyPart; }
     if (promo === 'special') {
       paid = Math.floor(Number(b.price));
       if (!(paid >= 0 && paid < amount)) throw err(`Type the special price (less than ${C.peso(amount)}).`);
     }
-    const fee = method === 'ticket' ? 0 : Math.max(0, paid - part.contrib);
+    const fee = method === 'ticket' ? 0 : Math.max(0, paid - part.contrib - bountyPart);
     const discount = method === 'ticket' ? 0 : amount - paid;
     const ticketValue = method === 'ticket' ? amount : 0;
     const stmts = [];
@@ -224,14 +234,14 @@ async function register(env, id, now, user, b) {
         .bind(id, member ? member.id : null, base.member_no || '', member ? displayName(member) : guest || (last && last.name) || 'Guest', member ? base.nickname || '' : (last && last.nick) || '', base.nationality || (last && last.nationality) || '', 'active', seat.table, seat.seat, now, str(user || '', 60)));
     }
     const label = action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action];
-    const cage = amount ? moneyIn(method, paid, part.contrib) : null;
+    const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
     const special = promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '';
     const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
-      summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${fee ? ', fee ' + C.peso(fee) : ''})${method === 'ticket' ? ` · paid with a ticket worth ${C.peso(ticketValue)}` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
+      summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${method === 'ticket' ? ` · paid with a ticket worth ${C.peso(ticketValue)}` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
     const cid = c ? c.cid : '';
     // The money record right after the new entry (it takes the entry's id), the cage record after that.
-    stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, promo ? reason : '', promo ? approvedBy : '']));
+    stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
+      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, promo ? reason : '', promo ? approvedBy : '', bountyPart, cardUid]));
     if (c) stmts.push(...c.stmts);
     if (newEntry) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
@@ -252,6 +262,7 @@ async function voidTx(env, id, now, user, b) {
     const stmts = [env.DB.prepare('UPDATE tourney_tx SET voided=1,void_reason=? WHERE id=?').bind(reason, txId), ...cageVoidStmts(env, now, user, x.cage_id, 'Tournament record cancelled: ' + reason)];
     const firstTx = e && s.tx.filter((t) => t.entry_id === e.id && !t.voided && t.kind !== 'payout').sort((a, b2) => a.id - b2.id)[0];
     if (x.kind === 'payout') stmts.push(env.DB.prepare('UPDATE tourney_entries SET prize=0,paid_at=NULL,paid_by=? WHERE id=?').bind('', x.entry_id));
+    else if (x.kind === 'bounty') stmts.push(env.DB.prepare('UPDATE tourney_entries SET bounty_paid_at=NULL,bounty_tx=NULL WHERE bounty_tx=?').bind(x.id));
     else if (e && firstTx && firstTx.id === x.id) {
       // Cancelling the money that created a seat removes that entry (only while nothing else is on it).
       if (s.tx.some((t) => t.entry_id === e.id && !t.voided && t.id !== x.id)) throw err('Cancel the later rebuy / add-on / prize on this entry first.');
@@ -277,16 +288,21 @@ async function bust(env, id, now, user, b) {
     const n = active.length, k = out.length, level = C.itemLabel(s.cfg.levels, sum.at.idx);
     const placed = !sum.regOpen; // during registration a busted player may still rebuy: no place yet
     const stmts = [];
+    // Bounty: who knocked them out (must still be playing).
+    const by = b.by ? active.find((e) => e.id === Number(b.by)) : null;
+    if (b.by && (!by || ids.includes(by.id))) throw err('The player who knocked them out must still be playing.');
+    const bty = s.cfg.bounty.amount;
     out.forEach((e, i) => {
       const place = !placed ? null : b.tie ? n - k + 1 : n - i;
       const to = !placed ? null : b.tie ? n : null;
-      stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='busted',place=?,place_to=?,busted_at=?,busted_level=? WHERE id=? AND status='active'").bind(place, to, now, level, e.id));
+      stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='busted',place=?,place_to=?,busted_at=?,busted_level=?,elim_by=?,bounty=? WHERE id=? AND status='active'").bind(place, to, now, level, by ? by.id : null, by && bty ? bty : 0, e.id));
     });
     const names = out.map((e) => e.nick || e.name).join(', ');
-    stmts.push(event(env, id, now, user, 'bust', placed ? `${names} out · ${b.tie && k > 1 ? `${C.ordinal(n - k + 1)}–${C.ordinal(n)} (same hand)` : out.map((e, i) => C.ordinal(n - i)).join(', ')} · ${level}` : `${names} out · ${level} (registration open)`));
+    const byTxt = by ? ` · by ${by.nick || by.name}${bty ? ' (bounty ' + C.peso(bty * k) + ')' : ''}` : '';
+    stmts.push(event(env, id, now, user, 'bust', (placed ? `${names} out · ${b.tie && k > 1 ? `${C.ordinal(n - k + 1)}–${C.ordinal(n)} (same hand)` : out.map((e, i) => C.ordinal(n - i)).join(', ')} · ${level}` : `${names} out · ${level} (registration open)`) + byTxt));
     if (placed && n - k === 1) {
       const win = active.find((e) => !ids.includes(e.id));
-      stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=1,place_to=NULL WHERE id=?').bind(win.id));
+      stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=1,place_to=NULL,elim_by=?,bounty=? WHERE id=?').bind(bty ? win.id : null, bty, win.id));
       stmts.push(event(env, id, now, user, 'win', `${win.nick || win.name} wins`));
     }
     return { stmts, result: { ok: true, remaining: n - k, placed } };
@@ -299,11 +315,15 @@ async function unbust(env, id, now, user, b) {
     const e = s.entries.find((x) => x.id === eid);
     if (!e || e.status !== 'busted') throw err('This player is not out.');
     if (e.paid_at) throw err('The prize was paid: cancel the payment first.');
+    if (e.bounty_paid_at) throw err('The bounty for this player was paid: cancel that payment first.');
     if (e.member_id && s.entries.some((x) => x.member_id === e.member_id && x.id > e.id && x.status !== 'void')) throw err('This player already bought in again. Cancel that first.');
     if (s.entries.some((x) => x.status === 'active' && x.tbl === e.tbl && x.seat === e.seat)) throw err(`${e.tbl} seat ${e.seat} is taken now. Move that player first.`);
-    const stmts = [env.DB.prepare("UPDATE tourney_entries SET status='active',place=NULL,place_to=NULL,busted_at=NULL,busted_level='' WHERE id=?").bind(eid)];
+    const stmts = [env.DB.prepare("UPDATE tourney_entries SET status='active',place=NULL,place_to=NULL,busted_at=NULL,busted_level='',elim_by=NULL,bounty=0 WHERE id=?").bind(eid)];
     const winner = s.entries.find((x) => x.status === 'active' && x.place === 1);
-    if (winner) stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=NULL WHERE id=?').bind(winner.id));
+    if (winner) {
+      if (winner.bounty_paid_at) throw err('The winner\'s own bounty was paid: cancel that payment first.');
+      stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=NULL,elim_by=NULL,bounty=0 WHERE id=?').bind(winner.id));
+    }
     stmts.push(event(env, id, now, user, 'undo', `${e.nick || e.name} back in (${e.tbl} seat ${e.seat})`));
     return { stmts };
   });
@@ -382,6 +402,41 @@ async function pay(env, id, now, user, b) {
   });
 }
 
+// Bounties a member has won and not collected: every player they knocked out (and their own, if they won).
+export function bountiesOwed(entries, memberId, entryId) {
+  const mine = new Set(entries.filter((e) => (memberId ? e.member_id === memberId : e.id === entryId)).map((e) => e.id));
+  return entries.filter((v) => v.elim_by && mine.has(v.elim_by) && v.bounty > 0 && !v.bounty_paid_at && v.status !== 'void');
+}
+async function payBounty(env, id, now, user, b) {
+  const eid = Number(b.entry_id); // any entry of the collecting player
+  const uid = String(b.card_uid || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const card = uid ? await env.DB.prepare('SELECT member_id,active FROM member_cards WHERE uid=?').bind(uid).first() : null;
+  const approvers = await approversOf(env);
+  return mutate(env, id, now, user, async (s) => {
+    const e = s.entries.find((x) => x.id === eid);
+    if (!e) throw err('Entry not found.', 404);
+    let approvedBy = '';
+    if (e.member_id) {
+      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to collect the bounty.`);
+      if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Bounties are paid only to the member.`, 403);
+    } else { approvedBy = okApprover(approvers, b.approved_by); if (!approvedBy) throw err('A guest has no member card: choose the supervisor who checked the ID.'); }
+    const owed = bountiesOwed(s.entries, e.member_id, e.id);
+    if (!owed.length) throw err('No bounty to collect.');
+    const amount = owed.reduce((a, v) => a + v.bounty, 0), method = b.method === 'chips' ? 'chips' : 'cash';
+    const who = `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`;
+    const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'day', m: 'cash', v: -amount }], pl: null, tourney: id,
+      summary: `Tournament ${s.t.name} · bounty × ${owed.length} · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''} (${owed.map((v) => v.nick || v.name).join(', ')})` });
+    const stmts = [
+      env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,'bounty',?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
+        .bind(id, e.id, e.member_id, method, amount, now, str(user || '', 60), c.cid, amount, owed.map((v) => v.nick || v.name).join(', ').slice(0, 200), approvedBy, e.member_id ? uid : ''),
+      ...owed.map((v) => env.DB.prepare('UPDATE tourney_entries SET bounty_paid_at=?,bounty_tx=last_insert_rowid() WHERE id=?').bind(now, v.id)),
+      ...c.stmts,
+      event(env, id, now, user, 'pay', `${who} · bounty × ${owed.length} · ${C.peso(amount)}`),
+    ];
+    return { stmts, result: { ok: true, amount, count: owed.length } };
+  });
+}
+
 async function finish(env, id, now, user, b) {
   return mutate(env, id, now, user, async (s) => {
     if (s.t.status === 'finished') throw err('Already finished.');
@@ -391,6 +446,8 @@ async function finish(env, id, now, user, b) {
       if (order.length !== active.length || !active.every((e) => order.includes(e.id))) throw err(`${active.length} players are still in. Put them in finishing order (deal) or keep playing.`);
     } else order = active.map((e) => e.id);
     const stmts = order.map((eid, i) => env.DB.prepare("UPDATE tourney_entries SET place=?,place_to=NULL,status=CASE WHEN ?=0 THEN 'active' ELSE 'busted' END,busted_at=COALESCE(busted_at,?) WHERE id=?").bind(i + 1, i, now, eid));
+    // Bounties: the winner keeps their own; in a deal, each remaining player keeps their own.
+    if (s.cfg.bounty.amount) for (const eid of order) { const e = active.find((x) => x.id === eid); if (!e.elim_by) stmts.push(env.DB.prepare('UPDATE tourney_entries SET elim_by=?,bounty=? WHERE id=?').bind(eid, s.cfg.bounty.amount, eid)); }
     const clock = s.clock.running ? C.clockAction(s.cfg.levels, s.clock, 'pause', now * 1000) : s.clock;
     stmts.push(env.DB.prepare("UPDATE tourneys SET status='finished',finished_at=?,clock=? WHERE id=?").bind(now, JSON.stringify(clock), id));
     const sum = summarize(s, now * 1000);
@@ -630,6 +687,7 @@ async function route(req, env, path, now, reply, user, role) {
   if (act === 'unbust') return reply(await unbust(env, id, now, user, b));
   if (act === 'move') return reply(await move(env, id, now, user, b));
   if (act === 'pay') return reply(await pay(env, id, now, user, b));
+  if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b));
   if (act === 'finish') return reply(await finish(env, id, now, user, b));
   if (act === 'reopen') {
     return reply(await mutate(env, id, now, user, async (s) => {

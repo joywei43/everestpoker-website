@@ -215,6 +215,34 @@ v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body;
 assert.equal(v.config.payoutOverrideBy.name, 'Geraldine'); assert.equal(v.summary.payouts.manual, true);
 assert.equal((await call(`/tournament/${pt}/setup`, 'POST', { config: { ...v.config, announcement: 'x' } }, maria)).status, 200, 'other changes keep the approved list without asking again');
 assert.equal((await call(`/tournament/${pt}/setup`, 'POST', { config: { ...v.config, payoutOverride: null } }, maria)).status, 200, 'back to the template is free');
+// Bounty: ₱1,000 + ₱200 fee + ₱500 bounty; the eliminator collects with their card; the winner gets their own.
+r = await call('/tournament/create', 'POST', { name: 'Bounty test', config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 }, rebuy: { enabled: false }, bounty: { amount: 500 }, lateRegIdx: -1 } }, maria);
+const bt2 = r.body.id;
+for (const no of ['5', '6', '7']) { r = await call(`/tournament/${bt2}/register`, 'POST', { action: 'buyin', member_no: no, card_uid: cardOf(no) }, maria); assert.equal(r.status, 200); assert.equal(r.body.amount, 1700); }
+assert.equal((await call(`/tournament/${bt2}/register`, 'POST', { action: 'buyin', member_no: '8', card_uid: cardOf('9') }, maria)).status, 403, 'tapped card must match');
+assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament fees', v: 200 }, 'bounty is not income');
+await call(`/tournament/${bt2}/clock`, 'POST', { action: 'start' }, maria);
+v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
+assert.equal(v.summary.bountyIn, 1500); assert.equal(v.summary.contributions, 3000);
+const [b5, b6, b7] = ['EV-000005', 'EV-000006', 'EV-000007'].map((n) => v.entries.find((e) => e.member_no === n));
+assert.equal((await call(`/tournament/${bt2}/bust`, 'POST', { entry_ids: [b6.id], by: b6.id }, maria)).status, 400, 'cannot knock yourself out');
+assert.equal((await call(`/tournament/${bt2}/bust`, 'POST', { entry_ids: [b6.id], by: b5.id }, maria)).status, 200);
+assert.match((await call(`/tournament/${bt2}/paybounty`, 'POST', { entry_id: b5.id }, maria)).body.error, /Tap/);
+assert.equal((await call(`/tournament/${bt2}/paybounty`, 'POST', { entry_id: b5.id, card_uid: cardOf('6') }, maria)).status, 403);
+r = await call(`/tournament/${bt2}/paybounty`, 'POST', { entry_id: b5.id, card_uid: cardOf('5') }, maria); assert.equal(r.status, 200); assert.equal(r.body.amount, 500);
+assert.equal((await call(`/tournament/${bt2}/paybounty`, 'POST', { entry_id: b5.id, card_uid: cardOf('5') }, maria)).status, 400, 'nothing left');
+assert.equal((await call(`/tournament/${bt2}/unbust`, 'POST', { entry_id: b6.id }, maria)).status, 400, 'bounty paid: undo blocked');
+await call(`/tournament/${bt2}/bust`, 'POST', { entry_ids: [b7.id], by: b5.id }, maria); // b5 wins → own bounty too
+v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
+assert.equal(v.entries.find((e) => e.id === b5.id).place, 1);
+r = await call(`/tournament/${bt2}/paybounty`, 'POST', { entry_id: b5.id, card_uid: cardOf('5'), method: 'chips' }, maria); assert.equal(r.body.amount, 1000, 'b7 + own bounty'); assert.equal(r.body.count, 2);
+v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
+const brep = C.buildReport(v); assert.equal(brep.bounty.collected, 1500); assert.equal(brep.bounty.paid, 1500); assert.equal(brep.bounty.unpaid, 0);
+// Cancel the last bounty payment: those bounties are owed again.
+const btx = v.tx.find((x) => x.kind === 'bounty' && x.amount === 1000);
+assert.equal((await call(`/tournament/${bt2}/void`, 'POST', { tx_id: btx.id, reason: 'test' }, maria)).status, 200);
+v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
+assert.equal(C.buildReport(v).bounty.unpaid, 1000);
 // Version guard: a stale write is retried, not lost.
 const tv = sql.prepare('SELECT version FROM tourneys WHERE id=?').get(id).version;
 assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourneys WHERE id=?)=? THEN 1 ELSE json('conflict') END").all(id, tv - 1); });
