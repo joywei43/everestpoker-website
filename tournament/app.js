@@ -305,7 +305,8 @@ function waitBox() {
   const W = waitList();
   if (!W.length) return '';
   return `<div class="card" style="margin-bottom:12px;border-color:var(--gold)"><b style="color:var(--gold)">Waiting list · ${W.length}</b> <span class="sub">All seats are taken. The next free seat (a bust, or a table opened in Settings) goes to #1 automatically.</span>
-    <table style="margin-top:6px"><tr><th>#</th><th>Player</th><th>Member</th><th>Bought in</th></tr>${W.map((e, i) => `<tr><td><b>${i + 1}</b></td><td><b>${esc(nick(e))}</b> <span class="sub">${esc(e.name)}</span></td><td>${esc(e.member_no || 'guest')}</td><td class="sub num">${tm(e.created_at)}</td></tr>`).join('')}</table></div>`;
+    <table style="margin-top:6px"><tr><th>#</th><th>Player</th><th>Member</th><th>Bought in</th></tr>${W.map((e, i) => `<tr><td><b>${i + 1}</b></td><td><b>${esc(nick(e))}</b> <span class="sub">${esc(e.name)}</span></td><td>${esc(e.member_no || 'guest')}</td><td class="sub num">${tm(e.created_at)}</td></tr>`).join('')}</table>
+    ${(() => { const nc = S.data.config.tables.find((t) => !t.open); return nc ? `<button class="gold" data-act="opentable" data-t="${esc(nc.name)}" style="margin-top:8px">Open ${esc(nc.name)} · seat the waiting list</button>` : ''; })()}</div>`;
 }
 
 /* ---------------- floor advice ---------------- */
@@ -316,8 +317,8 @@ function adviceBox() {
   if (!a || d.tourney.status === 'finished') return '';
   if (a.kind === 'close') return `<div class="advice"><b class="t">${esc(a.table)} is empty.</b> <button class="gold" data-act="close-table" data-t="${esc(a.table)}">Close ${esc(a.table)}</button></div>`;
   if (a.kind === 'final') return `<div class="advice"><b class="t">Final table:</b> ${a.players} players left. Everyone draws a new seat at <b>${esc(a.table)}</b>. <button class="gold" data-act="plan" data-k="final" data-t="${esc(a.table)}">Draw final table seats</button></div>`;
-  if (a.kind === 'break') return `<div class="advice"><b class="t">Break ${esc(a.table)}:</b> its ${a.players} players fit at the other tables. <button class="gold" data-act="plan" data-k="break" data-t="${esc(a.table)}">Draw new seats for ${esc(a.table)}</button></div>`;
-  if (a.kind === 'balance') return `<div class="advice">${(a.count || 1) > 1 ? `<b class="t">Split ${esc(a.from)} → ${esc(a.to)} · ${a.after[0]} / ${a.after[1]}:</b> after this hand, the player who is big blind next on <b>${esc(a.from)}</b> and the next ${a.count - 1} to their left (${a.count} players) move to <b>${esc(a.to)}</b> seats ${a.seats.join(', ')}. More buy-ins coming at the same time? Wait, and split once they are seated.` : `<b class="t">Balance tables:</b> ${esc(a.from)} has ${a.diff} more players than ${esc(a.to)}. Move one player from <b>${esc(a.from)}</b> to <b>${esc(a.to)} seat ${a.seat}</b> — the player who will be big blind next.`}
+  if (a.kind === 'break') return `<div class="advice"><b class="t">${a.left} players left · combine ${esc(a.table)} into ${esc((a.into || []).join(' / '))}:</b> its ${a.players} players move to the free seats there and ${esc(a.table)} closes. <button class="gold" data-act="plan" data-k="break" data-t="${esc(a.table)}">Draw new seats for ${esc(a.table)}</button></div>`;
+  if (a.kind === 'balance') return `<div class="advice">${(a.count || 1) > 1 ? `<b class="t">Split ${esc(a.from)} → ${esc(a.to)} · ${a.after[0]} / ${a.after[1]}:</b> after this hand, the player who is big blind next on <b>${esc(a.from)}</b> and the next ${a.count - 1} to their left (${a.count} players) move to <b>${esc(a.to)}</b> seats ${a.seats.join(', ')}. More buy-ins coming at the same time? Wait, and split once they are seated.${a.after[1] - a.count <= 3 ? ` Or don't open ${esc(a.to)} yet: <button data-act="hold" data-t="${esc(a.to)}">Keep ${esc(a.to)} closed · player waits</button>` : ''}` : `<b class="t">Balance tables:</b> ${esc(a.from)} has ${a.diff} more players than ${esc(a.to)}. Move one player from <b>${esc(a.from)}</b> to <b>${esc(a.to)} seat ${a.seat}</b> — the player who will be big blind next.`}
     ${S.route.view === 'tables' ? `<button class="gold" data-act="balance-pick" data-from="${esc(a.from)}" data-to="${esc(a.to)}" data-seat="${a.seat}" data-seats="${(a.seats || [a.seat]).join(',')}" data-count="${a.count || 1}">${S.moveTo && S.moveTo.balance ? 'Now tap the player on ' + esc(a.from) + ' who is big blind next' : (a.count || 1) > 1 ? 'Choose the big blind' : 'Choose the player'}</button>` : `<a href="#/t/${S.tid}/tables"><button class="gold">Go to Tables</button></a>`}</div>`;
   return '';
 }
@@ -1073,6 +1074,8 @@ const H = {
   'plan-cancel'() { S.plan = null; render(); },
   async 'plan-go'() { const p = S.plan; S.plan = null; await act('move', { moves: p.moves.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: p.why, table: p.table }, p.why === 'final' ? 'Final table seats drawn' : `${p.table} broken`); },
   seltable(b) { S.selTable = b.dataset.t; render(); },
+  async hold(b) { const t = b.dataset.t; if (!confirm(`Don't open ${t} yet? Its player(s) go on the waiting list (first in line) and get the next free seat.`)) return; await act('holdtable', { table: t }, `${t} stays closed · player waits`); },
+  async opentable(b) { const t = b.dataset.t; if (!confirm(`Open ${t} and seat the waiting list there?`)) return; await act('opentable', { table: t }, `${t} opened`); },
   'balance-pick'(b) { S.moveTo = { balance: true, from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat), seats: (b.dataset.seats || '').split(',').map(Number).filter(Boolean), count: Number(b.dataset.count) || 1 }; S.tile = null; render(); },
   async 'balance-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), mv = balanceMoves(S.moveTo, e); S.tile = null; S.moveTo = null;
     await act('move', { moves: mv.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: 'balance' }, mv.length > 1 ? `${mv.length} players moved` : 'Moved'); },

@@ -327,6 +327,25 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.deepEqual(sv.entries.filter((e) => e.tbl === 'T3').map((e) => e.seat).sort((a, b) => a - b), [1, 3, 5, 7, 9]);
   assert.equal(sv.advice.length, 0, 'balanced');
 }
+// Floor keeps T3 closed: the 10th player waits; a bust on T5 seats them; opening T3 seats the rest of the line.
+{
+  const ht = (await call('/tournament/create', 'POST', { name: 'Hold test', day: C.manilaDay(Date.now()), config: C.defaultConfig() }, maria)).body.id;
+  const hreg = (no) => call(`/tournament/${ht}/register`, 'POST', { action: 'buyin', member_no: String(no), method: 'cash' }, maria);
+  for (let i = 1; i <= 10; i++) await hreg(i);
+  let r2 = await call(`/tournament/${ht}/holdtable`, 'POST', { table: 'T3' }, maria); assert.equal(r2.status, 200, JSON.stringify(r2.body)); assert.equal(r2.body.waiting, 1);
+  let hv = (await call(`/tournament/${ht}`, 'GET', null, maria)).body;
+  assert.equal(hv.config.tables.find((t) => t.name === 'T3').open, false); assert.equal(hv.summary.waiting, 1); assert.equal(hv.summary.remaining, 10);
+  assert.equal(hv.entries.find((e) => e.member_no === 'EV-000010').status, 'waiting');
+  assert.equal((await hreg(11)).body.waiting, 2, 'next buy-in waits too');
+  const t5 = hv.entries.find((e) => e.tbl === 'T5' && e.seat === 7);
+  await call(`/tournament/${ht}/bust`, 'POST', { entry_ids: [t5.id] }, maria);
+  hv = (await call(`/tournament/${ht}`, 'GET', null, maria)).body;
+  const p10 = hv.entries.find((e) => e.member_no === "EV-000010"); assert.equal(p10.status, "active", JSON.stringify(hv.entries.filter((e) => e.status !== "busted").map((e) => [e.member_no, e.status, e.tbl, e.seat]))); assert.equal(p10.tbl, 'T5'); assert.equal(p10.seat, 7);
+  assert.equal((await call(`/tournament/${ht}/opentable`, 'POST', { table: 'T3' }, maria)).status, 200);
+  hv = (await call(`/tournament/${ht}`, 'GET', null, maria)).body;
+  assert.equal(hv.summary.waiting, 0); const p11 = hv.entries.find((e) => e.member_no === 'EV-000011'); assert.equal(p11.tbl, 'T3'); assert.equal(p11.seat, 5);
+  assert.match((await call(`/tournament/${ht}/holdtable`, 'POST', { table: 'T5' }, maria)).body.error, /split or balance/);
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;

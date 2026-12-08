@@ -858,6 +858,37 @@ async function route(req, env, path, now, reply, user, role) {
   if (act === 'bust') return reply(await bust(env, id, now, user, b));
   if (act === 'unbust') return reply(await unbust(env, id, now, user, b));
   if (act === 'move') return reply(await move(env, id, now, user, b));
+  // Floor decides not to open a new table yet: its players go (back) on the waiting list, first in line, and the table
+  // stays closed. They get the next seat at the tables in play, or the table is opened later ('opentable').
+  if (act === 'holdtable') {
+    return reply(await mutate(env, id, now, user, async (s) => {
+      if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
+      const name = str(b.table, 12), t = s.cfg.tables.find((x) => x.name === name && x.open);
+      if (!t) throw err('That table is not open.');
+      if (!s.entries.some((e) => e.status === 'active' && e.tbl !== name)) throw err('Players must keep playing at another table.');
+      const on = s.entries.filter((e) => e.status === 'active' && e.tbl === name);
+      if (on.length > 3) throw err(`${name} already has ${on.length} players: split or balance instead.`);
+      const stmts = on.map((e) => env.DB.prepare("UPDATE tourney_entries SET status='waiting',tbl='',seat=0 WHERE id=? AND status='active'").bind(e.id));
+      // The other empty tables close too, so nobody starts a new table until the floor opens one.
+      const used = new Set(s.entries.filter((e) => e.status === 'active' && e.tbl !== name).map((e) => e.tbl));
+      stmts.push(env.DB.prepare('UPDATE tourneys SET config=? WHERE id=?').bind(JSON.stringify({ ...s.cfg, tables: s.cfg.tables.map((x) => (x.name === name || !used.has(x.name) ? { ...x, open: false } : x)) }), id));
+      stmts.push(event(env, id, now, user, 'setup', `${name} not opened yet${on.length ? ' · ' + on.map((e) => e.nick || e.name).join(', ') + ' wait (waiting list)' : ''}`));
+      return { stmts, result: { ok: true, waiting: on.length } };
+    }));
+  }
+  // Open a closed table (e.g. the one held above): the waiting list sits down there.
+  if (act === 'opentable') {
+    return reply(await mutate(env, id, now, user, async (s) => {
+      if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
+      const name = str(b.table, 12), t = s.cfg.tables.find((x) => x.name === name);
+      if (!t) throw err('No table ' + name + '.');
+      if (t.open) throw err(name + ' is already open.');
+      const tables = s.cfg.tables.map((x) => (x.name === name ? { ...x, open: true } : x));
+      const stmts = [env.DB.prepare('UPDATE tourneys SET config=? WHERE id=?').bind(JSON.stringify({ ...s.cfg, tables }), id), event(env, id, now, user, 'setup', `${name} opened`)];
+      stmts.push(...seatWaiting(env, id, now, user, tables, s.entries.filter((e) => e.status === 'active'), s.entries));
+      return { stmts, result: { ok: true } };
+    }));
+  }
   if (act === 'pay') return reply(await pay(env, id, now, user, b));
   if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b));
   if (act === 'finish') return reply(await finish(env, id, now, user, b));

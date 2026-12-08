@@ -102,7 +102,7 @@ setInterval(tick, 500);
 function alertCard(a) {
   const btn = {
     balance: a.data && a.data.count > 1
-      ? `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data.from)}" data-to="${esc(a.data.to)}" data-seat="${a.data.seat}" data-seats="${a.data.seats.join(',')}" data-count="${a.data.count}">Split now · tap the big blind on ${esc(a.data.from)}</button><button class="btn wide" data-act="pop-ok">Wait · more buy-ins coming</button>`
+      ? `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data.from)}" data-to="${esc(a.data.to)}" data-seat="${a.data.seat}" data-seats="${a.data.seats.join(',')}" data-count="${a.data.count}">Split now · tap the big blind on ${esc(a.data.from)}</button><button class="btn wide" data-act="pop-ok">Wait · more buy-ins coming</button>${a.data.after[1] - a.data.count <= 3 ? `<button class="btn wide" data-act="hold" data-t="${esc(a.data.to)}">Don't open ${esc(a.data.to)} · player waits</button>` : ''}`
       : `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data && a.data.from)}" data-to="${esc(a.data && a.data.to)}" data-seat="${a.data && a.data.seat}">Choose the player on ${esc(a.data && a.data.from)}</button>`,
     break: `<button class="btn gold wide" data-act="plan" data-k="break" data-t="${esc(a.data && a.data.table)}">Draw new seats for ${esc(a.data && a.data.table)}</button>`,
     final: `<button class="btn gold wide" data-act="plan" data-k="final" data-t="${esc(a.data && a.data.table)}">Draw final table seats</button>`,
@@ -130,10 +130,12 @@ function balanceMoves(bal, e) {
   const on = S.data.entries.filter((x) => x.status === 'active' && x.tbl === bal.from).map((x) => ({ id: x.id, seat: x.seat }));
   return C.nextFromBB(on, e.seat, bal.count || 1).map((p, i) => ({ id: p.id, from: p.seat, table: bal.to, seat: bal.seats && bal.seats.length ? bal.seats[i] : bal.seat }));
 }
+const nextClosed = () => S.data.config.tables.find((t) => !t.open);
 const waitList = () => S.data.entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
 function waitView() {
   const W = waitList();
-  return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}</div>` : '';
+  const nc = nextClosed();
+  return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}${nc ? `<button class="btn gold wide" data-act="opentable" data-t="${esc(nc.name)}" style="margin-top:8px">Open ${esc(nc.name)} · seat the waiting list</button>` : ''}</div>` : '';
 }
 function tablesView(act, live) {
   const d = S.data, cfg = d.config, open = cfg.tables.filter((t) => t.open);
@@ -236,6 +238,8 @@ const H = {
   async 'move-bal'() { const e = S.data.entries.find((x) => x.id === S.sheet.id), mv = balanceMoves(S.balance, e); S.sheet = null; S.balance = null;
     await act('move', { moves: mv.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: 'balance' }, mv.length > 1 ? `${mv.length} players → ${mv[0].table}` : `${nick(e)} → ${mv[0].table} seat ${mv[0].seat}`); },
   balance(b) { S.pop = null; S.balance = { from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat), seats: (b.dataset.seats || '').split(',').map(Number).filter(Boolean), count: Number(b.dataset.count) || 1 }; S.tab = 'tables'; S.open.add(b.dataset.from); render(); },
+  async hold(b) { const t = b.dataset.t; if (!confirm(`Don't open ${t} yet? Its player(s) go on the waiting list (first in line) and get the next free seat.`)) return; S.pop = null; await act('holdtable', { table: t }, `${t} stays closed · player waits`); },
+  async opentable(b) { const t = b.dataset.t; if (!confirm(`Open ${t} and seat the waiting list there?`)) return; await act('opentable', { table: t }, `${t} opened`); },
   'balance-x'() { S.balance = null; S.sheet = null; render(); },
   plan(b) {
     S.pop = null;

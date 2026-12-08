@@ -93,7 +93,16 @@ players = []; for (let i = 0; i < 20; i++) players.push({ id: i, table: ['T1', '
 players = players.filter((p) => !(p.table === 'T1' && p.seat !== players.find((x) => x.table === 'T1').seat)).slice(0); // T1 keeps one player
 let adv = C.floorAdvice(tables, players, { threshold: 2 });
 assert.equal(adv[0].kind, 'break', 'with 14 players, T3 should break (18 seats left)');
-assert.ok(!C.floorAdvice(tables, players, { threshold: 2, regOpen: true }).some((a) => a.kind === 'break'), 'no table break while registration is open');
+assert.equal(C.floorAdvice(tables, players, { threshold: 2, regOpen: true })[0].kind, 'break', 'registration open: combine too, while a seat stays free');
+// 4 / 4 on two 9-seat tables with registration open → combine T3 into T5 (8 ≤ 9 − 1); 5 / 4 → keep both (9 would fill T5).
+{ const two = [{ name: 'T5', seats: 9, open: true }, { name: 'T3', seats: 9, open: true }, { name: 'T2', seats: 9, open: true }];
+  const mk = (a, b) => [...Array.from({ length: a }, (_, i) => ({ id: i, table: 'T5', seat: i + 1 })), ...Array.from({ length: b }, (_, i) => ({ id: 100 + i, table: 'T3', seat: i + 1 }))];
+  const c = C.floorAdvice(two, mk(4, 4), { threshold: 2, regOpen: true })[0];
+  assert.equal(c.kind, 'break'); assert.equal(c.table, 'T3'); assert.deepEqual(c.into, ['T5']); assert.equal(c.left, 8);
+  assert.match(C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 8, paid: 1, advice: [c], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((x) => x.kind === 'break').title, /8 players left · combine T3 into T5/);
+  assert.ok(!C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: true }).some((x) => x.kind === 'break'));
+  assert.equal(C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: false })[0].kind, 'final', 'registration closed: 9 players = final table');
+  const mv = C.breakPlan(two, mk(4, 4), 'T3'); assert.ok(mv.every((m) => m.table === 'T5')); assert.deepEqual(mv.map((m) => m.seat).sort((a, b) => a - b), [5, 6, 7, 9]); }
 const moves = C.breakPlan(tables, players, 'T3', rand);
 assert.equal(moves.length, players.filter((p) => p.table === 'T3').length);
 const after = players.map((p) => { const m = moves.find((x) => x.id === p.id); return m ? { ...p, table: m.table, seat: m.seat } : p; });
