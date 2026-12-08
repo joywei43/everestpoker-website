@@ -539,7 +539,7 @@ async function fullView(env, id, now) {
     config: s.cfg, clock: s.clock, summary: sum,
     advice: C.floorAdvice(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat })), { ...s.cfg.balance, regOpen: sum.regOpen }),
     entries: s.entries.map((e) => ({ ...e, rebuys: counts(e.id, 'rebuy'), addons: counts(e.id, 'addon'), due: prizeOf(e, s.entries, sum.payouts.rows), due_note: noteOf(e, sum.payouts.rows) })),
-    tx: s.tx.slice(-600).reverse(), events, approvers: await approversOf(env),
+    tx: s.tx.slice(-3000).reverse(), events, approvers: await approversOf(env),
   };
 }
 

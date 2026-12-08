@@ -641,6 +641,38 @@ function saveBarHtml() {
 function updateSaveBar() { const b = $('savebar'); if (b) b.innerHTML = saveBarHtml(); }
 
 /* ---------------- report ---------------- */
+// Everyone who played, in the order they first bought in, with every buy-in / rebuy / add-on and its time.
+// A tournament typed in from the paper sheet has no real times: the sheet order is kept and times are left out.
+function roster() {
+  const d = S.data, byEntry = new Map(d.entries.map((e) => [e.id, e]));
+  const txs = d.tx.filter((x) => ['buyin', 'rebuy', 'addon'].includes(x.kind)).slice().sort((a, b) => a.at - b.at || a.id - b.id);
+  const people = new Map();
+  for (const x of txs) {
+    const e = byEntry.get(x.entry_id); if (!e) continue;
+    const key = e.member_id ? 'm' + e.member_id : 'g' + e.id;
+    if (!people.has(key)) people.set(key, { e, tx: [], places: [] });
+    people.get(key).tx.push(x);
+  }
+  for (const e of d.entries) { const p = people.get(e.member_id ? 'm' + e.member_id : 'g' + e.id); if (p && e.place) p.places.push(e); }
+  const paper = txs.length > 0 && txs.every((x) => x.note === 'Paper sheet');
+  return { paper, list: [...people.values()].map((p) => {
+    const live = p.tx.filter((x) => !x.voided), n = (k) => live.filter((x) => x.kind === k).length;
+    const best = p.places.sort((a, b) => a.place - b.place)[0];
+    return { ...p, buyins: n('buyin'), rebuys: n('rebuy'), addons: n('addon'), spent: live.reduce((a, x) => a + x.amount, 0),
+      place: best ? best.place : null, place_to: best ? best.place_to : null, prize: p.places.reduce((a, e) => a + (e.prize || 0), 0) };
+  }) };
+}
+function rosterHtml() {
+  const R = roster(), lbl = S.data.config.rebuy.label.toLowerCase();
+  const cnt = (n, w) => `${n} ${n === 1 ? w : plural(w)}`;
+  const how = (x) => x.method === 'free' ? 'free' : x.method === 'ticket' ? 'ticket ' + C.peso(x.ticket_value) : `${x.method} ${C.peso(x.amount)}${x.promo === 'feewaived' ? ' (fee waived)' : x.promo === 'special' ? ' (special price)' : ''}`;
+  return `<h2>Players · ${R.list.length} · in buy-in order</h2>${R.paper ? '<div class="sub">Typed in from the paper sheet: listed in the sheet order, no times.</div>' : ''}
+    <ol class="roster" style="margin:6px 0 0;padding-left:26px">${R.list.map((p) => `<li style="margin:6px 0"><b>${esc(p.e.nick || p.e.name)}</b>${p.e.nick && p.e.nick !== p.e.name ? ` <span class="sub">${esc(p.e.name)}</span>` : ''} · ${esc(p.e.member_no || 'guest')}${p.e.nationality ? ' · ' + esc(p.e.nationality) : ''}
+      — ${cnt(p.buyins, 'buy-in')}${p.rebuys ? ' + ' + cnt(p.rebuys, lbl) : ''}${p.addons ? ' + ' + cnt(p.addons, 'add-on') : ''} · paid ${C.peso(p.spent)}${p.place ? ` · <b>${p.place_to && p.place_to !== p.place ? C.ordinal(p.place) + '–' + C.ordinal(p.place_to) : C.ordinal(p.place)}</b>${p.prize ? ' ' + C.peso(p.prize) : ''}` : ''}
+      <ul style="margin:2px 0 0;padding-left:20px">${p.tx.map((x) => {
+        const k = x.kind === 'rebuy' ? p.tx.filter((y) => y.kind === 'rebuy' && !y.voided && y.id <= x.id).length : 0;
+        return `<li${x.voided ? ' style="text-decoration:line-through;opacity:.6"' : ''}>${R.paper ? '' : tm(x.at) + ' · '}${esc(KIND(x.kind))}${k ? ' ' + k : ''} · ${how(x)}${x.voided ? ' · cancelled' + (x.void_reason ? ': ' + esc(x.void_reason) : '') : ''}</li>`; }).join('')}</ul></li>`).join('') || '<li class="sub">Nobody yet.</li>'}</ol>`;
+}
 function reportHtml(R, forPrint) {
   const t = R.tournament, cfg = S.data.config;
   const kv = (k, v, b) => `<tr><td>${k}</td><td class="r num">${b ? '<b>' + v + '</b>' : v}</td></tr>`;
@@ -670,6 +702,7 @@ function reportHtml(R, forPrint) {
         <td class="r num">${C.peso(x.due)}${x.note ? ' + ' + esc(x.note) : ''}</td><td class="r num">${x.paid_at ? C.peso(x.paid) : '<b>NOT PAID</b>'}</td><td>${x.paid_at ? esc(x.method) + ' · ' + tm(x.paid_at) : ''}${x.deal ? '<div class="sub">' + esc(x.deal) + '</div>' : ''}</td><td>${x.paid_at ? (x.card ? 'Member card ✓' : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '') : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">Nobody in the money yet.</td></tr>'}</table>
     <h2>Fee waived, special prices and tickets</h2><table><tr><th>Time</th><th>Player</th><th>What</th><th>Type</th><th class="r">List</th><th class="r">Paid</th><th>Reason</th><th>Approved by</th></tr>
       ${[...R.promos, ...R.ticketList].sort((a, b) => a.at - b.at).map((x) => `<tr><td>${tm(x.at)}</td><td>${esc(x.nick || x.name)} <span class="sub">${esc(x.member_no)}</span></td><td>${esc(KIND(x.kind))}</td><td>${x.method === 'ticket' ? 'Ticket' : x.promo === 'feewaived' ? 'Fee waived' : 'Special price'}</td><td class="r num">${C.peso(x.list_price)}</td><td class="r num">${C.peso(x.amount)}</td><td>${esc(x.note)}</td><td>${esc(x.approved_by)}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">None.</td></tr>'}</table>
+    ${rosterHtml()}
     ${forPrint ? '<div style="margin-top:28px;display:flex;gap:40px"><div style="flex:1;border-top:1px solid #000;padding-top:4px">Tournament director</div><div style="flex:1;border-top:1px solid #000;padding-top:4px">Cage</div><div style="flex:1;border-top:1px solid #000;padding-top:4px">Manager</div></div>' : ''}`;
 }
 function reportView() {
@@ -698,6 +731,10 @@ function reportCsv() {
   for (const x of R.itm) rows.push([x.place, x.place_to || '', x.name, x.nick, x.member_no, x.nationality, x.due, x.paid_at ? x.paid : '', x.method, x.card ? 'member card' : x.approved_by]);
   rows.push([], ['Time', 'Name', 'Member', 'What', 'Type', 'List price', 'Paid', 'Ticket value', 'Reason', 'Approved by']);
   for (const x of [...R.promos, ...R.ticketList]) rows.push([new Date(x.at * 1000).toLocaleString('en-GB'), x.name, x.member_no, KIND(x.kind), x.method === 'ticket' ? 'Ticket' : x.promo, x.list_price, x.amount, x.ticket_value, x.note, x.approved_by]);
+  const RO = roster();
+  rows.push([], ['#', 'Name', 'Nickname', 'Member', 'Nationality', 'Buy-ins', plural(cfg.rebuy.label), 'Add-ons', 'Paid', 'Place', 'Prize'], ...RO.list.map((p, i) => [i + 1, p.e.name, p.e.nick, p.e.member_no || 'guest', p.e.nationality, p.buyins, p.rebuys, p.addons, p.spent, p.place || '', p.prize || '']));
+  rows.push([], ['#', 'Name', 'Member', 'Time', 'What', 'Method', 'Paid', 'Cancelled']);
+  RO.list.forEach((p, i) => p.tx.forEach((x) => rows.push([i + 1, p.e.nick || p.e.name, p.e.member_no || 'guest', RO.paper ? '' : new Date(x.at * 1000).toLocaleString('en-GB'), KIND(x.kind), x.method, x.amount, x.voided ? 'yes' : ''])));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' }));
   a.download = `${R.tournament.day} ${R.tournament.name} report.csv`; a.click();
 }
