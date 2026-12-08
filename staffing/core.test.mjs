@@ -136,4 +136,7 @@ assert.equal(split.need[700], 1); assert.equal(split.tableMin, 360);
 // A code that fixes the role: Wilmer (main job dealer) on AF works as Floor.
 assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, P('Wilmer'), 'AF', [{ id: 'AF', start: '13:00', end: '21:00', open: true, role: 'floor' }]).shifts[0].assign, { floor: ['Wilmer'] });
 
+// Flexible people are not counted in staff usage.
+assert.equal(usage(up, { ...uctx, people: people.map((p) => p.name === 'Shout' ? { ...p, flexible: true } : p) }, [{ table: 'T1', from: 600, to: 960 }]).person.some((x) => x.name === 'Shout'), false);
+
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
