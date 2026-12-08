@@ -349,13 +349,22 @@ const txt = (v, max = 120) => (typeof v === 'string' || typeof v === 'number' ? 
 const pct = (v, max, what) => { const n = Math.round((Number(v) || 0) * 10) / 10; if (n < 0 || n > max) throw new Error(`${what} must be 0–${max}%.`); return n; };
 const money = (o = {}, d = {}) => ({ contrib: int(o.contrib ?? d.contrib), fee: int(o.fee ?? d.fee), stack: int(o.stack ?? d.stack) });
 
+// Blinds and antes are whole steps of 100 (the smallest chip in play), never negative.
+export const BLIND_STEP = 100;
 // Cleans a config from the page. Throws a readable Error when something cannot be saved.
 export function cleanConfig(input) {
   const d = defaultConfig(), c = input && typeof input === 'object' ? input : {};
-  const levels = (Array.isArray(c.levels) ? c.levels : d.levels).slice(0, 80).map((l) => {
+  const src = (Array.isArray(c.levels) ? c.levels : d.levels).slice(0, 80);
+  const levelNo = (i) => src.slice(0, i + 1).filter((x) => !(x && x.type === 'break')).length;
+  const levels = src.map((l, i) => {
     const type = l && l.type === 'break' ? 'break' : 'level';
     const minutes = Math.round(Math.min(600, Math.max(0.5, Number(l && l.minutes) || 0)) * 10) / 10;
     const chipRace = txt(l && l.chipRace, 40);
+    if (type === 'level') for (const k of ['sb', 'bb', 'ante']) {
+      const v = Number(l[k]) || 0, what = { sb: 'SB', bb: 'BB', ante: 'BB ante' }[k], n = levelNo(i);
+      if (v < 0) throw new Error(`Level ${n}: ${what} cannot be negative.`);
+      if (v % BLIND_STEP) throw new Error(`Level ${n}: ${what} ${v} — blinds and ante go in steps of ${BLIND_STEP} (e.g. ${Math.max(BLIND_STEP, Math.round(v / BLIND_STEP) * BLIND_STEP)}).`);
+    }
     const out = type === 'break' ? { type, sb: 0, bb: 0, ante: 0, minutes } : { type, sb: int(l.sb), bb: int(l.bb), ante: int(l.ante), minutes };
     if (chipRace) out.chipRace = chipRace;
     return out;
