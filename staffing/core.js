@@ -316,7 +316,9 @@ export function usage(plan, ctx, runs, absent = []) {
   }
   for (const t of byTable.values()) for (let m = 0; m < M; m++) { open[m] += t.open[m]; need[m] += t.need[m]; }
   const out = new Set((absent || []).map(lc));
-  const bars = timeline(plan, ctx).filter((b) => !out.has(lc(b.name)));
+  // Flexible people (e.g. a manager who comes and goes as needed) are left out of the usage numbers.
+  const flex = new Set((ctx.people || []).filter((p) => p.flexible).map((p) => lc(p.name)));
+  const bars = timeline(plan, ctx).filter((b) => !out.has(lc(b.name)) && !flex.has(lc(b.name)));
   const dealersOn = new Uint8Array(M), people = new Map();
   for (const b of bars) {
     const k = lc(b.name); if (!people.has(k)) people.set(k, { name: b.name, role: b.role, on: new Uint8Array(M) });
