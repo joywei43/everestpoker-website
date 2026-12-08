@@ -173,7 +173,7 @@ function render() {
   if (!token) return renderLogin();
   if (role === 'dealer') { const tk = token; token = ''; sessionStorage.removeItem(TOKEN_KEY); fetch(API + '/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tk } }).catch(() => {}); renderLogin(); flash(document.getElementById('lm'), 'Dealer accounts can only use the insurance app (everestpokerroom.com/insurance).', 'err'); return; }
   const { page } = parseHash();
-  const link = (p, label, extra = '') => `<a href="#/${p}" ${page === p || (p === 'members' && page === 'member') || (p === 'operationreport' && page === 'tablereport') ? 'aria-current="page"' : ''}>${label}${extra}</a>`;
+  const link = (p, label, extra = '') => `<a href="#/${p}" ${page === p || (p === 'members' && page === 'member') || (p === 'operationreport' && page === 'tablereport') || (p === 'promotions' && page === 'promopoints') ? 'aria-current="page"' : ''}>${label}${extra}</a>`;
   root.innerHTML = `<div class="app">
     <nav class="side" aria-label="Main">
       <div class="brand"><div><b>EVEREST</b><small>Admin console</small></div></div>
@@ -190,9 +190,8 @@ function render() {
         ${link('schedule', 'Schedule 班表')}
         <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a>
         ${link('rewards', 'Rewards')}
-        ${link('promopoints', 'Promo Points')}
         ${link('approvals', 'Approvals', '<span class="pill" id="pendingPill" hidden></span>')}
-        ${link('promotions', 'Promotions (member app)')}
+        ${link('promotions', 'Promotions')}
         ${link('telegrampost', 'Telegram post')}
         ${isManager() ? link('importmembers', 'Import members') : ''}
         ${isMaster() ? link('staffaccounts', 'Staff accounts') : ''}
@@ -1582,11 +1581,14 @@ async function viewStaff(view) {
   view.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => { const a = list[b.dataset.act]; if (a.active && !confirm(`Disable ${a.display_name}? They are signed out at once.`)) return; put(a, { active: !a.active }, a.active ? 'Account disabled.' : 'Account enabled.'); });
 }
 
-// ---------- Promotions shown in the member app ----------
+// ---------- Promotions: point promotions (each with its own tracking) + announcements in the member app ----------
 async function viewPromotions(view) {
-  const { promotions } = await api('/promotions');
-  const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
+  const [{ promotions }, pp] = await Promise.all([api('/promotions'), api('/promo-points')]);
+  const today = pp.today || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
   const live = (p) => p.active && (!p.starts || p.starts <= today) && (!p.ends || p.ends >= today);
+  // Running first, then the newest.
+  const camps = [...pp.campaigns].sort((x, y) => (promoState(y, today)[0] === 'Running') - (promoState(x, today)[0] === 'Running') || (y.to_day > x.to_day ? 1 : -1));
+  const boards = await Promise.all(camps.map((c) => api(`/promo-points/${c.id}/board`).catch(() => null)));
   const form = (p) => `<form class="form" data-id="${p ? p.id : ''}" style="background:#F6F7F9;border-radius:10px;padding:14px">
       <label class="f wide">Title<input type="text" name="title" maxlength="120" required value="${esc(p ? p.title : '')}" ${isManager() ? '' : 'disabled'}></label>
       <label class="f">Starts<input type="date" name="starts" value="${esc(p ? p.starts : '')}" ${isManager() ? '' : 'disabled'}></label>
@@ -1594,12 +1596,29 @@ async function viewPromotions(view) {
       <label class="f" style="grid-column:1/-1">Details<textarea name="body" rows="2" maxlength="1000" ${isManager() ? '' : 'disabled'}>${esc(p ? p.body : '')}</textarea></label>
       <label class="f">Order<input type="number" name="sort" value="${p ? p.sort : 0}" ${isManager() ? '' : 'disabled'}></label>
       <label class="f" style="flex-direction:row;align-items:center;gap:8px;align-self:end"><input type="checkbox" name="active" ${!p || p.active ? 'checked' : ''} ${isManager() ? '' : 'disabled'} style="height:auto"> Show to members</label>
-      ${isManager() ? `<div style="align-self:end"><button class="btn ${p ? '' : 'primary'}">${p ? 'Save' : 'Add promotion'}</button></div>` : ''}
+      ${isManager() ? `<div style="align-self:end"><button class="btn ${p ? '' : 'primary'}">${p ? 'Save' : 'Add announcement'}</button></div>` : ''}
     </form>`;
-  view.innerHTML = `<div><h1>Promotions</h1><p class="sub">What members see under "Promotions" in the member app. Leave dates empty to show it until you turn it off.${isManager() ? '' : ' Only managers can edit.'}</p></div>
+  const campCard = (c, b) => {
+    const [st, chip] = promoState(c, today);
+    const ready = b ? b.players.filter((p) => p.can_redeem).length : 0, over = b ? b.players.filter((p) => p.available < 0).length : 0;
+    const given = b ? b.by_option.reduce((a, o) => a + o.count, 0) : 0, value = b ? b.by_option.reduce((a, o) => a + o.value, 0) : 0;
+    return `<a class="card" href="#/promopoints/${c.id}" style="display:block;text-decoration:none;color:inherit;border-left:4px solid ${st === 'Running' ? 'var(--gold)' : 'var(--line)'}">
+      <div class="row between"><div class="row"><h2>${esc(c.name)}</h2><span class="chip ${chip}">${st}</span><span class="chip">Points</span></div><span class="small muted">${esc(c.from_day)} – ${esc(c.to_day)}</span></div>
+      <div class="small muted" style="margin-top:6px">Earn: ${c.rules.map((r) => `${esc(r.blinds)} (first buy-in ≥ ${peso(r.min_buy_in)}) ${ptsFmt(r.rate)} pt/h`).join(' · ')}${c.rounding === 'hour' ? ' · full hours per day' : ''}<br>Redeem: ${c.options.map((o) => `${ptsFmt(o.points)} pts → ${esc(o.name)} ${peso(o.value)}`).join(' · ')}</div>
+      <div class="grid" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
+        ${tile('Players', b ? b.players.length : '—', 'with hours')}${tile('Ready to redeem', ready, over ? `<span style="color:var(--red)">${over} over-redeemed</span>` : '')}${tile('Given', given, peso(value))}
+        ${b && b.unmatched.sessions ? tile('Not linked', b.unmatched.sessions, 'PPM sessions') : ''}</div>
+      <div style="margin-top:10px;font-weight:600;color:var(--blue)">Open tracking →</div></a>`;
+  };
+  view.innerHTML = `<div class="row between"><div><h1>Promotions</h1><p class="sub">Every promotion, each with its own tracking. Point promotions count cash-game hours from PPM and are redeemed in the Cage (Redeem tab) or here.</p></div>
+      ${isManager() ? '<a class="btn primary" href="#/promopoints/new">+ New point promotion</a>' : ''}</div>
     <div id="pm"></div>
-    ${isManager() ? `<section class="card"><h2 style="margin-bottom:10px">New promotion</h2>${form(null)}</section>` : ''}
-    ${promotions.map((p) => `<section class="card"><div class="row between" style="margin-bottom:10px"><h2>${esc(p.title)}</h2><span class="chip ${live(p) ? 'green' : ''}">${live(p) ? 'Showing now' : 'Not showing'}</span></div>${form(p)}</section>`).join('') || '<p class="muted">No promotions yet.</p>'}`;
+    <h2 style="margin-top:4px">Point promotions</h2>
+    ${camps.map((c, i) => campCard(c, boards[i])).join('') || '<p class="muted">No point promotion yet.</p>'}
+    <h2 style="margin-top:10px">Announcements in the member app</h2>
+    <p class="sub" style="margin-top:-12px">Text members see under "Promotions" in the member app. Leave dates empty to show it until you turn it off.${isManager() ? '' : ' Only managers can edit.'}</p>
+    ${promotions.map((p) => `<section class="card"><div class="row between" style="margin-bottom:10px"><h2>${esc(p.title)}</h2><span class="chip ${live(p) ? 'green' : ''}">${live(p) ? 'Showing now' : 'Not showing'}</span></div>${form(p)}</section>`).join('') || '<p class="muted">No announcements yet.</p>'}
+    ${isManager() ? `<details class="card"><summary style="cursor:pointer;font-weight:600">+ New announcement</summary><div style="margin-top:10px">${form(null)}</div></details>` : ''}`;
   view.querySelectorAll('form[data-id]').forEach((f) => f.onsubmit = async (e) => {
     e.preventDefault();
     const body = { title: f.title.value, starts: f.starts.value, ends: f.ends.value, body: f.body.value, sort: Number(f.sort.value) || 0, active: f.active.checked };
@@ -1628,13 +1647,13 @@ async function viewPromoPoints(view, arg) {
   const ready = board.players.filter((p) => p.can_redeem);
   const hrs = (p, b) => p.hours[b] ? hm(p.hours[b]) : '—';
   const readyChip = (p) => { if (p.available < 0) return `<span class="chip red">Over-redeemed by ${ptsFmt(-p.available)}</span>`; const best = [...c.options].sort((a, b) => b.points - a.points).find((o) => p.available >= o.points); return best ? `<span class="chip green">Can redeem: ${esc(best.name)}</span>` : `<span class="chip">needs ${ptsFmt(minPts - p.available)} more</span>`; };
-  view.innerHTML = `<div class="row between"><div><h1>Promo Points</h1><p class="sub">Points from cash-game hours in PPM. Look a player up, check they qualify, and redeem. The ticket is written to the player's Rewards.</p></div>
+  view.innerHTML = `<div><a href="#/promotions" class="small">← All promotions</a></div><div class="row between"><div><h1>${esc(c.name)}</h1><p class="sub">Point promotion · points from cash-game hours in PPM. Look a player up, check they qualify, and redeem. Rewards go to the player's Rewards record.</p></div>
       ${isManager() ? `<div class="row"><button class="btn sm" id="ppEdit">Edit rules</button><button class="btn sm" id="ppNew">+ New promotion</button></div>` : ''}</div>
     <section class="card" style="border-left:4px solid var(--gold)">
       <div class="row between"><div class="row">${list.campaigns.length > 1 ? `<select id="ppPick">${list.campaigns.map((x) => `<option value="${x.id}" ${x.id === c.id ? 'selected' : ''}>${esc(x.name)} (${x.from_day.slice(5)} – ${x.to_day.slice(5)})</option>`).join('')}</select>` : `<h2>${esc(c.name)}</h2>`}
         <span class="chip ${stChip}">${stLabel}</span></div><div class="small muted">${day(Date.parse(c.from_day + 'T12:00:00+08:00') / 1000)} – ${day(Date.parse(c.to_day + 'T12:00:00+08:00') / 1000)}, until 11:59 PM</div></div>
       <div class="grid" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
-        <div><div class="small muted" style="margin-bottom:4px">EARN</div><table><tbody>${c.rules.map((r) => `<tr><td><b>${esc(r.blinds)}</b></td><td>min buy-in ${peso(r.min_buy_in)}</td><td class="num"><b>${ptsFmt(r.rate)}</b> pt / hour</td></tr>`).join('')}</tbody></table></div>
+        <div><div class="small muted" style="margin-bottom:4px">EARN</div><table><tbody>${c.rules.map((r) => `<tr><td><b>${esc(r.blinds)}</b></td><td>first buy-in ≥ ${peso(r.min_buy_in)}</td><td class="num"><b>${ptsFmt(r.rate)}</b> pt / hour</td></tr>`).join('')}</tbody></table></div>
         <div><div class="small muted" style="margin-bottom:4px">REDEEM</div><table><tbody>${board.campaign.options.map((o) => `<tr><td><b>${ptsFmt(o.points)} pts</b></td><td>${esc(o.name)}${o.kind === 'item' ? ' <span class="chip blue">item</span>' : ''}${o.left != null ? ` <span class="small ${o.left ? 'muted' : ''}" style="${o.left ? '' : 'color:var(--red)'}">${o.left} left</span>` : ''}</td><td class="num">${peso(o.value)}</td></tr>`).join('')}</tbody></table></div>
       </div>
       <p class="small muted" style="margin:10px 0 0">Only playing time counts (rest time does not). Each sitting counts only if the <b>first buy-in brought to the table</b> reaches the minimum (add-ons do not count); a table move keeps that first buy-in. ${c.rounding === 'hour' ? '<b>Only full hours count, per business day and level</b> (2h 50m = 2 hours).' : 'Counted by the minute.'} Different levels add up. ${esc(c.note || '')}</p>
@@ -1753,7 +1772,7 @@ function promoEditor(view, c, list) {
       <div><b>Qualifying games</b><div id="peRules" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${v.rules.map(ruleRow).join('')}</div><button type="button" class="btn sm" id="peAddR" style="margin-top:8px">+ Game</button></div>
       <div><b>Redeem for</b><div id="peOpts" style="display:flex;flex-direction:column;gap:8px;margin-top:8px">${v.options.map(optRow).join('')}</div><button type="button" class="btn sm" id="peAddO" style="margin-top:8px">+ Option</button></div>
       <label class="f">Rules shown to staff<textarea id="peNote" rows="2" maxlength="1000">${esc(v.note || '')}</textarea></label>
-      <div class="row"><button class="btn primary">Save</button><a class="btn" href="#/promopoints/${c ? c.id : ''}">Cancel</a></div><div id="peMsg"></div></form></section>`;
+      <div class="row"><button class="btn primary">Save</button><a class="btn" href="${c ? '#/promopoints/' + c.id : '#/promotions'}">Cancel</a></div><div id="peMsg"></div></form></section>`;
   const $ = (id) => view.querySelector('#' + id);
   const bindRm = () => view.querySelectorAll('[data-rm]').forEach((b) => b.onclick = () => b.parentElement.remove());
   bindRm();
