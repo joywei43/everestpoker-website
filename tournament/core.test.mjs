@@ -93,7 +93,16 @@ players = []; for (let i = 0; i < 20; i++) players.push({ id: i, table: ['T1', '
 players = players.filter((p) => !(p.table === 'T1' && p.seat !== players.find((x) => x.table === 'T1').seat)).slice(0); // T1 keeps one player
 let adv = C.floorAdvice(tables, players, { threshold: 2 });
 assert.equal(adv[0].kind, 'break', 'with 14 players, T3 should break (18 seats left)');
-assert.ok(!C.floorAdvice(tables, players, { threshold: 2, regOpen: true }).some((a) => a.kind === 'break'), 'no table break while registration is open');
+assert.equal(C.floorAdvice(tables, players, { threshold: 2, regOpen: true })[0].kind, 'break', 'registration open: combine too, while a seat stays free');
+// 4 / 4 on two 9-seat tables with registration open → combine T3 into T5 (8 ≤ 9 − 1); 5 / 4 → keep both (9 would fill T5).
+{ const two = [{ name: 'T5', seats: 9, open: true }, { name: 'T3', seats: 9, open: true }, { name: 'T2', seats: 9, open: true }];
+  const mk = (a, b) => [...Array.from({ length: a }, (_, i) => ({ id: i, table: 'T5', seat: i + 1 })), ...Array.from({ length: b }, (_, i) => ({ id: 100 + i, table: 'T3', seat: i + 1 }))];
+  const c = C.floorAdvice(two, mk(4, 4), { threshold: 2, regOpen: true })[0];
+  assert.equal(c.kind, 'break'); assert.equal(c.table, 'T3'); assert.deepEqual(c.into, ['T5']); assert.equal(c.left, 8);
+  assert.match(C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 8, paid: 1, advice: [c], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((x) => x.kind === 'break').title, /8 players left · combine T3 into T5/);
+  assert.ok(!C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: true }).some((x) => x.kind === 'break'));
+  assert.equal(C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: false })[0].kind, 'final', 'registration closed: 9 players = final table');
+  const mv = C.breakPlan(two, mk(4, 4), 'T3'); assert.ok(mv.every((m) => m.table === 'T5')); assert.deepEqual(mv.map((m) => m.seat).sort((a, b) => a - b), [5, 6, 7, 9]); }
 const moves = C.breakPlan(tables, players, 'T3', rand);
 assert.equal(moves.length, players.filter((p) => p.table === 'T3').length);
 const after = players.map((p) => { const m = moves.find((x) => x.id === p.id); return m ? { ...p, table: m.table, seat: m.seat } : p; });
@@ -163,4 +172,17 @@ assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [450
   assert.throws(() => bad([{ type: 'level', sb: 100, bb: 200, ante: 50, minutes: 15 }]), /BB ante 50/);
   assert.equal(bad([{ type: 'level', sb: 0, bb: 100, ante: 0, minutes: 15 }]).levels[0].bb, 100);
   assert.doesNotThrow(() => C.cleanConfig(C.defaultConfig())); }
+// Seat order 5 7 3 9 1 4 6 8 2; the 10th buy-in starts T3 → split 4 players from the next big blind → 5 / 5.
+{ const dt = C.defaultConfig().tables, ps = [];
+  for (let i = 0; i < 10; i++) { const s = C.assignSeat(dt, ps); ps.push({ id: i, ...s }); }
+  assert.deepEqual(ps.slice(0, 9).map((p) => p.seat), [5, 7, 3, 9, 1, 4, 6, 8, 2]);
+  assert.deepEqual([ps[9].table, ps[9].seat], ['T3', 5]);
+  const adv = C.floorAdvice(dt, ps, { threshold: 2, regOpen: true })[0];
+  assert.equal(adv.kind, 'balance'); assert.equal(adv.from, 'T5'); assert.equal(adv.to, 'T3'); assert.equal(adv.count, 4); assert.deepEqual(adv.seats, [7, 3, 9, 1]); assert.deepEqual(adv.after, [5, 5]);
+  const al = C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 10, paid: 1, advice: [adv], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((a) => a.kind === 'balance');
+  assert.match(al.title, /Split T5 → T3 · 5 \/ 5/);
+  assert.deepEqual(C.nextFromBB(ps.filter((p) => p.table === 'T5'), 8, 4).map((p) => p.seat), [8, 9, 1, 2]);
+  // Two more buy-ins before the split (9 / 3): move 3 → 6 / 6.
+  for (let i = 10; i < 12; i++) { const s = C.assignSeat(dt, ps); ps.push({ id: i, ...s }); }
+  const a2 = C.floorAdvice(dt, ps, { threshold: 2, regOpen: true })[0]; assert.equal(a2.count, 3); assert.deepEqual(a2.after, [6, 6]); }
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');

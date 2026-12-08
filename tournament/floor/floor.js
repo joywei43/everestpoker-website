@@ -101,7 +101,9 @@ setInterval(tick, 500);
 
 function alertCard(a) {
   const btn = {
-    balance: `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data && a.data.from)}" data-to="${esc(a.data && a.data.to)}" data-seat="${a.data && a.data.seat}">Choose the player on ${esc(a.data && a.data.from)}</button>`,
+    balance: a.data && a.data.count > 1
+      ? `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data.from)}" data-to="${esc(a.data.to)}" data-seat="${a.data.seat}" data-seats="${a.data.seats.join(',')}" data-count="${a.data.count}">Split now · tap the big blind on ${esc(a.data.from)}</button><button class="btn wide" data-act="pop-ok">Wait · more buy-ins coming</button>${a.data.after[1] - a.data.count <= 3 ? `<button class="btn wide" data-act="hold" data-t="${esc(a.data.to)}">Don't open ${esc(a.data.to)} · player waits</button>` : ''}`
+      : `<button class="btn gold wide" data-act="balance" data-from="${esc(a.data && a.data.from)}" data-to="${esc(a.data && a.data.to)}" data-seat="${a.data && a.data.seat}">Choose the player on ${esc(a.data && a.data.from)}</button>`,
     break: `<button class="btn gold wide" data-act="plan" data-k="break" data-t="${esc(a.data && a.data.table)}">Draw new seats for ${esc(a.data && a.data.table)}</button>`,
     final: `<button class="btn gold wide" data-act="plan" data-k="final" data-t="${esc(a.data && a.data.table)}">Draw final table seats</button>`,
     close: `<button class="btn wide" data-act="close" data-t="${esc(a.data && a.data.table)}">Close ${esc(a.data && a.data.table)}</button>`,
@@ -123,10 +125,17 @@ function planView() {
     ${p.moves.slice().sort((a, b) => a.table.localeCompare(b.table) || a.seat - b.seat).map((m) => `<div style="padding:4px 0"><b style="display:inline">${esc(nick(ents.get(m.id)))}</b> <span class="sub">${esc(m.from.table)}#${m.from.seat}</span> → <b style="display:inline;color:var(--gold)">${esc(m.table)} · ${m.seat}</b></div>`).join('')}
     <div class="stack"><button class="btn gold wide" data-act="plan-go">Confirm — move everyone</button><div class="grid2"><button class="btn" data-act="plan" data-k="${p.why}" data-t="${esc(p.table)}">Draw again</button><button class="btn" data-act="plan-x">Cancel</button></div></div></div>`;
 }
+// The player who is big blind next and the players to their left, to the free seats in seat order.
+function balanceMoves(bal, e) {
+  const on = S.data.entries.filter((x) => x.status === 'active' && x.tbl === bal.from).map((x) => ({ id: x.id, seat: x.seat }));
+  return C.nextFromBB(on, e.seat, bal.count || 1).map((p, i) => ({ id: p.id, from: p.seat, table: bal.to, seat: bal.seats && bal.seats.length ? bal.seats[i] : bal.seat }));
+}
+const nextClosed = () => S.data.config.tables.find((t) => !t.open);
 const waitList = () => S.data.entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
 function waitView() {
   const W = waitList();
-  return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}</div>` : '';
+  const nc = nextClosed();
+  return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}${nc ? `<button class="btn gold wide" data-act="opentable" data-t="${esc(nc.name)}" style="margin-top:8px">Open ${esc(nc.name)} · seat the waiting list</button>` : ''}</div>` : '';
 }
 function tablesView(act, live) {
   const d = S.data, cfg = d.config, open = cfg.tables.filter((t) => t.open);
@@ -135,7 +144,7 @@ function tablesView(act, live) {
   const top = live.filter((a) => a.level === 'act').slice(0, 1).map(alertCard).join('');
   const bal = S.balance;
   return `${S.plan ? planView() : top}${waitView()}
-    ${bal ? `<div class="alert act"><b>Tap the player on ${esc(bal.from)} who is big blind next</b><p>They move to ${esc(bal.to)} seat ${bal.seat}.</p><button class="btn wide" data-act="balance-x">Cancel</button></div>` : ''}
+    ${bal ? `<div class="alert act"><b>Tap the player on ${esc(bal.from)} who is big blind next</b><p>${bal.count > 1 ? `They and the next ${bal.count - 1} players to their left move to ${esc(bal.to)} (seats ${bal.seats.join(', ')}).` : `They move to ${esc(bal.to)} seat ${bal.seat}.`}</p><button class="btn wide" data-act="balance-x">Cancel</button></div>` : ''}
     <div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn ${S.multi ? 'red' : ''}" data-act="multi" style="flex:1">${S.multi ? `Same hand: ${S.picked.length} chosen` : 'Several out (same hand)'}</button>${S.multi ? '<button class="btn" data-act="multi-x">Cancel</button>' : ''}</div>
     ${S.multi && S.picked.length ? `<div class="grid2" style="margin-bottom:10px"><button class="btn red" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places</button><button class="btn red" data-act="bust-multi" data-tie="0">Out in tap order</button></div>` : ''}
     ${open.map((t) => {
@@ -166,7 +175,12 @@ function sheetView() {
       <div class="grid2">${same.map((x) => `<button class="btn gold" data-act="ko" data-by="${x.id}">${esc(nick(x))}<br><small>seat ${x.seat}</small></button>`).join('')}</div>
       ${other.length ? `<p class="sub">Other tables</p><div class="grid2">${other.map((x) => `<button class="btn" data-act="ko" data-by="${x.id}">${esc(nick(x))}<br><small>${esc(x.tbl)} · ${x.seat}</small></button>`).join('')}</div>` : ''}
       <div class="stack"><button class="btn wide" data-act="ko" data-by="">Not recorded</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
-  } else if (sh.step === 'balance') body = `<p class="sub">Move to <b style="color:var(--gold)">${esc(S.balance.to)} seat ${S.balance.seat}</b> to balance the tables.</p><div class="stack"><button class="btn gold wide" data-act="move" data-t="${esc(S.balance.to)}" data-s="${S.balance.seat}" data-why="balance">Move ${esc(nick(e))}</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
+  } else if (sh.step === 'balance') {
+    const mv = balanceMoves(S.balance, e), ents = new Map(S.data.entries.map((x) => [x.id, x]));
+    body = `<p class="sub">${mv.length > 1 ? `<b>${esc(nick(e))}</b> is big blind next. These ${mv.length} players move:` : 'Move to balance the tables:'}</p>
+      ${mv.map((m) => `<div style="padding:4px 0"><b style="display:inline">${esc(nick(ents.get(m.id)))}</b> <span class="sub">${esc(S.balance.from)}#${m.from}</span> → <b style="display:inline;color:var(--gold)">${esc(m.table)} · ${m.seat}</b></div>`).join('')}
+      <div class="stack"><button class="btn gold wide" data-act="move-bal">Move ${mv.length > 1 ? mv.length + ' players' : esc(nick(e))}</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
+  }
   else if (sh.step === 'table') body = `<p class="sub">Move to which table?</p><div class="grid3">${cfg.tables.filter((t) => t.open).map((t) => { const n = act.filter((x) => x.tbl === t.name).length; return `<button class="btn" data-act="move-table" data-t="${esc(t.name)}" ${n >= t.seats ? 'disabled' : ''}>${esc(t.name)}<br><small class="sub">${n}/${t.seats}</small></button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   else if (sh.step === 'seat') { const t = cfg.tables.find((x) => x.name === sh.table); body = `<p class="sub">${esc(sh.table)}: which seat?</p><div class="grid5">${Array.from({ length: t.seats }, (_, i) => i + 1).map((n) => { const o = act.find((x) => x.tbl === sh.table && x.seat === n); return `<button class="btn ${o ? '' : 'green'}" data-act="move" data-t="${esc(sh.table)}" data-s="${n}" data-why="manual" ${o ? 'disabled' : ''}>${n}</button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-back">Back</button></div>`; }
   else body = `<div class="stack"><button class="btn red wide" data-act="bust" style="font-size:20px;min-height:58px">OUT (busted)</button><button class="btn blue wide" data-act="move-start">Move to another seat</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
@@ -221,7 +235,11 @@ const H = {
     if (S.data.config.bounty && S.data.config.bounty.amount) { S.sheet = { id: ids[0], step: 'ko', ids, tie }; render(); return; }
     await act('bust', { entry_ids: ids, tie }, 'Players out'); },
   async unbust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (confirm(`Put ${nick(e)} back in at ${e.tbl} seat ${e.seat}?`)) await act('unbust', { entry_id: e.id }, `${nick(e)} back in`); },
-  balance(b) { S.pop = null; S.balance = { from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat) }; S.tab = 'tables'; S.open.add(b.dataset.from); render(); },
+  async 'move-bal'() { const e = S.data.entries.find((x) => x.id === S.sheet.id), mv = balanceMoves(S.balance, e); S.sheet = null; S.balance = null;
+    await act('move', { moves: mv.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: 'balance' }, mv.length > 1 ? `${mv.length} players → ${mv[0].table}` : `${nick(e)} → ${mv[0].table} seat ${mv[0].seat}`); },
+  balance(b) { S.pop = null; S.balance = { from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat), seats: (b.dataset.seats || '').split(',').map(Number).filter(Boolean), count: Number(b.dataset.count) || 1 }; S.tab = 'tables'; S.open.add(b.dataset.from); render(); },
+  async hold(b) { const t = b.dataset.t; if (!confirm(`Don't open ${t} yet? Its player(s) go on the waiting list (first in line) and get the next free seat.`)) return; S.pop = null; await act('holdtable', { table: t }, `${t} stays closed · player waits`); },
+  async opentable(b) { const t = b.dataset.t; if (!confirm(`Open ${t} and seat the waiting list there?`)) return; await act('opentable', { table: t }, `${t} opened`); },
   'balance-x'() { S.balance = null; S.sheet = null; render(); },
   plan(b) {
     S.pop = null;

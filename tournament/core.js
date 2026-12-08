@@ -239,7 +239,10 @@ export function seatMap(tables, players) {
   for (const p of players) if (m.has(p.table) && p.seat) m.get(p.table).set(p.seat, p);
   return m;
 }
-const freeSeats = (t, taken) => { const out = []; for (let s = 1; s <= t.seats; s++) if (!taken.has(s)) out.push(s); return out; };
+// Seats fill in this order at every table (seat 2 last, 10 only on a 10-seat table).
+export const SEAT_ORDER = [5, 7, 3, 9, 1, 4, 6, 8, 2, 10];
+const seatRank = (s) => { const i = SEAT_ORDER.indexOf(s); return i < 0 ? 100 + s : i; };
+const freeSeats = (t, taken) => { const out = []; for (let s = 1; s <= t.seats; s++) if (!taken.has(s)) out.push(s); return out.sort((a, b) => seatRank(a) - seatRank(b)); };
 const pick = (list, rand) => list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
 
 // A new player: a random free seat at one of the open tables with the fewest players.
@@ -253,7 +256,13 @@ export function assignSeat(tables, players, rand = Math.random, except = []) {
   let t;
   if (inPlay.length) { const min = Math.min(...inPlay.map((x) => map.get(x.name).size)); t = pick(inPlay.filter((x) => map.get(x.name).size === min), rand); }
   else t = cand[0];
-  return { table: t.name, seat: pick(freeSeats(t, map.get(t.name)), rand) };
+  return { table: t.name, seat: freeSeats(t, map.get(t.name))[0] };
+}
+// Balance / split: the player who is big blind next and the players to their left (seat numbers going up, round the table).
+export function nextFromBB(tablePlayers, bbSeat, count) {
+  const list = tablePlayers.slice().sort((a, b) => a.seat - b.seat), i = list.findIndex((p) => p.seat === bbSeat);
+  if (i < 0) return [];
+  return [...list.slice(i), ...list.slice(0, i)].slice(0, Math.max(1, count));
 }
 
 export const tableCounts = (tables, players) => { const map = seatMap(tables, players); return tables.filter((t) => t.open).map((t) => ({ name: t.name, seats: t.seats, n: map.get(t.name).size })); };
@@ -269,14 +278,23 @@ export function floorAdvice(tables, players, opt = {}) {
   if (!opt.regOpen && n <= Math.min(finalSize, finalT.seats)) { out.push({ kind: 'final', table: finalT.name, players: n }); return out; }
   const empty = open.filter((t) => !t.n);
   if (!opt.regOpen && empty.length) { out.push({ kind: 'close', table: empty[empty.length - 1].name }); return out; }
-  const brk = open[open.length - 1];
-  const room = open.filter((t) => t.name !== brk.name).reduce((s, t) => s + t.seats, 0);
-  if (!opt.regOpen && n <= room) { out.push({ kind: 'break', table: brk.name, players: brk.n }); return out; }
+  // Combine: the last table in play breaks when its players fit at the others. While registration is open keep one seat
+  // free for the next buy-in (2 × 9 seats: 4 / 4 = 8 players → back to T5), so a new player does not reopen it at once.
+  const playing = open.filter((t) => t.n), brk = playing[playing.length - 1];
+  if (playing.length >= 2) {
+    const room = playing.filter((t) => t.name !== brk.name).reduce((s, t) => s + t.seats, 0);
+    if (n <= room - (opt.regOpen ? 1 : 0)) { out.push({ kind: 'break', table: brk.name, players: brk.n, into: playing.filter((t) => t.name !== brk.name).map((t) => t.name), left: n }); return out; }
+  }
   const map = seatMap(tables, players);
-  const max = open.reduce((a, t) => (t.n > a.n ? t : a)), min = open.reduce((a, t) => (t.n < a.n ? t : a));
+  // Balance only the tables in play: an empty open table is just waiting for the next new table.
+  const inPlay = open.filter((t) => t.n);
+  if (inPlay.length < 2) return out;
+  const max = inPlay.reduce((a, t) => (t.n > a.n ? t : a)), min = inPlay.reduce((a, t) => (t.n < a.n ? t : a));
   if (max.n - min.n >= threshold) {
     const t = tables.find((x) => x.name === min.name);
-    out.push({ kind: 'balance', from: max.name, to: min.name, seat: freeSeats(t, map.get(t.name))[0], diff: max.n - min.n });
+    // Move half the difference at once: 9 / 1 (the 10th buy-in started a new table) → 4 players → 5 / 5.
+    const count = Math.max(1, Math.floor((max.n - min.n) / 2)), seats = freeSeats(t, map.get(t.name)).slice(0, count);
+    out.push({ kind: 'balance', from: max.name, to: min.name, seat: seats[0], seats, count: seats.length, diff: max.n - min.n, after: [max.n - seats.length, min.n + seats.length] });
   }
   return out;
 }
@@ -509,8 +527,10 @@ export function floorAlerts(d, at) {
       : { id: `start:${d.day}`, kind: 'start', level: 'act', title: `Start time ${manilaHM(sc.start)} · ${n} players`, text: 'Press Start on the Clock to begin the tournament.' });
   }
   for (const a of d.advice || []) {
-    if (a.kind === 'balance') out.push({ id: `bal:${a.from}>${a.to}:${d.remaining}`, kind: 'balance', level: 'act', title: `Move a player ${a.from} → ${a.to}`, text: `${a.from} has ${a.diff} more players than ${a.to}. Move the player who is big blind next to ${a.to} seat ${a.seat}.`, data: a });
-    if (a.kind === 'break') out.push({ id: `brk:${a.table}:${d.remaining}`, kind: 'break', level: 'act', title: `Break ${a.table}`, text: `Its ${a.players} players fit at the other tables. Draw their new seats.`, data: a });
+    if (a.kind === 'balance') out.push((a.count || 1) > 1
+      ? { id: `bal:${a.from}>${a.to}:${d.remaining}`, kind: 'balance', level: 'act', title: `Split ${a.from} → ${a.to} · ${a.after[0]} / ${a.after[1]}`, text: `After this hand on ${a.from}: tap the player who is big blind next — they and the next ${a.count - 1} players to their left (${a.count} in all) move to ${a.to}. More buy-ins coming at the same time? Wait, and split once they are seated.`, data: a }
+      : { id: `bal:${a.from}>${a.to}:${d.remaining}`, kind: 'balance', level: 'act', title: `Move a player ${a.from} → ${a.to}`, text: `${a.from} has ${a.diff} more players than ${a.to}. Move the player who is big blind next to ${a.to} seat ${a.seat}.`, data: a });
+    if (a.kind === 'break') out.push({ id: `brk:${a.table}:${d.remaining}`, kind: 'break', level: 'act', title: `${a.left} players left · combine ${a.table} into ${(a.into || []).join(' / ')}`, text: `The ${a.players} players on ${a.table} move to the free seats at ${(a.into || []).join(' / ')}. Draw their new seats and close ${a.table}.`, data: a });
     if (a.kind === 'final') out.push({ id: `fin:${a.table}`, kind: 'final', level: 'act', title: `Final table · ${a.players} players`, text: `Everyone draws a new seat at ${a.table}.`, data: a });
     if (a.kind === 'close') out.push({ id: `close:${a.table}:${d.remaining}`, kind: 'close', level: 'info', title: `${a.table} is empty`, text: `Close ${a.table}.`, data: a });
   }
