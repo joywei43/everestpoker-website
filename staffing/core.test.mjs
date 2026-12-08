@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { lateOf, overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { extraRuns, extraHours, lateOf, overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -123,5 +123,10 @@ assert.equal(overtimeOf(up, uctx, 'Cey', '03:00'), null);
 // Late: E starts 17:00 → arrived 17:25 = 25 min; early arrival = 0.
 assert.deepEqual(lateOf(up, uctx, 'Wilmer', '17:25'), { start: '17:00', minutes: 25 });
 assert.equal(lateOf(up, uctx, 'Wilmer', '16:50').minutes, 0);
+
+// Tournament tables typed in: TT1 13:00–19:00, TT2 14:30–19:00 → counted like PPM tables.
+const tp = { ...up, extraTables: [{ name: 'Tournament 1', start: '13:00', end: '19:00' }, { name: 'Tournament 2', start: '14:30', end: '19:00' }] };
+assert.deepEqual(extraRuns(tp).map((r) => [r.from, r.to]), [[180, 540], [270, 540]]); assert.equal(extraHours(tp), 10.5);
+assert.deepEqual(extraRuns({ extraTables: [{ start: '22:00', end: '02:00' }] }).map((r) => [r.from, r.to]), [[720, 960]], 'past midnight');
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
