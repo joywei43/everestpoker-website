@@ -256,4 +256,49 @@ v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body; assert.equal(v.c
 // Version guard: a stale write is retried, not lost.
 const tv = sql.prepare('SELECT version FROM tourneys WHERE id=?').get(id).version;
 assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourneys WHERE id=?)=? THEN 1 ELSE json('conflict') END").all(id, tv - 1); });
+// Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
+{
+  const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;
+  const wreg = (no, action = 'buyin') => call(`/tournament/${w}/register`, 'POST', { action, member_no: no, method: 'cash' }, maria);
+  for (const no of ['1', '2', '3']) assert.ok((await wreg(no)).body.seat);
+  let r1 = await wreg('4'); assert.equal(r1.status, 200); assert.equal(r1.body.seat, null); assert.equal(r1.body.waiting, 1);
+  r1 = await wreg('5'); assert.equal(r1.body.waiting, 2);
+  assert.match((await wreg('4')).body.error, /waiting list \(#1\)/, 'no second buy-in while waiting');
+  assert.match((await wreg('5', 'rebuy')).body.error, /waiting list/);
+  let wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  assert.equal(wv.summary.entries, 5); assert.equal(wv.summary.remaining, 5); assert.equal(wv.summary.seated, 3); assert.equal(wv.summary.waiting, 2); assert.equal(wv.summary.pool, 2500, 'waiting players are in the prize pool');
+  assert.deepEqual((await call(`/tournament/public?id=${w}`)).body.waiting, ['Nick4', 'Nick5']);
+  assert.equal(cageEntries().filter((x) => x.tourney === w).length, 5, 'waiting players paid at the cage');
+  // A bust frees the seat for #1 in line.
+  const out1 = wv.entries.find((e) => e.member_no === 'EV-000002');
+  assert.equal((await call(`/tournament/${w}/bust`, 'POST', { entry_ids: [out1.id] }, maria)).status, 200);
+  wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  const n4 = wv.entries.find((e) => e.member_no === 'EV-000004');
+  assert.equal(n4.status, 'active'); assert.equal(n4.tbl, 'W1'); assert.equal(n4.seat, out1.seat, 'takes the freed seat');
+  assert.equal(wv.entries.find((e) => e.member_no === 'EV-000005').status, 'waiting');
+  assert.ok(wv.events.some((e) => e.kind === 'seat' && /from the waiting list → W1/.test(e.detail)));
+  assert.ok(C.floorAlerts({ cfg: wv.config, status: wv.tourney.status, remaining: 5, paid: 1, advice: [], events: wv.events }, C.clockAt(wv.config.levels, wv.clock, 0)).some((a) => a.title === 'From the waiting list'));
+  // The busted player rebuys: back of the line.
+  r1 = await wreg('2', 'rebuy'); assert.equal(r1.status, 200); assert.equal(r1.body.waiting, 2);
+  // Cancel a waiting buy-in: they leave the line.
+  const t5 = wv.tx.find((x) => x.entry_id === wv.entries.find((e) => e.member_no === 'EV-000005').id);
+  assert.equal((await call(`/tournament/${w}/void`, 'POST', { tx_id: t5.id, reason: 'changed mind' }, maria)).status, 200);
+  wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  assert.equal(wv.entries.find((e) => e.member_no === 'EV-000005').status, 'void'); assert.equal(wv.summary.waiting, 1);
+  // Opening W2 seats everybody waiting.
+  assert.equal((await call(`/tournament/${w}/setup`, 'POST', { config: { ...wv.config, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: true }] } }, maria)).status, 200);
+  wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  assert.equal(wv.summary.waiting, 0); assert.equal(wv.entries.filter((e) => e.status === 'active' && e.tbl === 'W2').length, 1);
+  // With seats free again a new player sits down straight away.
+  assert.ok((await wreg('6')).body.seat);
+  // Places count waiting players: close reg, fill W1+W2 = 6 seats, one more waits, a bust is 7th.
+  assert.ok((await wreg('7')).body.seat);
+  assert.equal((await wreg('8')).body.waiting, 1);
+  wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  await call(`/tournament/${w}/setup`, 'POST', { config: { ...wv.config, regClosed: true } }, maria);
+  const o7 = wv.entries.find((e) => e.status === 'active');
+  await call(`/tournament/${w}/bust`, 'POST', { entry_ids: [o7.id] }, maria);
+  wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
+  assert.equal(wv.entries.find((e) => e.id === o7.id).place, 7); assert.equal(wv.summary.waiting, 0); assert.equal(wv.summary.remaining, 6);
+}
 console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history');

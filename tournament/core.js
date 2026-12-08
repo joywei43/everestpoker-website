@@ -461,7 +461,10 @@ export function floorAlerts(d, at) {
   const paid = d.paid, n = d.remaining;
   if (!regOpen(L, d.cfg, at) && paid && n === paid + 1) out.push({ id: `bubble:${n}`, kind: 'bubble', level: 'act', title: 'Bubble!', text: d.cfg.h4h ? 'Hand-for-hand is on.' : `${n} players left, ${paid} paid. Start hand-for-hand.` });
   if (!regOpen(L, d.cfg, at) && paid && n === paid && n > 1) out.push({ id: `itm:${n}`, kind: 'itm', level: 'info', title: 'In the money!', text: d.cfg.h4h ? 'Every player left is paid. Turn hand-for-hand off.' : 'Every player left is paid.' });
-  for (const e of (d.events || []).slice(0, 15)) if (e.kind === 'seat') out.push({ id: `seat:${e.id}`, kind: 'seat', level: 'seat', title: 'New player', text: e.detail, at: e.at });
+  for (const e of (d.events || []).slice(0, 15)) {
+    if (e.kind === 'seat') out.push({ id: `seat:${e.id}`, kind: 'seat', level: 'seat', title: /waiting list/.test(e.detail) ? 'From the waiting list' : 'New player', text: e.detail, at: e.at });
+    if (e.kind === 'wait') out.push({ id: `wait:${e.id}`, kind: 'seat', level: 'seat', title: 'Waiting list', text: e.detail, at: e.at });
+  }
   return out;
 }
 

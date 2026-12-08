@@ -63,7 +63,7 @@ function checkAlerts() {
   }
   for (const a of list.filter((x) => !S.seen.has(x.id))) {
     S.seen.add(a.id);
-    if (a.kind === 'seat') { toast('New player · ' + a.text); buzz(false); continue; }
+    if (a.kind === 'seat') { const fromWl = a.title === 'From the waiting list'; toast(a.title + ' · ' + a.text); buzz(fromWl); continue; }
     if (!S.pop) { S.pop = a; buzz(a.level === 'act'); }
   }
   store.set('floor-seen', JSON.stringify([...S.seen].slice(-300)));
@@ -85,7 +85,7 @@ function topBar() {
   const d = S.data, s = d.summary;
   return `<div class="top"><div class="r1"><span class="tn">${esc(d.tourney.name)}</span>${d.config.h4h ? `<button class="pill red" data-act="hand" style="border:none">H4H · hand done −${d.config.h4hMinutes} min</button>` : ''}<span class="pill" data-k="reg"></span><button class="pill" data-act="switch" style="border:none">Switch</button></div>
     <div class="r2"><span class="lv" data-k="lv"></span><span class="bl" data-k="bl"></span><span class="tm" data-k="tm"></span></div>
-    <div class="r3"><span>Left <b>${s.remaining}</b></span><span>Entries <b>${s.entries}</b></span><span>Avg <b>${C.fmt(s.avg)}</b></span><span>Paid <b>${s.payouts.places}</b></span><span>Next <b data-k="nx"></b></span></div></div>`;
+    <div class="r3"><span>Left <b>${s.remaining}</b>${s.waiting ? ` <small>(${s.waiting} wait)</small>` : ''}</span><span>Entries <b>${s.entries}</b></span><span>Avg <b>${C.fmt(s.avg)}</b></span><span>Paid <b>${s.payouts.places}</b></span><span>Next <b data-k="nx"></b></span></div></div>`;
 }
 function tick() {
   if (!S.data) return;
@@ -123,13 +123,18 @@ function planView() {
     ${p.moves.slice().sort((a, b) => a.table.localeCompare(b.table) || a.seat - b.seat).map((m) => `<div style="padding:4px 0"><b style="display:inline">${esc(nick(ents.get(m.id)))}</b> <span class="sub">${esc(m.from.table)}#${m.from.seat}</span> → <b style="display:inline;color:var(--gold)">${esc(m.table)} · ${m.seat}</b></div>`).join('')}
     <div class="stack"><button class="btn gold wide" data-act="plan-go">Confirm — move everyone</button><div class="grid2"><button class="btn" data-act="plan" data-k="${p.why}" data-t="${esc(p.table)}">Draw again</button><button class="btn" data-act="plan-x">Cancel</button></div></div></div>`;
 }
+const waitList = () => S.data.entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
+function waitView() {
+  const W = waitList();
+  return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}</div>` : '';
+}
 function tablesView(act, live) {
   const d = S.data, cfg = d.config, open = cfg.tables.filter((t) => t.open);
   const map = new Map(open.map((t) => [t.name, new Map()]));
   for (const e of act) if (map.has(e.tbl)) map.get(e.tbl).set(e.seat, e);
   const top = live.filter((a) => a.level === 'act').slice(0, 1).map(alertCard).join('');
   const bal = S.balance;
-  return `${S.plan ? planView() : top}
+  return `${S.plan ? planView() : top}${waitView()}
     ${bal ? `<div class="alert act"><b>Tap the player on ${esc(bal.from)} who is big blind next</b><p>They move to ${esc(bal.to)} seat ${bal.seat}.</p><button class="btn wide" data-act="balance-x">Cancel</button></div>` : ''}
     <div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn ${S.multi ? 'red' : ''}" data-act="multi" style="flex:1">${S.multi ? `Same hand: ${S.picked.length} chosen` : 'Several out (same hand)'}</button>${S.multi ? '<button class="btn" data-act="multi-x">Cancel</button>' : ''}</div>
     ${S.multi && S.picked.length ? `<div class="grid2" style="margin-bottom:10px"><button class="btn red" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places</button><button class="btn red" data-act="bust-multi" data-tie="0">Out in tap order</button></div>` : ''}
@@ -147,7 +152,7 @@ function outView() {
 function playersView() {
   const q = S.q.trim().toLowerCase();
   const list = S.data.entries.filter((e) => e.status === 'active' && (!q || [e.name, e.nick, e.member_no].join(' ').toLowerCase().includes(q))).sort((a, b) => nick(a).localeCompare(nick(b)));
-  return `<input class="f" id="q" placeholder="Find a player" value="${esc(S.q)}" style="margin-bottom:10px">${list.map((e) => `<button class="srow" data-act="player" data-id="${e.id}" style="border:1px solid var(--line);border-radius:12px;margin-bottom:6px"><span class="p"><b>${esc(nick(e))}</b><small>${esc(e.name)} · ${esc(e.member_no || 'guest')}</small></span><b>${esc(e.tbl)} · ${e.seat}</b></button>`).join('')}`;
+  return `<input class="f" id="q" placeholder="Find a player" value="${esc(S.q)}" style="margin-bottom:10px">${waitView()}${list.map((e) => `<button class="srow" data-act="player" data-id="${e.id}" style="border:1px solid var(--line);border-radius:12px;margin-bottom:6px"><span class="p"><b>${esc(nick(e))}</b><small>${esc(e.name)} · ${esc(e.member_no || 'guest')}</small></span><b>${esc(e.tbl)} · ${e.seat}</b></button>`).join('')}`;
 }
 function sheetView() {
   const sh = S.sheet; if (!sh) return '';
