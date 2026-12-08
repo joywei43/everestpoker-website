@@ -44,7 +44,7 @@ async function load() {
 /* ---------- alerts: pop up once each ---------- */
 function alerts() {
   const d = S.data;
-  return C.floorAlerts({ cfg: d.config, status: d.tourney.status, remaining: d.summary.remaining, paid: d.summary.payouts.places, advice: d.advice, events: d.events }, C.clockAt(d.config.levels, d.clock, now()));
+  return C.floorAlerts({ cfg: d.config, status: d.tourney.status, remaining: d.summary.remaining, paid: d.summary.payouts.places, advice: d.advice, events: d.events, day: d.tourney.day, now: now() }, C.clockAt(d.config.levels, d.clock, now()));
 }
 let audio = null;
 function buzz(strong) {

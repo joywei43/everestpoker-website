@@ -321,7 +321,7 @@ export const DEFAULT_LEVELS = [
 
 export function defaultConfig() {
   return {
-    subtitle: '', startTime: '',
+    subtitle: '', startTime: '', minPlayers: 0,
     buyin: { contrib: 0, fee: 0, stack: 20000 },
     rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
@@ -372,6 +372,7 @@ export function cleanConfig(input) {
   const out = {
     subtitle: txt(c.subtitle, 120),
     startTime: (() => { try { return parseTime(c.startTime); } catch { return ''; } })(),
+    minPlayers: int(c.minPlayers, 0, 500),
     buyin: money(c.buyin, d.buyin),
     rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: txt(r.label, 20) || 'Rebuy', ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat },
     addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9) },
@@ -485,6 +486,14 @@ export function parseLevels(text) {
 export function floorAlerts(d, at) {
   const out = [], L = d.cfg.levels, it = L[at.idx], nx = L[at.idx + 1];
   if (d.status === 'finished' || d.status === 'cancelled') return out;
+  // The planned start time has come and nobody pressed Start (the clock never starts by itself).
+  const sc = d.status === 'setup' && d.now && !at.started ? schedule(d.cfg, d.day) : null;
+  if (sc && d.now >= sc.start) {
+    const n = d.remaining, min = d.cfg.minPlayers || 0;
+    out.push(n < min
+      ? { id: `start:${d.day}:${n}`, kind: 'start', level: 'act', title: `Start time ${manilaHM(sc.start)} · only ${n} of ${min} players`, text: `Not enough players to start. Wait for more, or the manager cancels and refunds everyone (Settings → Cancel).` }
+      : { id: `start:${d.day}`, kind: 'start', level: 'act', title: `Start time ${manilaHM(sc.start)} · ${n} players`, text: 'Press Start on the Clock to begin the tournament.' });
+  }
   for (const a of d.advice || []) {
     if (a.kind === 'balance') out.push({ id: `bal:${a.from}>${a.to}:${d.remaining}`, kind: 'balance', level: 'act', title: `Move a player ${a.from} → ${a.to}`, text: `${a.from} has ${a.diff} more players than ${a.to}. Move the player who is big blind next to ${a.to} seat ${a.seat}.`, data: a });
     if (a.kind === 'break') out.push({ id: `brk:${a.table}:${d.remaining}`, kind: 'break', level: 'act', title: `Break ${a.table}`, text: `Its ${a.players} players fit at the other tables. Draw their new seats.`, data: a });
@@ -602,6 +611,7 @@ function importSimple(sheets, cfg, out) {
       else if (k === 'day' || k === 'date') { const d = String(v).trim(); out.day = /^\d{5}(\.\d+)?$/.test(d) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+d) * 864e5).toISOString().slice(0, 10) : d.slice(0, 10).replace(/\//g, '-'); if (!/^\d{4}-\d{2}-\d{2}$/.test(out.day)) throw new Error(`Day "${v}": write it as YYYY-MM-DD.`); n++; }
       else if (k.startsWith('lateregistration')) { out.lateRaw = v; n++; }
       else if (k.startsWith('starttime') || k === 'start') { cfg.startTime = parseTime(v); n++; }
+      else if (k.startsWith('minimumplayers') || k.startsWith('minplayers')) { cfg.minPlayers = numOf(v) || 0; n++; }
       else if (k.startsWith('itm')) { const nv = numOf(v); if (nv > 0 && nv < 1) v = Math.round(nv * 100) + '%'; const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(v) || norm(x.id) === norm(v) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(v).trim()))); if (!t) throw new Error(`ITM "${v}": use 7%, 8%, 10%, 12% or 15%.`); cfg.itm.template = t.id; n++; }
       else if (k.startsWith('balance')) { cfg.balance.threshold = numOf(v); n++; }
       else if (k.startsWith('handforhand')) { cfg.h4hMinutes = numOf(v); n++; }

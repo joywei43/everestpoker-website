@@ -126,7 +126,8 @@ function clockBits(at) {
   const set = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { if (el.innerHTML !== v) el.innerHTML = v; });
   set('lv', esc(C.itemLabel(L, at.idx).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : !at.started && D.startTime ? ' · STARTS ' + esc(D.startTime) : ''));
   set('bl', it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}`);
-  set('ante', it.type === 'break' ? (it.chipRace ? `CHIP RACE · ${esc(it.chipRace)} CHIPS` : nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
+  const short = !at.started && D.minPlayers && D.stats.remaining < D.minPlayers;
+  set('ante', short ? `WAITING FOR PLAYERS · ${D.stats.remaining} / ${D.minPlayers}` : it.type === 'break' ? (it.chipRace ? `CHIP RACE · ${esc(it.chipRace)} CHIPS` : nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
   if (D.status === 'finished') {
     set('lv', 'FINISHED'); set('bl', D.winner ? 'WINNER' : ''); set('ante', ''); set('next', '—'); set('brk', '—'); set('reg', 'CLOSED'); set('avgbb', '');
     document.querySelectorAll('[data-k="time"]').forEach((el) => { const v = esc(D.winner || 'FINISHED'); if (el.innerHTML !== v) { el.innerHTML = v; el.style.fontSize = '16vh'; } });

@@ -266,8 +266,8 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.match((await buy(await mk(tm))).body.error, /opens on that day/);
   // Late reg 1 level of 1 minute, start 2 minutes ago → planned close passed.
   const hm = C.manilaHM(Date.now() - 2 * 60000 - 60000);
-  const late = await mk(today, { startTime: hm, lateRegIdx: 0, levels: [{ type: 'level', sb: 100, bb: 200, ante: 0, minutes: 1 }, { type: 'level', sb: 200, bb: 400, ante: 0, minutes: 20 }] });
-  rr = await buy(late); assert.match(rr.body.error, /planned to close at/);
+  const late = await mk(C.manilaDay(Date.now() - 180000), { startTime: hm, lateRegIdx: 0, levels: [{ type: 'level', sb: 100, bb: 200, ante: 0, minutes: 1 }, { type: 'level', sb: 200, bb: 400, ante: 0, minutes: 20 }] });
+  rr = await buy(late); assert.match(rr.body.error, /planned to close at|never started/);
   let lv = (await call(`/tournament/${late}`, 'GET', null, maria)).body; assert.equal(lv.summary.regOpen, false); assert.ok(lv.summary.regBlock);
   // Starting the clock lifts the time check (late reg then follows the clock).
   await call(`/tournament/${late}/clock`, 'POST', { action: 'start' }, maria);
@@ -277,6 +277,36 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   rr = await buy(ok); assert.equal(rr.status, 200, JSON.stringify(rr.body));
   assert.equal(C.parseTime('2:30 PM'), '14:30'); assert.equal(C.parseTime(0.5), '12:00'); assert.equal(C.parseTime('1400'), '14:00'); assert.throws(() => C.parseTime('25:00'));
   assert.equal((await call('/tournament', 'GET', null, maria)).body.tournaments.find((t) => t.id === ok).start, C.manilaHM(Date.now() - 60000));
+}
+// Minimum players: Start needs enough players or a supervisor; not enough → cancel and refund everyone.
+{
+  const today = C.manilaDay(Date.now());
+  const mid = (await call('/tournament/create', 'POST', { name: 'Min test', day: today, config: { ...C.defaultConfig(), minPlayers: 4, buyin: { contrib: 500, fee: 100, stack: 10000 } } }, maria)).body.id;
+  const mreg = (no, method = 'cash') => call(`/tournament/${mid}/register`, 'POST', { action: 'buyin', member_no: no, method }, maria);
+  for (const no of ['1', '2']) assert.equal((await mreg(no)).status, 200, 'buy-in before the start is fine');
+  assert.equal((await mreg('3', 'ticket')).status, 200);
+  let rr = await call(`/tournament/${mid}/clock`, 'POST', { action: 'start' }, maria);
+  assert.equal(rr.status, 409); assert.match(rr.body.error, /Only 3 of the minimum 4/);
+  assert.equal((await call(`/tournament/${mid}/clock`, 'POST', { action: 'start', approved_by: 'Nobody' }, maria)).status, 409, 'unknown approver');
+  // Refund all needs a supervisor and a reason.
+  assert.equal((await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'x' }, maria)).status, 403);
+  const before = cageEntries().filter((x) => x.tourney === mid && !x.voided).length;
+  assert.equal(before, 3, 'two cash buy-ins + the ticket (comp cost) in the cage');
+  rr = await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'Not enough players', approved_by: 'Joy' }, maria);
+  assert.equal(rr.status, 200, JSON.stringify(rr.body)); assert.equal(rr.body.refunds.length, 3); assert.equal(rr.body.refunds.filter((x) => x.method === 'ticket').length, 1);
+  assert.equal(cageEntries().filter((x) => x.tourney === mid && !x.voided).length, 0, 'cage records cancelled');
+  let mv2 = (await call(`/tournament/${mid}`, 'GET', null, maria)).body;
+  assert.equal(mv2.tourney.status, 'cancelled'); assert.equal(mv2.summary.entries, 0); assert.ok(mv2.entries.every((e) => e.status === 'void'));
+  // A supervisor can start short-handed; the log says so.
+  const m2 = (await call('/tournament/create', 'POST', { name: 'Min test 2', day: today, config: { ...C.defaultConfig(), minPlayers: 4 } }, maria)).body.id;
+  await call(`/tournament/${m2}/register`, 'POST', { action: 'buyin', member_no: '1', method: 'cash' }, maria);
+  rr = await call(`/tournament/${m2}/clock`, 'POST', { action: 'start', approved_by: 'Joy' }, maria); assert.equal(rr.status, 200, JSON.stringify(rr.body));
+  mv2 = (await call(`/tournament/${m2}`, 'GET', null, maria)).body;
+  assert.ok(mv2.events.some((e) => /Clock started with 1 players \(minimum 4\) · approved by Joy/.test(e.detail)));
+  assert.match((await call(`/tournament/${m2}/refundall`, 'POST', { reason: 'x', approved_by: 'Joy' }, maria)).body.error, /has started/);
+  // Floor alert at the start time.
+  const al = C.floorAlerts({ cfg: { ...C.defaultConfig(), startTime: '14:00', minPlayers: 8 }, status: 'setup', remaining: 5, paid: 1, day: '2026-12-09', now: Date.UTC(2026, 11, 9, 6, 5) }, C.clockAt(C.DEFAULT_LEVELS, {}, 0));
+  assert.match(al[0].title, /Start time 14:00 · only 5 of 8 players/);
 }
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {

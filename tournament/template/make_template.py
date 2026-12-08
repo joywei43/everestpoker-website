@@ -105,6 +105,7 @@ if __name__ == '__main__':
     build(os.path.join(ROOT, 'everest-tournament-template.xlsx'),
           info=[('Tournament name', 'Christmas Series Freeroll 10K', 'Shown on the TV.'), ('Day', '2026-12-08', 'YYYY-MM-DD'),
                 ('Start time', '14:00', 'Manila time, e.g. 14:00 or 2:00 PM. Before the clock starts, the Cage sells only on this day and until late registration should close.'),
+                ('Minimum players', 8, 'The tournament starts only with this many players (0 = no minimum). Players can buy in before the start.'),
                 ('Late registration until', 'Break 1', 'e.g. Level 8, Break 1, or None'), ('ITM', '10%', '7% / 8% / 10% / 12% (round up) · 15% (round down)'),
                 ('Balance tables when they differ by', 2, 'players'), ('Hand-for-hand minutes per hand', 2, 'minutes taken off the clock per hand')],
           entries=[('Buy-in', 0, 0, 0, None, 5000), ('Re-Entry', 300, 50, 0, 0, 10000), ('Add-on', 300, 0, None, 1, 20000)],

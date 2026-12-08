@@ -513,7 +513,7 @@ async function publicView(env, idParam, now) {
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
-    subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
+    subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, minPlayers: s.cfg.minPlayers, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
     levels: s.cfg.levels, clock: s.clock, lateRegIdx: s.cfg.lateRegIdx, regClosed: s.cfg.regClosed,
     rebuyLabel: s.cfg.rebuy.label, rebuyOn: s.cfg.rebuy.enabled, addonOn: s.cfg.addon.enabled,
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
@@ -709,11 +709,22 @@ async function route(req, env, path, now, reply, user, role) {
     return reply(res);
   }
   if (act === 'clock') {
+    const approvers = b.action === 'start' && b.approved_by ? await approversOf(env) : [];
     return reply(await mutate(env, id, now, user, async (s) => {
       if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
+      // Minimum players: the tournament only starts when enough have bought in (or a supervisor starts it anyway).
+      let short = '';
+      if (b.action === 'start' && s.t.status === 'setup' && s.cfg.minPlayers) {
+        const n = summarize(s, now * 1000).remaining;
+        if (n < s.cfg.minPlayers) {
+          const by = okApprover(approvers, b.approved_by);
+          if (!by) throw Object.assign(err(`Only ${n} of the minimum ${s.cfg.minPlayers} players. Wait for more players, or a supervisor starts it anyway.`, 409), { short: true });
+          short = ` with ${n} players (minimum ${s.cfg.minPlayers}) · approved by ${by}`;
+        }
+      }
       const c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg);
       const stmts = [env.DB.prepare('UPDATE tourneys SET clock=? WHERE id=?').bind(JSON.stringify(c), id)];
-      if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started'));
+      if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started' + short));
       if (b.action === 'hand') stmts.push(event(env, id, now, user, 'clock', `Hand-for-hand: hand finished · −${s.cfg.h4hMinutes} min · ${C.itemLabel(s.cfg.levels, c.idx)} ${C.mmss(c.remaining)} left`));
       if (['next', 'prev', 'goto', 'restart'].includes(b.action)) stmts.push(event(env, id, now, user, 'clock', `${C.itemLabel(s.cfg.levels, c.idx)} (${C.blindsText(s.cfg.levels[c.idx])})`));
       return { stmts, result: { ok: true, clock: c } };
@@ -734,6 +745,30 @@ async function route(req, env, path, now, reply, user, role) {
       stmts.push(event(env, id, now, user, 'setup', 'Tournament reopened'));
       return { stmts };
     }));
+  }
+  // Not enough players: before the clock starts a supervisor cancels the tournament and every buy-in is refunded
+  // (each money record and its cage record are cancelled; tickets go back to the players).
+  if (act === 'refundall') {
+    const by = okApprover(await approversOf(env), b.approved_by), reason = str(b.reason, 200);
+    if (!by) throw err('Choose the supervisor who approved cancelling the tournament.', 403);
+    if (!reason) throw err('Write the reason (e.g. not enough players).');
+    let refunds = [];
+    await mutate(env, id, now, user, async (s) => {
+      if (s.t.status !== 'setup' || s.clock.startedAt) throw err('The tournament has started: it cannot be cancelled with refunds. Finish it instead.');
+      const live = s.tx.filter((x) => !x.voided);
+      if (live.some((x) => x.kind === 'payout' || x.kind === 'bounty')) throw err('Prizes were paid: cancel them first.');
+      const ents = new Map(s.entries.map((e) => [e.id, e]));
+      refunds = live.map((x) => { const e = ents.get(x.entry_id) || {}; return { who: e.nick || e.name || 'Guest', member_no: e.member_no || '', kind: x.kind, method: x.method, amount: x.amount, ticket_value: x.ticket_value }; });
+      const stmts = [];
+      for (const x of live) stmts.push(env.DB.prepare('UPDATE tourney_tx SET voided=1,void_reason=? WHERE id=?').bind('Tournament cancelled: ' + reason, x.id), ...cageVoidStmts(env, now, user, x.cage_id, `Tournament ${s.t.name} cancelled (${reason}) · refunded · approved by ${by}`));
+      stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='void' WHERE tourney_id=? AND status IN ('active','waiting')").bind(id));
+      stmts.push(env.DB.prepare("UPDATE tourneys SET status='cancelled' WHERE id=?").bind(id));
+      const total = live.reduce((a, x) => a + x.amount, 0);
+      stmts.push(event(env, id, now, user, 'setup', `Tournament cancelled · ${reason} · ${live.length} refund${live.length === 1 ? '' : 's'} (${C.peso(total)}) · approved by ${by}`));
+      stmts.push(auditStmt(env, now, user || 'staff', 'tournament.cancel', `${s.t.name} cancelled with refunds: ${live.length} records, ${C.peso(total)} · ${reason} · approved by ${by}`));
+      return { stmts };
+    });
+    return reply({ ok: true, refunds });
   }
   if (act === 'cancel' || act === 'delete') {
     return reply(await mutate(env, id, now, user, async (s) => {
