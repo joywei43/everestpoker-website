@@ -129,4 +129,11 @@ const tp = { ...up, extraTables: [{ name: 'Tournament 1', start: '13:00', end: '
 assert.deepEqual(extraRuns(tp).map((r) => [r.from, r.to]), [[180, 540], [270, 540]]); assert.equal(extraHours(tp), 10.5);
 assert.deepEqual(extraRuns({ extraTables: [{ start: '22:00', end: '02:00' }] }).map((r) => [r.from, r.to]), [[720, 960]], 'past midnight');
 
+// A table split into two runs (closed and reopened) counts as one table.
+const split = usage(up, uctx, [{ table: 'T1', from: 600, to: 700 }, { table: 'T1', from: 700, to: 960 }]);
+assert.equal(split.need[700], 1); assert.equal(split.tableMin, 360);
+
+// A code that fixes the role: Wilmer (main job dealer) on AF works as Floor.
+assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, P('Wilmer'), 'AF', [{ id: 'AF', start: '13:00', end: '21:00', open: true, role: 'floor' }]).shifts[0].assign, { floor: ['Wilmer'] });
+
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
