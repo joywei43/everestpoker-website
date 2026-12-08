@@ -11,8 +11,13 @@ const keys = (r) => r.events.map((e) => e.key);
 
 assert.equal(tablesFor(0, [9, 9]), 0); assert.equal(tablesFor(9, [9, 9, 9]), 1); assert.equal(tablesFor(10, [9, 9, 9]), 2); assert.equal(tablesFor(19, [9, 9, 9]), 3); assert.equal(tablesFor(28, [9, 9, 9, 9]), 4);
 
-// ① 30 minutes before, once; not when first seen only 10 minutes before.
-let r = tourneyStep(null, base, start - 31 * MIN); assert.deepEqual(keys(r), []);
+// ⓪ 2 hours before, once; ① 30 minutes before, once; not when first seen only 10 minutes before.
+let r = tourneyStep(null, base, start - 121 * MIN); assert.deepEqual(keys(r), []);
+r = tourneyStep(r.state, base, start - 120 * MIN); assert.deepEqual(keys(r), ['t120']);
+assert.match(r.events[0].text, /^📣 Tournament today! Daily 1K starts in 2 hours \(13:00\)\.\n💰 Guaranteed Prize Pool: ₱50,000\n💵 Buy-in: ₱1,200 \(incl\. fee\)\n🎯 Starting Stack: 20,000/);
+r = tourneyStep(r.state, base, start - 119 * MIN); assert.deepEqual(keys(r), []);
+assert.deepEqual(keys(tourneyStep(null, base, start - 90 * MIN)), [], 'too late for the 2-hour notice');
+r = tourneyStep(r.state, base, start - 31 * MIN); assert.deepEqual(keys(r), []);
 r = tourneyStep(r.state, base, start - 30 * MIN); assert.deepEqual(keys(r), ['t30']);
 assert.match(r.events[0].text, /Starting in 30 minutes!\nToday's Daily 1K kicks off at 13:00\.\n💰 Guaranteed Prize Pool: ₱50,000\n💵 Buy-in: ₱1,200 \(incl\. fee\)/);
 r = tourneyStep(r.state, base, start - 29 * MIN); assert.deepEqual(keys(r), []);
@@ -110,4 +115,4 @@ sql.exec("UPDATE bot_settings SET value='0' WHERE key='enabled'"); sent.length =
 view = { ...base, ...run, seated: 20, remaining: 20 };
 await tick(start + 20 * MIN); assert.equal(sent.length, 0);
 Date.now = realNow;
-console.log('PASS telegram tournament notices: 30-min notice, start + TV picture (text fallback), new tables / full, every 2 levels, last call, no repeats');
+console.log('PASS telegram tournament notices: 2-hour and 30-min notices, start + TV picture (text fallback), new tables / full, every 2 levels, last call, no repeats');
