@@ -8,7 +8,7 @@ import { handleCage } from './cage.mjs';
 import { handleStaffing } from './staffing.mjs';
 import { handlePpmLink, isPpmLinkPath } from './ppmlink.mjs';
 import { auditStmt, ppmChanges, handleAudit } from './audit.mjs';
-import { handleTournament, handleTournamentPublic, isTournamentPath } from './tournament.mjs';
+import { handleTournament, handleTournamentPublic, handleTournamentNotify, isTournamentPath } from './tournament.mjs';
 import { handlePromo, isPromoPath } from './promo.mjs';
 const enc = new TextEncoder();
 // Master accounts are fixed in wrangler.toml (MASTER_USERS) so nobody can grant themselves master from the console.
@@ -66,6 +66,8 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
  if(path==='/lineup'&&req.method==='GET')return handleLineupPublic(req,env,now);
  // Tournament TV screen: no sign-in, nicknames only.
  if(path==='/tournament/public'&&req.method==='GET')return handleTournamentPublic(req,env,now,reply);
+ // Telegram bot: today's tournaments (times, seats, levels; no player names).
+ if(path==='/tournament/notify'&&req.method==='GET')return handleTournamentNotify(req,env,now,reply);
  if(path.startsWith('/member/')){
   if(Number(req.headers.get('content-length'))>5000)return reply({error:'Too large'},413);
   return handleMemberApp(req,env,path,now,reply,await digest('member:'+(req.headers.get('CF-Connecting-IP')||'unknown')));

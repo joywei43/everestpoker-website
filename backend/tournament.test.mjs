@@ -383,4 +383,21 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.equal(r3.body.id, empty); assert.equal((await call(`/tournament/${empty}`, 'GET', null, maria)).body.tourney.name, 'Freeroll 12/9');
   assert.equal((await call('/tournament/paper', 'POST', { tourney_id: id, players: [{ member_no: '1' }] }, boss)).status, 409);
 }
+// Telegram notices: public, today's tournaments only, numbers and times but no player names.
+{
+  const n = await call('/tournament/notify');
+  assert.equal(n.status, 200);
+  assert.ok(Array.isArray(n.body.tournaments));
+  const raw = JSON.stringify(n.body);
+  assert.ok(!/First\d|Last\d|Nick\d|EV-0/.test(raw), 'no names or member numbers');
+  for (const t of n.body.tournaments) {
+    assert.ok(['setup', 'running'].includes(t.status));
+    for (const k of ['seated', 'totalSeats', 'levelNo', 'idx', 'lateRegIdx', 'buyin', 'stack', 'guarantee']) assert.equal(typeof t[k], 'number', k);
+    assert.equal(t.totalSeats, t.tableSeats.reduce((a, x) => a + x, 0));
+  }
+  const nid = (await call('/tournament/create', 'POST', { name: 'Notify Test', day: C.manilaDay(Date.now()), config: { ...cfg, startTime: '23:59', lateRegIdx: 8, levels: C.DEFAULT_LEVELS } }, maria)).body.id;
+  const t = (await call('/tournament/notify')).body.tournaments.find((x) => x.id === nid);
+  assert.equal(t.started, false); assert.equal(t.seated, 0); assert.equal(t.totalSeats, 12); assert.equal(t.buyin, 1000); assert.equal(t.stack, 20000); assert.equal(t.guarantee, 10000);
+  assert.equal(t.lateRegLabel, 'Break 1'); assert.equal(t.levelNo, 1); assert.ok(t.startAt > 0 && t.regEndsAt > t.startAt);
+}
 console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history, paper sheet');
