@@ -59,14 +59,17 @@ function parseRoute() {
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+// The Cage only offers tournaments it can sell into: running ones, and today's that have not started yet (earliest start first).
+const cageList = () => (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || (t.status === 'setup' && t.day === S.list.today))
+  .sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1) || (a.start || '99').localeCompare(b.start || '99') || a.id - b.id);
 async function embedRoute() {
   await loadList().catch(() => {});
-  const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+  const live = cageList();
   let id = Number(localStorage.getItem('cage-tourney')) || 0;
   if (!live.some((t) => t.id === id)) id = live[0] ? live[0].id : 0;
   S.route = { page: 't', id, view: 'cage' };
   if (!id) { S.tid = null; S.data = null; render(); return; }
-  if (S.tid !== id) { S.tid = id; S.data = null; S.sel = null; S.ticket = null; }
+  if (S.tid !== id) { S.tid = id; S.data = null; S.sel = null; S.ticket = null; S.refunds = null; S.startShort = false; }
   render(); loadT().catch((e) => toast(e.message, true));
 }
 let lastHash = location.hash;
@@ -79,7 +82,7 @@ async function route() {
   lastHash = location.hash;
   S.route = parseRoute(); S.tile = null; S.plan = null; S.moveTo = null; S.picked = []; S.multi = false; S.payEdit = null; S.deal = null; S.voidId = null; S.payFor = null;
   if (S.route.page === 't') {
-    if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; }
+    if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; S.refunds = null; S.startShort = false; }
     if (S.route.view !== 'settings') { S.draft = null; S.importNote = ''; }
     render(); loadT().catch((e) => toast(e.message, true));
   } else {
@@ -108,12 +111,12 @@ function render() {
   const tabs = [['clock', 'Clock'], ['cage', 'Cage · Register'], ['tables', 'Tables'], ['players', 'Players'], ['payouts', 'Payouts'], ['settings', 'Settings'], ['report', 'Report'], ['log', 'Log']];
   const st = d && d.tourney.status;
   if (EMBED) {
-    const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+    const live = cageList();
     root.innerHTML = `<div class="row" style="padding:10px 18px;border-bottom:1px solid var(--line);background:#0d1b2e"><b class="cond" style="font-size:20px;color:var(--gold)">TOURNAMENT</b>
-      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)}</option>`).join('')}</select>` : ''}
+      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${t.start ? esc(t.start) + ' · ' : ''}${esc(t.name)}${t.status === 'running' ? ' · running' : ''}</option>`).join('')}</select>` : ''}
       ${d ? statusPill(st) : ''}<span class="sub">Buy-in · Rebuy · Add-on · Prizes · Bounties — tap the member card</span>
       <a href="/tournament/${S.tid ? '#/t/' + S.tid + '/clock' : ''}" target="_blank" rel="noopener" style="margin-left:auto"><button>Tournament Director ↗</button></a></div>
-      <main id="view">${!S.tid ? '<div class="note warn">No tournament is open today. Create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
+      <main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
     tick(); return;
   }
   root.innerHTML = `<header class="top"><a href="#/" class="brand" style="text-decoration:none">EVEREST<small>TOURNAMENT DIRECTOR</small></a>
@@ -159,7 +162,7 @@ function lobbyView() {
   return `<div class="split"><div>
     <h2>Tournaments</h2>
     <div class="card" style="padding:0"><table><tr><th>Day</th><th>Tournament</th><th>Status</th><th class="r">Entries</th><th class="r">Left</th><th class="r">Prize pool</th><th></th></tr>
-    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${statusPill(t.status)}</td>
+    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${t.status === 'setup' && t.day < L.today ? '<span class="pill out">Past · never started</span>' : statusPill(t.status)}${t.start && t.status === 'setup' ? ` <span class="sub">${esc(t.start)}</span>` : ''}</td>
       <td class="r num">${t.entries}</td><td class="r num">${t.status === 'finished' ? '—' : t.remaining}</td><td class="r num">${C.peso(t.pool)}</td><td class="r"><a href="#/t/${t.id}/clock"><button>Open</button></a></td></tr>`).join('') || '<tr><td colspan="7" class="sub">No tournaments yet.</td></tr>'}
     </table></div></div>
     <div><h2>New tournament</h2><form class="card" id="newf">
@@ -196,13 +199,47 @@ const levels = () => S.data.config.levels;
 const clockNow = () => C.clockAt(levels(), S.data.clock, now());
 function regInfo(at) {
   const cfg = S.data.config, fin = S.data.tourney.status === 'finished';
-  const open = !fin && C.regOpen(cfg.levels, cfg, at);
-  return { open, left: open ? C.lateRegLeft(cfg.levels, cfg, at) : 0 };
+  const block = S.data.tourney.status === 'setup' ? C.regBlock(cfg, S.data.tourney.day, at, now()) : '';
+  const open = !fin && !block && C.regOpen(cfg.levels, cfg, at);
+  return { open, block, left: open ? C.lateRegLeft(cfg.levels, cfg, at) : 0 };
+}
+// ' · starts 14:00 · late reg until ~16:15' from the start time and the structure (before the clock runs).
+function schedText() {
+  const sc = C.schedule(S.data.config, S.data.tourney.day);
+  const min = S.data.config.minPlayers, n = S.data.summary.remaining;
+  return (sc ? ` · starts <b>${C.manilaHM(sc.start)}</b> · late registration until about <b>${C.manilaHM(sc.regEnd)}</b>` : '') + (min ? ` · <b>${n} / ${min}</b> players to start` : '');
+}
+// Not enough players (or any reason) before the start: cancel the tournament and refund every buy-in.
+function refundBox() {
+  const d = S.data;
+  if (S.refunds || d.tourney.status === 'cancelled') return refundList();
+  const live = d.tx.filter((x) => !x.voided && x.kind !== 'payout' && x.kind !== 'bounty');
+  if (d.tourney.status !== 'setup' || d.clock.startedAt || !live.length) return '';
+  const total = live.reduce((a, x) => a + x.amount, 0);
+  return `<div class="card" style="border-color:var(--bad,#c2372f)"><b>Cancel and refund everyone</b> <span class="sub">${live.length} buy-in${live.length === 1 ? '' : 's'} · ${C.peso(total)} to give back${live.some((x) => x.method === 'ticket') ? ' · tickets go back to the players' : ''}. The cage records are cancelled.</span>
+    <div class="row" style="margin-top:8px"><input id="rfreason" placeholder="Reason (e.g. not enough players)" value="${d.config.minPlayers && d.summary.remaining < d.config.minPlayers ? `Not enough players (${d.summary.remaining} of ${d.config.minPlayers})` : ''}" style="flex:1;min-width:200px"><select id="rfappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option>${esc(a)}</option>`).join('')}</select><button class="bad" data-act="refundall">Cancel tournament · refund all</button></div></div>`;
+}
+// The refund list comes back from the money records cancelled with the tournament (also after a reload).
+const cancelRefunds = () => { const d = S.data, ents = new Map(d.entries.map((e) => [e.id, e])); return d.tx.filter((x) => x.voided && /^Tournament cancelled/.test(x.void_reason || '')).map((x) => { const e = ents.get(x.entry_id) || {}; return { who: e.nick || e.name || 'Guest', member_no: e.member_no || '', kind: x.kind, method: x.method, amount: x.amount, ticket_value: x.ticket_value }; }); };
+function refundList() {
+  const R = S.refunds || cancelRefunds();
+  if (!R.length) return '';
+  return `<div class="card" style="border-color:var(--gold)"><b style="color:var(--gold)">Tournament cancelled — give back:</b><table style="margin-top:6px"><tr><th>Player</th><th>Member</th><th>What</th><th class="r">Refund</th></tr>
+    ${R.map((x) => `<tr><td><b>${esc(x.who)}</b></td><td>${esc(x.member_no || 'guest')}</td><td>${esc(x.kind)}</td><td class="r num">${x.method === 'ticket' ? `ticket (${C.peso(x.ticket_value)})` : x.amount ? `${C.peso(x.amount)} ${x.method === 'chips' ? 'in chips' : 'cash'}` : 'free'}</td></tr>`).join('')}
+    <tr><td colspan="3"><b>Total</b></td><td class="r num"><b>${C.peso(R.reduce((a, x) => a + x.amount, 0))}</b></td></tr></table></div>`;
+}
+function startBox() {
+  const d = S.data, min = d.config.minPlayers || 0, n = d.summary.remaining;
+  if (d.tourney.status === 'cancelled') return refundList();
+  if (d.tourney.status !== 'setup' || d.clock.startedAt) return '';
+  if (!min && !S.startShort) return '';
+  return `<div class="note ${n >= min ? 'ok' : 'warn'}"><b>${n} of ${min} players</b> needed to start. ${n >= min ? 'Enough players — press Start when it is time.' : 'Players can still buy in. Not enough by the start time: a supervisor starts it anyway, or cancel and refund (Settings → Cancel / Delete).'}
+    ${S.startShort ? `<div class="row" style="margin-top:8px"><select id="stappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option>${esc(a)}</option>`).join('')}</select><button class="gold" data-act="start-anyway">Start with ${n} players</button><button data-act="start-x">Cancel</button></div>` : ''}</div>`;
 }
 function stats() {
   const s = S.data.summary, cfg = S.data.config;
   return `<div class="grid g4">
-    <div class="stat"><span>Players left</span><b>${s.remaining}</b></div>
+    <div class="stat"><span>Players left</span><b>${s.remaining}</b>${s.waiting ? `<span class="sub" style="color:var(--gold)">${s.waiting} on the waiting list</span>` : ''}</div>
     <div class="stat"><span>Entries</span><b>${s.entries}</b><div class="sub">${s.buyins} buy-ins · ${s.rebuys} ${esc(plural(cfg.rebuy.label.toLowerCase()))}${cfg.addon.enabled ? ` · ${s.addons} add-ons` : ''}</div></div>
     <div class="stat"><span>Chips in play</span><b>${C.fmt(s.chips)}</b><div class="sub">Average ${C.fmt(s.avg)}${s.avg && clockNow() && levels()[clockNow().idx] && levels()[clockNow().idx].bb ? ' · ' + Math.round(s.avg / levels()[clockNow().idx].bb) + ' BB' : ''}</div></div>
     <div class="stat"><span>Prize pool</span><b style="color:var(--gold)">${C.peso(s.pool)}</b><div class="sub">${s.service || s.leaderboard ? `After ${[s.service ? cfg.prize.servicePct + '% service' : '', s.leaderboard ? cfg.prize.leaderboardPct + '% leaderboard' : ''].filter(Boolean).join(' + ')} · ` : ''}${s.overlay > 0 ? 'Overlay ' + C.peso(s.overlay) : s.overlay < 0 ? 'Kept ' + C.peso(-s.overlay) : 'From players'} · reg. fees ${C.peso(s.fees)}</div></div>
@@ -213,7 +250,7 @@ function clockView() {
   const d = S.data, cfg = d.config, L = cfg.levels;
   const fin = ['finished', 'cancelled'].includes(d.tourney.status);
   const opts = L.map((l, i) => `<option value="${i}">${esc(C.itemLabel(L, i))} · ${esc(C.blindsText(l))} · ${l.minutes} min</option>`).join('');
-  return `${adviceBox()}${infoAlerts()}
+  return `${adviceBox()}${infoAlerts()}${startBox()}
   <div class="split"><div>
     <div class="clock"><div class="lv" data-clk="label"></div><div class="bl" data-clk="blinds"></div><div class="tm" data-clk="time"></div><div class="nx">Next: <b data-clk="next"></b></div>
       <div class="row" style="justify-content:center;gap:28px;margin-top:10px"><span class="sub">Next break <b data-clk="brk"></b></span><span class="sub">Late reg <b data-clk="reg"></b></span></div></div>
@@ -241,11 +278,23 @@ function clockView() {
 const evRow = (e) => `<div class="row" style="padding:4px 0;border-bottom:1px solid var(--line);flex-wrap:nowrap"><span class="sub num" style="min-width:44px">${tm(e.at)}</span><span>${esc(e.detail)}</span><span class="sub" style="margin-left:auto">${esc(e.actor)}</span></div>`;
 function dealBox() {
   if (!S.deal) return '';
-  const act = S.data.entries.filter((e) => e.status === 'active');
+  const act = S.data.entries.filter((e) => e.status === 'active' || e.status === 'waiting');
   const order = S.deal.filter((id) => act.some((e) => e.id === id));
   return `<div class="card" style="margin-top:12px;border-color:var(--gold)"><b>Finish with a deal</b><div class="sub">Put the ${order.length} remaining players in finishing order (winner first). Then pay each one at the Payouts tab — a deal amount different from the list needs a reason.</div>
     ${order.map((id, i) => { const e = act.find((x) => x.id === id); return `<div class="row" style="padding:5px 0"><b style="width:40px">${C.ordinal(i + 1)}</b><span style="flex:1">${esc(nick(e))} <span class="sub">${esc(e.member_no)}</span></span><button data-act="deal-up" data-i="${i}" ${i ? '' : 'disabled'}>↑</button><button data-act="deal-down" data-i="${i}" ${i < order.length - 1 ? '' : 'disabled'}>↓</button></div>`; }).join('')}
     <div class="row" style="margin-top:8px"><button class="gold" data-act="deal-go">Finish in this order</button><button data-act="deal-cancel">Cancel</button></div></div>`;
+}
+
+/* ---------------- waiting list ---------------- */
+// Players who bought in while every seat was taken, in the order they paid; the next free seat is theirs.
+const waitList = () => S.data.entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
+const seatsLeft = () => S.data.config.tables.filter((t) => t.open).reduce((a, t) => a + t.seats, 0) - S.data.entries.filter((e) => e.status === 'active').length;
+const waitNo = (e) => waitList().findIndex((x) => x.id === e.id) + 1;
+function waitBox() {
+  const W = waitList();
+  if (!W.length) return '';
+  return `<div class="card" style="margin-bottom:12px;border-color:var(--gold)"><b style="color:var(--gold)">Waiting list · ${W.length}</b> <span class="sub">All seats are taken. The next free seat (a bust, or a table opened in Settings) goes to #1 automatically.</span>
+    <table style="margin-top:6px"><tr><th>#</th><th>Player</th><th>Member</th><th>Bought in</th></tr>${W.map((e, i) => `<tr><td><b>${i + 1}</b></td><td><b>${esc(nick(e))}</b> <span class="sub">${esc(e.name)}</span></td><td>${esc(e.member_no || 'guest')}</td><td class="sub num">${tm(e.created_at)}</td></tr>`).join('')}</table></div>`;
 }
 
 /* ---------------- floor advice ---------------- */
@@ -274,23 +323,24 @@ function cageView() {
   const bty = cfg.bounty ? cfg.bounty.amount : 0;
   const price = (p) => p.contrib + p.fee + (p === cfg.addon ? 0 : bty);
   const pay = d.entries.filter((e) => e.place && !e.paid_at && (e.due > 0 || e.due_note) && e.status !== 'void').sort((a, b) => a.place - b.place);
-  let mine = [], activeE = null, rebuysUsed = 0;
-  if (m) { mine = d.entries.filter((e) => e.status !== 'void' && (m.member_no ? e.member_no === m.member_no : e.id === m.entry_id)); activeE = mine.find((e) => e.status === 'active'); rebuysUsed = mine.reduce((a, e) => a + e.rebuys, 0); }
-  const can = { buyin: m && !mine.length && reg.open, rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && cfg.addon.enabled && activeE && activeE.addons < cfg.addon.max };
+  let mine = [], activeE = null, waitE = null, rebuysUsed = 0;
+  if (m) { mine = d.entries.filter((e) => e.status !== 'void' && (m.member_no ? e.member_no === m.member_no : e.id === m.entry_id)); activeE = mine.find((e) => e.status === 'active'); waitE = mine.find((e) => e.status === 'waiting'); rebuysUsed = mine.reduce((a, e) => a + e.rebuys, 0); }
+  const can = { buyin: m && !mine.length && reg.open, rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && !waitE && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && cfg.addon.enabled && activeE && activeE.addons < cfg.addon.max };
   const promo = S.method === 'ticket' ? '' : S.promo;
   const bPart = (p) => (p === cfg.addon ? 0 : bty);
   const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
   const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`;
   return `<div class="split"><div>
-    <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : ''}` : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
+    <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
     ${S.ticket ? ticketBox() : ''}
+    ${reg.open && seatsLeft() === 0 ? `<div class="note warn">All seats are taken${waitList().length ? ` · ${waitList().length} on the waiting list` : ''}. A new buy-in goes on the waiting list and is seated when a player busts or a table is opened.</div>` : ''}
     <div class="tap"><div style="flex:1;min-width:240px"><b>Tap the member card</b> on the reader, or type a member number / name.<div class="sub">Guests without a card: use the guest box below.</div></div>
       <div style="flex:1;min-width:240px;position:relative"><input id="mq" placeholder="Member number or name" autocomplete="off" value="${esc(S.q)}"><div class="sugg" id="msugg">${S.search.map((x, i) => `<button data-act="pick" data-i="${i}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.nationality || '')}</span></button>`).join('')}</div></div></div>
     ${S.selErr ? `<div class="note bad">${esc(S.selErr)}</div>` : ''}
     ${m ? `<div class="mcard" style="margin-top:12px">${m.member_no ? `<div class="photo" id="mphoto">${esc((m.nickname || m.name || '?').slice(0, 2).toUpperCase())}</div>` : ''}<div style="flex:1">
       <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : '· guest'} ${m.nationality ? '· ' + esc(m.nationality) : ''} ${m.card_uid ? '<span class="pill run">card ✓</span>' : m.member_no ? '<span class="pill setup">typed, no card</span>' : ''}</div>
-      <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
+      <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : waitE ? ` · <b style="color:var(--gold)">waiting list #${waitNo(waitE)}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo ? `<div class="row" style="margin-top:6px">${S.promo === 'special' ? `<input id="pprice" type="number" placeholder="Price ₱" value="${esc(S.pprice)}" style="width:120px">` : ''}<input id="preason" placeholder="Reason (printed on the receipt)" value="${esc(S.preason)}" style="flex:1;min-width:160px"><select id="pappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option ${S.pappr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>` : ''}` : ''}
@@ -306,13 +356,13 @@ function cageView() {
     ${stats()}
     <h2 style="margin-top:18px">Money records</h2><div class="card" style="padding:0;max-height:620px;overflow:auto"><table><tr><th>Time</th><th>What</th><th>Player</th><th class="r">₱</th><th></th></tr>
       ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}</span>` : ''}${x.kind === 'payout' || x.kind === 'bounty' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' || x.kind === 'bounty' ? '−' : ''}${C.fmt(x.amount)}</td>
-        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && e.status === 'active' ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
+        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && (e.status === 'active' || e.status === 'waiting') ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
   </div></div>`;
 }
 function ticketBox() {
   const t = S.ticket;
   return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)} · ${esc(t.who)} · ${C.peso(t.amount)} ${esc(t.method)}</div>
-    ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
+    ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : t.waiting ? `<div class="big" style="color:var(--gold)">WAITING LIST #${t.waiting}</div><div class="sub">All seats are taken. The player waits near the tables; the Floor calls them when a seat opens.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
     <div class="row" style="justify-content:center;margin-top:8px">${printMode() === 'off' ? '' : '<button data-act="print">Print again</button>'}<button data-act="ticket-close">OK</button></div></div>`;
 }
 // Bounties waiting to be collected, one line per player who knocked others out.
@@ -372,13 +422,13 @@ function tablesView() {
     return `<div class="oval-wrap"><div class="oval"><div class="felt"><div class="cond" style="font-size:34px;font-weight:700">${esc(t.name)}</div><div class="sub">${map.get(t.name).size} / ${N} players</div><div class="dealer">DEALER</div></div>
       ${Array.from({ length: N }, (_, i) => { const ang = (-90 + (i + 1) * 360 / (N + 1)) * Math.PI / 180; return `<div class="opos" style="left:${50 + 47 * Math.cos(ang)}%;top:${50 + 44 * Math.sin(ang)}%">${seat(t, i + 1, true)}</div>`; }).join('')}</div></div>`;
   };
-  return `${adviceBox()}${infoAlerts()}
+  return `${adviceBox()}${infoAlerts()}${waitBox()}
     <div class="row" style="margin-bottom:12px"><label class="chk" style="margin:0"><input type="checkbox" data-act="multi" ${S.multi ? 'checked' : ''}> Several out in the same hand</label>
       ${S.multi ? `<span class="sub">Click each player who is out (${S.picked.length} chosen)</span><button class="bad" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places (same hand)</button><button class="bad" data-act="bust-multi" data-tie="0" ${S.picked.length ? '' : 'disabled'}>Out in the order clicked</button>` : '<span class="sub">Click a player to bust or move. Drag a player onto a seat or a table name to move (onto a taken seat = swap).</span>'}
-      ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing · ${open.length} tables open</span></div>
+      ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing${waitList().length ? ` · <b style="color:var(--gold)">${waitList().length} waiting</b>` : ''} · ${open.length} tables open</span></div>
     <div class="ppm"><aside class="tlist">${open.map((t) => { const n = map.get(t.name).size, src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
         return `<button class="titem ${t.name === S.selTable ? 'on' : ''} ${src ? 'src' : ''} ${dst ? 'dst' : ''}" data-act="seltable" data-t="${esc(t.name)}" data-drop-t="${esc(t.name)}"><b>${esc(t.name)}</b><span class="num">${n} / ${t.seats}</span><div class="bar"><i style="width:${Math.round(n / t.seats * 100)}%"></i></div></button>`; }).join('')}
-      <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. The last open table breaks first.</div></aside>
+      <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. New players fill the first table first; the last open table breaks first.</div></aside>
       <section>${sel ? oval(sel) : '<div class="sub">No open table.</div>'}</section></div>
     <h2 style="margin-top:22px">All tables</h2>
     <div class="tables">${open.map((t) => { const src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
@@ -389,7 +439,7 @@ function tablesView() {
     ${tileSheet()}`;
 }
 // Floor alerts that are not table moves (chip race, add-on break, late reg, bubble, ITM).
-const alertInput = () => ({ cfg: S.data.config, status: S.data.tourney.status, remaining: S.data.summary.remaining, paid: S.data.summary.payouts.places, advice: [], events: [] });
+const alertInput = () => ({ cfg: S.data.config, status: S.data.tourney.status, remaining: S.data.summary.remaining, paid: S.data.summary.payouts.places, advice: [], events: [], day: S.data.tourney.day, now: now() });
 function infoAlerts() {
   const list = C.floorAlerts(alertInput(), clockNow());
   return list.map((a) => `<div class="note ${a.level === 'act' ? 'warn' : ''}"><b>${esc(a.title)}</b> · ${esc(a.text)}${a.kind === 'bubble' && !S.data.config.h4h ? ' <button class="gold" data-act="h4h">Start hand-for-hand</button>' : ''}${a.kind === 'itm' && S.data.config.h4h ? ' <button data-act="h4h">Turn hand-for-hand off</button>' : ''}</div>`).join('');
@@ -441,16 +491,16 @@ function tileSheet() {
 function playersView() {
   const d = S.data, f = S.filter, q = S.q.trim().toLowerCase();
   let list = d.entries.filter((e) => e.status !== 'void');
-  if (f === 'active') list = list.filter((e) => e.status === 'active');
+  if (f === 'active') list = list.filter((e) => e.status === 'active' || e.status === 'waiting');
   if (f === 'out') list = list.filter((e) => e.status === 'busted');
   if (f === 'itm') list = list.filter((e) => e.place && e.place <= d.summary.payouts.places);
   if (q) list = list.filter((e) => [e.name, e.nick, e.member_no, e.nationality].join(' ').toLowerCase().includes(q));
-  list.sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || a.tbl.localeCompare(b.tbl) || a.seat - b.seat);
+  list.sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || (a.status === 'waiting') - (b.status === 'waiting') || a.tbl.localeCompare(b.tbl) || a.seat - b.seat || a.id - b.id);
   return `<div class="row" style="margin-bottom:12px"><div class="seg">${[['active', 'Playing'], ['out', 'Out'], ['itm', 'In the money'], ['all', 'All']].map(([k, l]) => `<button data-act="filter" data-k="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input id="pq" placeholder="Search name / number" value="${esc(S.q)}" style="max-width:260px"><span class="sub" style="margin-left:auto">${list.length} shown</span></div>
     <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(plural(d.config.rebuy.label))}</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
     ${list.map((e) => `<tr><td><b>${esc(nick(e))}</b><div class="sub">${esc(e.name)}</div></td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.member_no)}</a>` : '<span class="sub">guest</span>'} <span class="sub">${esc(e.nationality)}</span></td>
-      <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${esc(e.tbl)} #${e.seat}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
+      <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : e.status === 'waiting' ? `<span class="pill setup">Waiting #${waitNo(e)}</span>` : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${e.status === 'waiting' ? '<span class="sub">—</span>' : `${esc(e.tbl)} #${e.seat}`}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
       <td>${e.place ? `<b>${placeText(e)}</b>` : ''}</td><td class="r num">${e.paid_at ? `<span class="pill run">Paid ${C.peso(e.prize)}</span>` : e.due ? C.peso(e.due) : ''}</td>
       <td class="r">${e.status === 'busted' && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo out</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="sub">Nobody here.</td></tr>'}</table></div>`;
 }
@@ -523,7 +573,8 @@ function settingsView() {
   const body = {
     info: `
     <label>Name</label><input data-d="name" value="${esc(D.name)}">
-    <div class="f2"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
+    <div class="f3"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Start time (Manila)</label><input type="time" data-d="config.startTime" value="${esc(c.startTime || '')}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
+    <div class="f2"><div><label>Minimum players to start (0 = no minimum)</label>${num('config.minPlayers', c.minPlayers || 0)}</div><div class="sub" style="padding-top:26px">Players can buy in before the start. The tournament starts only when someone presses <b>Start</b> on the Clock — with fewer players a supervisor must approve, or the tournament is cancelled and every buy-in refunded (Cancel / Delete).</div></div>
     <h2 style="margin-top:18px">Buy-in</h2><div class="sub" style="margin-top:-4px">The Buy-in / ${esc(c.rebuy.label || 'Re-Entry')} / Add-on amount goes to the prize pool; the Registration Fee is house income.</div><div class="f3"><div><label>Buy-in ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
     <h2 style="margin-top:18px">Re-Entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
     <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>${esc(c.rebuy.label || 'Re-Entry')} ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
@@ -532,6 +583,7 @@ function settingsView() {
     <div class="f4"><div><label>Add-on ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
     <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
+    ${(() => { const sc = C.schedule(c, D.day); return sc ? `<div class="note">Planned: starts <b>${C.manilaHM(sc.start)}</b> · late registration closes at about <b>${C.manilaHM(sc.regEnd)}</b>. Before the clock starts, the Cage can only sell on ${esc(D.day)} and until that time.</div>` : `<div class="note warn">No start time: the Cage can sell all day on ${esc(D.day)}. Set the start time so registration stops after the planned late registration.</div>`; })()}
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
 `,
     blinds: `    <h2>Blind structure</h2>
@@ -553,7 +605,7 @@ function settingsView() {
     <table style="margin-top:6px">${Object.entries(C.PAYOUT_CHART).map(([n, l]) => `<tr><td class="sub" style="width:80px">${n} paid</td><td class="num">${l.map((v) => v + '%').join(' · ')}</td></tr>`).join('')}</table>
     <div class="sub" style="margin-top:14px">Registration fees: PAGCOR 25% · CDC 5% (fixed, shown in the report).</div>
 `,
-    tables: `<h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
+    tables: `<h2>Tables</h2><div class="sub">Order = seating order: new players fill the <b>first</b> table, the next one starts when the tables in play are full; when every open seat is taken, buy-ins go on the waiting list. Breaking goes the other way: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
       <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
         <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <button data-act="tb-add" style="margin-top:8px">+ Table</button>
@@ -561,7 +613,9 @@ function settingsView() {
     display: `<h2>TV display</h2>    <label>TV subtitle</label><input data-d="config.subtitle" value="${esc(c.subtitle)}" placeholder="e.g. RE-ENTRY ₱100 + ADD-ON ₱200">
     <label>TV footer</label><input data-d="config.display.footer" value="${esc(c.display.footer)}" placeholder="e.g. Boost your chips, contact staff">
 <div class="sub" style="margin-top:10px">Announcements and hand-for-hand are on the Clock tab. TV links: Open TV / Seats TV at the top.</div>`,
-    cancel: `    <h2>Cancel / delete</h2><div class="sub">Only a tournament without money can be cancelled (cancel the buy-ins first). Delete removes it completely (manager).</div>
+    cancel: `    <h2>Cancel / delete</h2>
+      ${refundBox()}
+      <div class="sub" style="margin-top:14px">Cancel without refunds: only when no money is recorded. Delete removes it completely (manager).</div>
       <div class="row" style="margin-top:8px"><button data-act="cancel-t">Cancel tournament</button>${isManager() ? '<button class="bad" data-act="delete-t">Delete tournament</button>' : ''}</div>`,
   }[tab];
   return `<div class="row" style="margin-bottom:12px"><button class="pri big" data-act="save" ${readOnly() ? 'disabled' : ''}>Save settings</button><button data-act="draft-reset">Undo changes</button>
@@ -801,7 +855,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
-  if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox')) render();
+  if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
 });
 function draftInput(el) {
   if (!S.draft) return false;
@@ -839,8 +893,18 @@ const H = {
   'series-cancel'() { S.seriesEdit = null; render(); },
   async clock(b) {
     let a = b.dataset.a; if (a === 'toggle') a = clockNow().running ? 'pause' : 'start';
+    const d = S.data;
+    if (a === 'start' && d.tourney.status === 'setup' && (d.config.minPlayers || 0) > d.summary.remaining) { S.startShort = true; render(); toast(`Only ${d.summary.remaining} of ${d.config.minPlayers} players: a supervisor must approve.`, true); return; }
     if (a === 'reset' && !confirm('Reset this level to its full time?')) return;
     await act('clock', { action: a, arg: Number(b.dataset.v) || 0 });
+  },
+  async 'start-anyway'() { const by = $('stappr').value; if (!by) { toast('Choose the supervisor who approved it.', true); return; } if (await act('clock', { action: 'start', approved_by: by }, 'Clock started')) S.startShort = false; render(); },
+  'start-x'() { S.startShort = false; render(); },
+  async refundall() {
+    const reason = $('rfreason').value.trim(), by = $('rfappr').value;
+    if (!reason || !by) { toast('Write the reason and choose the supervisor.', true); return; }
+    if (!confirm('Cancel this tournament and refund every buy-in? This cannot be undone.')) return;
+    try { const r = await api(`/tournament/${S.tid}/refundall`, 'POST', { reason, approved_by: by }); S.refunds = r.refunds; toast('Tournament cancelled · give the money back'); await loadT(); } catch (x) { toast(x.message, true); }
   },
   async goto() { const i = Number($('goto').value); if (confirm(`Go to ${C.itemLabel(levels(), i)}?`)) await act('clock', { action: 'goto', arg: i }); },
   async settime() { const m = /^(\d{1,3}):([0-5]\d)$/.exec($('settime').value.trim()); if (!m) { toast('Type the time as mm:ss, e.g. 12:30', true); return; } await act('clock', { action: 'set', arg: Number(m[1]) * 60 + Number(m[2]) }); },
@@ -850,14 +914,14 @@ const H = {
   async h4h() { const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand started · clock stopped' : 'Hand-for-hand ended · clock running'); },
   async 'reg-toggle'() { const closed = !S.data.config.regClosed; if (closed && !confirm('Close registration now? No more buy-ins or rebuys.')) return; await saveCfg({ regClosed: closed }, closed ? 'Registration closed' : 'Registration reopened', closed ? 'Registration closed by hand' : 'Registration reopened'); },
   async finish() {
-    const act2 = S.data.entries.filter((e) => e.status === 'active');
+    const act2 = S.data.entries.filter((e) => e.status === 'active' || e.status === 'waiting');
     if (act2.length > 1) { S.deal = act2.map((e) => e.id); render(); return; }
     if (confirm('Finish the tournament? Places are final and the overlay (if any) goes to the cage books.')) await act('finish', {}, 'Tournament finished');
   },
   'deal-up'(b) { const i = Number(b.dataset.i); [S.deal[i - 1], S.deal[i]] = [S.deal[i], S.deal[i - 1]]; render(); },
   'deal-down'(b) { const i = Number(b.dataset.i); [S.deal[i + 1], S.deal[i]] = [S.deal[i], S.deal[i + 1]]; render(); },
   'deal-cancel'() { S.deal = null; render(); },
-  async 'deal-go'() { if (!confirm('Finish with this order?')) return; const order = S.deal.filter((id) => S.data.entries.some((e) => e.id === id && e.status === 'active')); S.deal = null; await act('finish', { order }, 'Finished by deal — pay the players at Payouts / Cage'); },
+  async 'deal-go'() { if (!confirm('Finish with this order?')) return; const order = S.deal.filter((id) => S.data.entries.some((e) => e.id === id && (e.status === 'active' || e.status === 'waiting'))); S.deal = null; await act('finish', { order }, 'Finished by deal — pay the players at Payouts / Cage'); },
   async reopen() { if (confirm('Reopen this tournament? The overlay record in the cage is cancelled until it finishes again.')) await act('reopen', {}, 'Reopened'); },
   plan(b) {
     const players = S.data.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
@@ -910,7 +974,15 @@ const H = {
   },
   print() { printSlips(slipsFor(S.ticket, 'both')); },
   reprint(b) { reprint(Number(b.dataset.id), b.dataset.k); },
-  'print-test'() { printSlips(`<div class="slip"><div class="ph">EVEREST POKER ROOM</div><div class="pt">PRINTER TEST</div><div class="ps">T1</div><div class="pss">SEAT 9</div><div class="pf">${new Date().toLocaleString('en-GB')}</div></div>`); },
+  // A sample buy-in for this tournament (sample player, first table): the real receipt + seat card layout, marked TEST.
+  'print-test'() {
+    const cfg = S.data.config, bty = cfg.bounty ? cfg.bounty.amount || 0 : 0, t = cfg.tables.find((x) => x.open) || { name: 'T5' };
+    const x = { id: 0, kind: 'buyin', method: 'cash', contrib: cfg.buyin.contrib, fee: cfg.buyin.fee, bounty: bty, amount: cfg.buyin.contrib + cfg.buyin.fee + bty, list_price: cfg.buyin.contrib + cfg.buyin.fee + bty, chips: cfg.buyin.stack, at: Math.floor(now() / 1000), actor: S.user, promo: '' };
+    const e = { id: 0, name: 'Sample Player', nick: 'Sample', member_no: 'EV-000000', tbl: t.name, seat: 1, status: 'active' };
+    const mode = printMode() === 'off' ? 'both' : printMode();
+    const html = (mode !== 'seat' ? receiptSlip(x, e) : '') + (mode !== 'receipt' ? seatSlip(e, x) : '');
+    printSlips(html.replace(/<div class="slip">/g, '<div class="slip"><div class="pf"><b>*** TEST PRINT · NOT A RECEIPT ***</b></div>'));
+  },
   'ticket-close'() { S.ticket = null; S.sel = null; render(); const q = $('mq'); if (q) q.focus(); },
   void(b) { S.voidId = Number(b.dataset.id); render(); const i = $('vreason'); if (i) i.focus(); },
   async 'void-go'(b) { const reason = ($('vreason') || {}).value || ''; if (!reason.trim()) { toast('Write why.', true); return; } S.voidId = null; await act('void', { tx_id: Number(b.dataset.id), reason }, 'Cancelled — the cage record is cancelled too'); },
@@ -1022,6 +1094,8 @@ function receiptSlip(x, e, copy) {
 }
 function seatSlip(e, x) {
   const L = S.data.config.levels, at = clockNow();
+  if (e.status === 'waiting') return `<div class="slip">${head()}<div class="pt">WAITING LIST</div><div class="seatrow"><div class="ps">#${waitNo(e)}</div></div>
+    <div class="pn">${esc(nick(e))}</div><div class="pf">All seats are taken. Please wait near the tables — the Floor will call you to the next free seat.</div><div class="pf">${when(Math.floor(now() / 1000))}</div></div>`;
   return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="seatrow"><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT<br>${e.seat}</div></div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
     <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(Math.floor(now() / 1000))}</div></div>`;
@@ -1039,11 +1113,11 @@ function printSlips(html) {
 }
 // After a buy-in / rebuy / add-on: the money record and the player's seat from the fresh data.
 function slipsFor(r, mode) {
-  const d = S.data, e = r.seat ? d.entries.find((y) => y.status === 'active' && y.tbl === r.seat.table && y.seat === r.seat.seat) : d.entries.find((y) => y.id === r.entry_id);
+  const d = S.data, e = r.seat ? d.entries.find((y) => y.status === 'active' && y.tbl === r.seat.table && y.seat === r.seat.seat) : r.waiting ? waitList()[r.waiting - 1] : d.entries.find((y) => y.id === r.entry_id);
   const x = e && d.tx.find((t) => t.entry_id === e.id && t.kind === r.action && !t.voided);
   let html = '';
   if (x && (mode === 'both' || mode === 'receipt') && x.amount) html += receiptSlip(x, e);
-  if (e && r.seat && (mode === 'both' || mode === 'seat')) html += seatSlip(e, x);
+  if (e && (r.seat || r.waiting) && (mode === 'both' || mode === 'seat')) html += seatSlip(e, x);
   return html;
 }
 function reprint(txId, what) {

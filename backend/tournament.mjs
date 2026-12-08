@@ -66,13 +66,15 @@ export function summarize(s, nowMs) {
   const bountyPaid = live.filter((x) => x.kind === 'bounty').reduce((a, x) => a + x.amount, 0);
   const pool = C.prizePool(s.cfg.prize, contributions);
   const payouts = C.payoutList(s.cfg, entriesN, pool.pool);
-  const active = s.entries.filter((e) => e.status === 'active');
+  const active = s.entries.filter((e) => e.status === 'active' || e.status === 'waiting');
+  const waiting = s.entries.filter((e) => e.status === 'waiting').length;
   const at = C.clockAt(s.cfg.levels, s.clock, nowMs);
   return {
     buyins, rebuys, addons, entries: entriesN, players: new Set(s.entries.filter((e) => e.status !== 'void').map((e) => e.member_id ? 'm' + e.member_id : 'g' + e.id)).size,
-    remaining: active.length, chips, avg: active.length ? Math.round(chips / active.length) : 0,
+    remaining: active.length, seated: active.length - waiting, waiting, chips, avg: active.length ? Math.round(chips / active.length) : 0,
     contributions, fees, pool: pool.pool, overlay: pool.overlay, service: pool.service, leaderboard: pool.leaderboard, net: pool.net, paidOut, payouts, bountyIn, bountyPaid,
-    at, regOpen: s.t.status !== 'finished' && C.regOpen(s.cfg.levels, s.cfg, at),
+    at, regBlock: s.t.status === 'setup' ? C.regBlock(s.cfg, s.t.day, at, nowMs) : '',
+    regOpen: s.t.status !== 'finished' && C.regOpen(s.cfg.levels, s.cfg, at) && !(s.t.status === 'setup' && C.regBlock(s.cfg, s.t.day, at, nowMs)),
   };
 }
 
@@ -106,6 +108,21 @@ async function mutate(env, id, now, user, fn) {
   throw err('Too many people are changing this tournament at once. Try again.', 409);
 }
 const event = (env, id, now, user, kind, detail) => env.DB.prepare('INSERT INTO tourney_events(tourney_id,at,actor,kind,detail) VALUES(?,?,?,?,?)').bind(id, now, str(user || 'staff', 60), kind, str(detail, 400));
+
+// Waiting list: players who bought in while every seat was taken, in the order they paid.
+// Each free seat goes to the first one in the line (a random free seat at the table with the fewest players).
+const waitingOf = (entries) => entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
+function seatWaiting(env, id, now, user, tables, seated, entries) {
+  const stmts = [], players = seated.map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
+  for (const w of waitingOf(entries)) {
+    const seat = C.assignSeat(tables, players, rand);
+    if (!seat) break;
+    players.push({ id: w.id, table: seat.table, seat: seat.seat });
+    stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='active',tbl=?,seat=? WHERE id=? AND status='waiting'").bind(seat.table, seat.seat, w.id));
+    stmts.push(event(env, id, now, user, 'seat', `${w.nick || w.name}${w.member_no ? ' #' + w.member_no : ''} · from the waiting list → ${seat.table} seat ${seat.seat}`));
+  }
+  return stmts;
+}
 
 // A cage ledger entry (the cage page reads these like its own records).
 function cageStmts(env, now, user, data) {
@@ -179,6 +196,8 @@ async function register(env, id, now, user, b) {
     const sum = summarize(s, now * 1000), cfg = s.cfg;
     const mine = member ? s.entries.filter((e) => e.member_id === member.id && e.status !== 'void') : b.entry_id ? s.entries.filter((e) => e.id === Number(b.entry_id) && e.status !== 'void') : [];
     const activeE = mine.find((e) => e.status === 'active');
+    const waitE = mine.find((e) => e.status === 'waiting');
+    const queue = waitingOf(s.entries);
     const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : guest || (mine[0] && mine[0].name) || 'Guest';
     const part = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
     const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
@@ -199,16 +218,20 @@ async function register(env, id, now, user, b) {
     const discount = method === 'ticket' ? 0 : amount - paid;
     const ticketValue = method === 'ticket' ? amount : 0;
     const stmts = [];
-    let entryId = null, seat = null, newEntry = false;
+    let entryId = null, seat = null, newEntry = false, waitPos = 0;
 
     if (action === 'buyin') {
+      if (sum.regBlock) throw err(sum.regBlock);
       if (!sum.regOpen) throw err('Registration is closed.');
+      if (waitE) throw err(`${who} is already on the waiting list (#${queue.indexOf(waitE) + 1}).`, 409);
       if (mine.length) throw err(`${who} already has an entry${activeE ? ` (${activeE.tbl} seat ${activeE.seat})` : ''}. Use ${cfg.rebuy.label}.`, 409);
       newEntry = true;
     } else if (action === 'rebuy') {
       if (!cfg.rebuy.enabled) throw err(cfg.rebuy.label + ' is off for this tournament.');
+      if (sum.regBlock) throw err(sum.regBlock);
       if (!sum.regOpen) throw err('Registration is closed: no more ' + cfg.rebuy.label.toLowerCase() + 's.');
       if (!mine.length) throw err(`${who} has no buy-in yet. Use Buy-in.`);
+      if (waitE) throw err(`${who} is on the waiting list (#${queue.indexOf(waitE) + 1}) and has not played yet.`, 409);
       const used = s.tx.filter((x) => !x.voided && x.kind === 'rebuy' && mine.some((e) => e.id === x.entry_id)).length;
       if (cfg.rebuy.max && used >= cfg.rebuy.max) throw err(`${who} already used ${used} of ${cfg.rebuy.max} ${cfg.rebuy.label.toLowerCase()}s.`);
       if (activeE) {
@@ -217,7 +240,7 @@ async function register(env, id, now, user, b) {
       } else newEntry = true;
     } else {
       if (!cfg.addon.enabled) throw err('Add-on is off for this tournament.');
-      if (!activeE) throw err(`${who} is not playing right now.`);
+      if (!activeE) throw err(waitE ? `${who} is on the waiting list: add-on after they are seated.` : `${who} is not playing right now.`);
       const used = s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === activeE.id).length;
       if (used >= cfg.addon.max) throw err(`${who} already took ${used} add-on${used > 1 ? 's' : ''}.`);
       entryId = activeE.id;
@@ -226,12 +249,14 @@ async function register(env, id, now, user, b) {
     if (newEntry) {
       const players = s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
       const last = mine.slice().sort((a, b2) => b2.id - a.id)[0];
-      if (action === 'rebuy' && cfg.rebuy.sameSeat && last && cfg.tables.some((t) => t.name === last.tbl && t.open) && !players.some((p) => p.table === last.tbl && p.seat === last.seat)) seat = { table: last.tbl, seat: last.seat };
+      // Somebody already waiting keeps their place in line: a new player goes to the back of it.
+      if (queue.length) seat = null;
+      else if (action === 'rebuy' && cfg.rebuy.sameSeat && last && cfg.tables.some((t) => t.name === last.tbl && t.open) && !players.some((p) => p.table === last.tbl && p.seat === last.seat)) seat = { table: last.tbl, seat: last.seat };
       else seat = C.assignSeat(cfg.tables, players, rand);
-      if (!seat) throw err('No free seat. Open another table first.', 409);
+      if (!seat) waitPos = queue.length + 1;
       const base = member || {};
       stmts.push(env.DB.prepare('INSERT INTO tourney_entries(tourney_id,member_id,member_no,name,nick,nationality,status,tbl,seat,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
-        .bind(id, member ? member.id : null, base.member_no || '', member ? displayName(member) : guest || (last && last.name) || 'Guest', member ? base.nickname || '' : (last && last.nick) || '', base.nationality || (last && last.nationality) || '', 'active', seat.table, seat.seat, now, str(user || '', 60)));
+        .bind(id, member ? member.id : null, base.member_no || '', member ? displayName(member) : guest || (last && last.name) || 'Guest', member ? base.nickname || '' : (last && last.nick) || '', base.nationality || (last && last.nationality) || '', seat ? 'active' : 'waiting', seat ? seat.table : '', seat ? seat.seat : 0, now, str(user || '', 60)));
     }
     const label = action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action];
     const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
@@ -243,11 +268,12 @@ async function register(env, id, now, user, b) {
     stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
       .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, promo ? reason : '', promo ? approvedBy : '', bountyPart, cardUid]));
     if (c) stmts.push(...c.stmts);
-    if (newEntry) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
+    if (newEntry && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
+    else if (newEntry) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
-    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, seat, entry_id: entryId } };
+    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, seat, waiting: waitPos, entry_id: entryId } };
   });
 }
 
@@ -266,8 +292,9 @@ async function voidTx(env, id, now, user, b) {
     else if (e && firstTx && firstTx.id === x.id) {
       // Cancelling the money that created a seat removes that entry (only while nothing else is on it).
       if (s.tx.some((t) => t.entry_id === e.id && !t.voided && t.id !== x.id)) throw err('Cancel the later rebuy / add-on / prize on this entry first.');
-      if (e.status !== 'active') throw err('This player is already out. Undo the elimination first, then cancel.');
+      if (e.status !== 'active' && e.status !== 'waiting') throw err('This player is already out. Undo the elimination first, then cancel.');
       stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='void' WHERE id=?").bind(e.id));
+      if (e.status === 'active') stmts.push(...seatWaiting(env, id, now, user, s.cfg.tables, s.entries.filter((x) => x.status === 'active' && x.id !== e.id), s.entries));
     }
     stmts.push(event(env, id, now, user, 'void', `${KIND_LABEL[x.kind] || x.kind} ${C.peso(x.amount)} cancelled${e ? ' · ' + (e.nick || e.name) : ''} · ${reason}`));
     stmts.push(auditStmt(env, now, user || 'staff', 'tournament.void', `${s.t.name}: ${KIND_LABEL[x.kind] || x.kind} ${C.peso(x.amount)} cancelled · ${reason}`, x.member_id));
@@ -281,11 +308,12 @@ async function bust(env, id, now, user, b) {
   return mutate(env, id, now, user, async (s) => {
     const sum = summarize(s, now * 1000);
     const active = s.entries.filter((e) => e.status === 'active');
+    const waiting = waitingOf(s.entries);
     const out = ids.map((i) => active.find((e) => e.id === i));
     if (out.some((e) => !e)) throw err('One of these players is not playing any more. Reload.', 409);
     if (new Set(ids).size !== ids.length) throw err('A player is listed twice.');
-    if (out.length >= active.length) throw err('At least one player must stay in.');
-    const n = active.length, k = out.length, level = C.itemLabel(s.cfg.levels, sum.at.idx);
+    if (out.length >= active.length + waiting.length) throw err('At least one player must stay in.');
+    const n = active.length + waiting.length, k = out.length, level = C.itemLabel(s.cfg.levels, sum.at.idx);
     const placed = !sum.regOpen; // during registration a busted player may still rebuy: no place yet
     const stmts = [];
     // Bounty: who knocked them out (must still be playing).
@@ -300,8 +328,10 @@ async function bust(env, id, now, user, b) {
     const names = out.map((e) => e.nick || e.name).join(', ');
     const byTxt = by ? ` · by ${by.nick || by.name}${bty ? ' (bounty ' + C.peso(bty * k) + ')' : ''}` : '';
     stmts.push(event(env, id, now, user, 'bust', (placed ? `${names} out · ${b.tie && k > 1 ? `${C.ordinal(n - k + 1)}–${C.ordinal(n)} (same hand)` : out.map((e, i) => C.ordinal(n - i)).join(', ')} · ${level}` : `${names} out · ${level} (registration open)`) + byTxt));
+    // The freed seats go to the waiting list.
+    stmts.push(...seatWaiting(env, id, now, user, s.cfg.tables, active.filter((e) => !ids.includes(e.id)), s.entries));
     if (placed && n - k === 1) {
-      const win = active.find((e) => !ids.includes(e.id));
+      const win = active.find((e) => !ids.includes(e.id)) || waiting[0];
       stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=1,place_to=NULL,elim_by=?,bounty=? WHERE id=?').bind(bty ? win.id : null, bty, win.id));
       stmts.push(event(env, id, now, user, 'win', `${win.nick || win.name} wins`));
     }
@@ -440,7 +470,7 @@ async function payBounty(env, id, now, user, b) {
 async function finish(env, id, now, user, b) {
   return mutate(env, id, now, user, async (s) => {
     if (s.t.status === 'finished') throw err('Already finished.');
-    const active = s.entries.filter((e) => e.status === 'active');
+    const active = s.entries.filter((e) => e.status === 'active' || e.status === 'waiting');
     let order = Array.isArray(b.order) ? b.order.map(Number) : [];
     if (active.length > 1) {
       if (order.length !== active.length || !active.every((e) => order.includes(e.id))) throw err(`${active.length} players are still in. Put them in finishing order (deal) or keep playing.`);
@@ -483,7 +513,7 @@ async function publicView(env, idParam, now) {
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
-    subtitle: s.cfg.subtitle, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
+    subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, minPlayers: s.cfg.minPlayers, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
     levels: s.cfg.levels, clock: s.clock, lateRegIdx: s.cfg.lateRegIdx, regClosed: s.cfg.regClosed,
     rebuyLabel: s.cfg.rebuy.label, rebuyOn: s.cfg.rebuy.enabled, addonOn: s.cfg.addon.enabled,
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
@@ -491,6 +521,7 @@ async function publicView(env, idParam, now) {
     payouts: sum.payouts.rows.map((r) => ({ amount: r.amount, note: r.note })),
     tables: s.cfg.tables.filter((x) => x.open).map((x) => ({ name: x.name, seats: Array.from({ length: x.seats }, (_, i) => { const p = map.get(x.name).get(i + 1); return p ? p.nick : ''; }) })),
     winner: (() => { const w = s.entries.find((e) => e.place === 1 && e.status !== 'void'); return w ? publicNick(w) : ''; })(),
+    waiting: waitingOf(s.entries).map(publicNick),
     busted, events: events.map((e) => ({ at: e.at, kind: e.kind, detail: e.kind === 'move' ? '' : e.detail })),
   };
 }
@@ -599,9 +630,9 @@ async function route(req, env, path, now, reply, user, role) {
     for (const t of rows) {
       const tx = await all(env.DB.prepare('SELECT kind,contrib,voided FROM tourney_tx WHERE tourney_id=?').bind(t.id));
       const live = tx.filter((x) => !x.voided);
-      const active = await env.DB.prepare("SELECT COUNT(*) n FROM tourney_entries WHERE tourney_id=? AND status='active'").bind(t.id).first();
+      const active = await env.DB.prepare("SELECT COUNT(*) n FROM tourney_entries WHERE tourney_id=? AND status IN ('active','waiting')").bind(t.id).first();
       const cfg = JSON.parse(t.config);
-      list.push({ id: t.id, name: t.name, day: t.day, status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
+      list.push({ id: t.id, name: t.name, day: t.day, start: cfg.startTime || '', status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
         pool: C.prizePool(cfg.prize || {}, live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0)).pool });
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });
@@ -667,6 +698,7 @@ async function route(req, env, path, now, reply, user, role) {
           stmts.push(event(env, id, now, user, 'clock', cfg.h4h ? `Hand-for-hand started · clock stopped · ${cfg.h4hMinutes} min off per hand` : 'Hand-for-hand ended · clock running'));
         }
         stmts.push(env.DB.prepare('UPDATE tourneys SET config=?,clock=? WHERE id=?').bind(JSON.stringify(cfg), JSON.stringify(clock), id));
+        stmts.push(...seatWaiting(env, id, now, user, cfg.tables, active, s.entries));
       }
       if (b.name != null) { const n = str(b.name, 80); if (!n) throw err('Name the tournament.'); stmts.push(env.DB.prepare('UPDATE tourneys SET name=? WHERE id=?').bind(n, id)); }
       if (b.day != null) { if (!DAY.test(b.day)) throw err('Day is YYYY-MM-DD.'); stmts.push(env.DB.prepare('UPDATE tourneys SET day=? WHERE id=?').bind(b.day, id)); }
@@ -677,11 +709,22 @@ async function route(req, env, path, now, reply, user, role) {
     return reply(res);
   }
   if (act === 'clock') {
+    const approvers = b.action === 'start' && b.approved_by ? await approversOf(env) : [];
     return reply(await mutate(env, id, now, user, async (s) => {
       if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
+      // Minimum players: the tournament only starts when enough have bought in (or a supervisor starts it anyway).
+      let short = '';
+      if (b.action === 'start' && s.t.status === 'setup' && s.cfg.minPlayers) {
+        const n = summarize(s, now * 1000).remaining;
+        if (n < s.cfg.minPlayers) {
+          const by = okApprover(approvers, b.approved_by);
+          if (!by) throw Object.assign(err(`Only ${n} of the minimum ${s.cfg.minPlayers} players. Wait for more players, or a supervisor starts it anyway.`, 409), { short: true });
+          short = ` with ${n} players (minimum ${s.cfg.minPlayers}) · approved by ${by}`;
+        }
+      }
       const c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg);
       const stmts = [env.DB.prepare('UPDATE tourneys SET clock=? WHERE id=?').bind(JSON.stringify(c), id)];
-      if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started'));
+      if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started' + short));
       if (b.action === 'hand') stmts.push(event(env, id, now, user, 'clock', `Hand-for-hand: hand finished · −${s.cfg.h4hMinutes} min · ${C.itemLabel(s.cfg.levels, c.idx)} ${C.mmss(c.remaining)} left`));
       if (['next', 'prev', 'goto', 'restart'].includes(b.action)) stmts.push(event(env, id, now, user, 'clock', `${C.itemLabel(s.cfg.levels, c.idx)} (${C.blindsText(s.cfg.levels[c.idx])})`));
       return { stmts, result: { ok: true, clock: c } };
@@ -702,6 +745,30 @@ async function route(req, env, path, now, reply, user, role) {
       stmts.push(event(env, id, now, user, 'setup', 'Tournament reopened'));
       return { stmts };
     }));
+  }
+  // Not enough players: before the clock starts a supervisor cancels the tournament and every buy-in is refunded
+  // (each money record and its cage record are cancelled; tickets go back to the players).
+  if (act === 'refundall') {
+    const by = okApprover(await approversOf(env), b.approved_by), reason = str(b.reason, 200);
+    if (!by) throw err('Choose the supervisor who approved cancelling the tournament.', 403);
+    if (!reason) throw err('Write the reason (e.g. not enough players).');
+    let refunds = [];
+    await mutate(env, id, now, user, async (s) => {
+      if (s.t.status !== 'setup' || s.clock.startedAt) throw err('The tournament has started: it cannot be cancelled with refunds. Finish it instead.');
+      const live = s.tx.filter((x) => !x.voided);
+      if (live.some((x) => x.kind === 'payout' || x.kind === 'bounty')) throw err('Prizes were paid: cancel them first.');
+      const ents = new Map(s.entries.map((e) => [e.id, e]));
+      refunds = live.map((x) => { const e = ents.get(x.entry_id) || {}; return { who: e.nick || e.name || 'Guest', member_no: e.member_no || '', kind: x.kind, method: x.method, amount: x.amount, ticket_value: x.ticket_value }; });
+      const stmts = [];
+      for (const x of live) stmts.push(env.DB.prepare('UPDATE tourney_tx SET voided=1,void_reason=? WHERE id=?').bind('Tournament cancelled: ' + reason, x.id), ...cageVoidStmts(env, now, user, x.cage_id, `Tournament ${s.t.name} cancelled (${reason}) · refunded · approved by ${by}`));
+      stmts.push(env.DB.prepare("UPDATE tourney_entries SET status='void' WHERE tourney_id=? AND status IN ('active','waiting')").bind(id));
+      stmts.push(env.DB.prepare("UPDATE tourneys SET status='cancelled' WHERE id=?").bind(id));
+      const total = live.reduce((a, x) => a + x.amount, 0);
+      stmts.push(event(env, id, now, user, 'setup', `Tournament cancelled · ${reason} · ${live.length} refund${live.length === 1 ? '' : 's'} (${C.peso(total)}) · approved by ${by}`));
+      stmts.push(auditStmt(env, now, user || 'staff', 'tournament.cancel', `${s.t.name} cancelled with refunds: ${live.length} records, ${C.peso(total)} · ${reason} · approved by ${by}`));
+      return { stmts };
+    });
+    return reply({ ok: true, refunds });
   }
   if (act === 'cancel' || act === 'delete') {
     return reply(await mutate(env, id, now, user, async (s) => {
