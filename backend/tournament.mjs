@@ -3,6 +3,7 @@
 //
 // Public (no sign-in, for the TV):
 //   GET  /tournament/public?id=<id>|latest
+//   GET  /tournament/notify                 today's tournaments for the Telegram bot (no names)
 // Staff:
 //   GET  /tournament                       list (recent first) + series
 //   POST /tournament/create                {name, day, series_id, config, copy_from?}
@@ -527,6 +528,34 @@ async function publicView(env, idParam, now) {
     busted, events: events.map((e) => ({ at: e.at, kind: e.kind, detail: e.kind === 'move' ? '' : e.detail })),
   };
 }
+
+/* ---------------- Telegram notices (public, no names) ---------------- */
+// What the Telegram bot needs to announce today's tournaments: start time, clock, seats, late registration.
+export function notifyInfo(s, nowMs) {
+  const sum = summarize(s, nowMs), cfg = s.cfg, L = cfg.levels, at = sum.at, it = L[at.idx] || {};
+  const sc = C.schedule(cfg, s.t.day);
+  const open = cfg.tables.filter((t) => t.open);
+  const left = C.lateRegLeft(L, cfg, at);
+  const levelNo = it.type === 'break' ? 0 : L.slice(0, at.idx + 1).filter((x) => x.type !== 'break').length;
+  return {
+    id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, startTime: cfg.startTime, startAt: sc ? sc.start : null,
+    started: at.started, startedAt: s.clock.startedAt || null, running: at.running, idx: at.idx, label: C.itemLabel(L, at.idx), levelNo,
+    isBreak: it.type === 'break', blinds: C.blindsText(it),
+    lateRegIdx: cfg.lateRegIdx, lateRegLabel: C.lateRegText(L, cfg.lateRegIdx), regOpen: sum.regOpen,
+    regEndsAt: !sum.regOpen || cfg.lateRegIdx < 0 ? null : at.started ? (left != null ? nowMs + left : null) : sc ? sc.regEnd : null,
+    seated: sum.seated, remaining: sum.remaining, waiting: sum.waiting, tableSeats: open.map((t) => t.seats), totalSeats: open.reduce((a, t) => a + t.seats, 0),
+    guarantee: cfg.prize.mode === 'guaranteed' ? cfg.prize.guarantee : 0, pool: sum.pool,
+    buyin: cfg.buyin.contrib + cfg.buyin.fee + cfg.bounty.amount, stack: cfg.buyin.stack,
+  };
+}
+async function notifyList(env, now) {
+  const today = manilaDay(now), yesterday = manilaDay(now - 86400);
+  const rows = await all(env.DB.prepare("SELECT id FROM tourneys WHERE status IN ('setup','running') AND day IN (?,?) ORDER BY id").bind(today, yesterday));
+  const out = [];
+  for (const r of rows) out.push(notifyInfo(await load(env, r.id), now * 1000));
+  return { serverNow: now * 1000, tournaments: out };
+}
+export async function handleTournamentNotify(req, env, now, reply) { return reply(await notifyList(env, now)); }
 
 /* ---------------- full view (staff) ---------------- */
 async function fullView(env, id, now) {

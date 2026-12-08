@@ -147,6 +147,69 @@ https://www.everestpokerroom.com/waiting-list/`
   };
 }
 
+/* ---------------- Tournament notices (pure rules, no Telegram calls) ---------------- */
+// t comes from everest-waiting-api /tournament/notify. Times are epoch ms; shown in Manila time.
+const peso = (n) => '₱' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const num = (n) => Math.round(Number(n) || 0).toLocaleString('en-US');
+const hm = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(11, 16);
+const ord = (n) => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return n + (s[(v - 20) % 10] || s[v] || s[0]); };
+const CONTACT = 'Contact: @midoripokerroom';
+const prizeLine = (t) => t.guarantee ? `💰 Guaranteed Prize Pool: ${peso(t.guarantee)}` : t.pool ? `💰 Prize Pool: ${peso(t.pool)}` : null;
+const buyinLine = (t) => `💵 Buy-in: ${t.buyin ? peso(t.buyin) + ' (incl. fee)' : 'FREE'}`;
+export const DISPLAY_URL = 'https://everestpokerroom.com/tournament/display/?t=';
+// Tables needed for this many seated players (tables fill in order; seats per table from the tournament settings).
+export function tablesFor(seated, tableSeats) {
+  let n = 0, cap = 0;
+  for (const s of tableSeats || []) { if (cap >= seated) break; cap += s; n++; }
+  return n;
+}
+export const tourneyText = {
+  t30: (t) => [`⏰ Starting in 30 minutes!`, `Today's ${t.name} kicks off at ${t.startTime}.`, prizeLine(t), buyinLine(t), '', `📞 Contact us to reserve your tournament seat!`, CONTACT, `📍 Midori Casino 2F`].filter((l) => l !== null).join('\n'),
+  start: (t) => [`🃏 Shuffle up and deal! Today's ${t.name} has started!`, prizeLine(t), `💵 Buy-in: ${t.buyin ? peso(t.buyin) + ' (incl. fee)' : 'FREE'} | 🎯 Starting Stack: ${num(t.stack)}`,
+    t.regEndsAt ? `⏳ Late Registration: until ${hm(t.regEndsAt)} (end of ${t.lateRegLabel})` : null, '', `📍 Contact us and come to Midori Casino 2F to join our tournament as soon as possible!`, CONTACT].filter((l) => l !== null).join('\n'),
+  table: (t, n) => [`🔥 We're opening our ${ord(n)} table for ${t.name}!`, `${t.seated} players are already in action.`, '', `📞 Contact us to grab your seat!`, CONTACT, `📍 Midori Casino 2F`].join('\n'),
+  full: (t) => [`🚨 ${t.name} is now FULL! (${t.totalSeats} players)`, `Contact us now to join the waiting list!`, '', CONTACT, `📍 Midori Casino 2F`].join('\n'),
+  level: (t) => [`📊 ${t.name} — ${t.label} (${t.blinds})`, `${t.remaining} players are still in the game.`, `Don't miss today's exciting action!`, '', CONTACT].join('\n'),
+  last: (t) => [`⚠️ LAST CALL — Final Buy-in!`, `Late registration for ${t.name} closes at ${t.regEndsAt ? hm(t.regEndsAt) : 'the end of ' + t.lateRegLabel}.`, `Get your last entry in now!`, '',
+    `🎲 Several players are already lining up for Today's 50-100 cash game.`, `📞 Contact us to reserve your seat!`, CONTACT, `📍 Midori Casino 2F`].join('\n'),
+};
+
+// One step for one tournament. prev = what was already announced (null the first time it is seen).
+// Returns { state, events: [{ key, text, photo? }] }. Commit state only together with the queued messages.
+export function tourneyStep(prev, t, nowMs) {
+  const st = { day: t.day, t30: false, start: false, tables: 1, full: false, level: 0, last: false, ...(prev || {}) };
+  if (!prev && t.started && t.startedAt && nowMs - t.startedAt > 15 * 60e3) {
+    // First seen well after the start (e.g. the bot was just switched on): nothing old is announced.
+    Object.assign(st, { t30: true, start: true, tables: Math.max(1, tablesFor(t.seated, t.tableSeats)), full: t.seated >= t.totalSeats, level: t.levelNo, last: t.lateRegIdx >= 0 && t.idx >= t.lateRegIdx });
+    return { state: st, events: [] };
+  }
+  const ev = [];
+  // ① 30 minutes before the planned start (sent between 30 and 20 minutes before; never after the clock starts).
+  if (!st.t30 && !t.started && t.startAt && nowMs >= t.startAt - 30 * 60e3 && nowMs < t.startAt - 20 * 60e3) { st.t30 = true; ev.push({ key: 't30', text: tourneyText.t30(t) }); }
+  if (t.started) st.t30 = true;
+  // ② Started: clock running and at least 5 players seated (with the TV picture).
+  let startNow = false;
+  if (!st.start && t.started && t.seated >= 5) { st.start = startNow = true; ev.push({ key: 'start', text: tourneyText.start(t), photo: DISPLAY_URL + t.id }); }
+  // ③ A new table / full (while registration is open). Only the newest table is announced; full replaces it.
+  if (t.regOpen && t.totalSeats) {
+    const need = tablesFor(t.seated, t.tableSeats);
+    if (!st.full && t.seated >= t.totalSeats) { st.full = true; st.tables = Math.max(st.tables, need); ev.push({ key: 'full', text: tourneyText.full(t) }); }
+    else if (need > st.tables) { st.tables = need; ev.push({ key: 'table' + need, text: tourneyText.table(t, need) }); }
+  }
+  // ⑤ Last buy-in: when the late-registration level (or break) starts.
+  let lastNow = false;
+  if (!st.last && t.started && t.lateRegIdx >= 0 && t.idx >= t.lateRegIdx) {
+    st.last = true;
+    if (t.idx === t.lateRegIdx && t.regOpen) { lastNow = true; ev.push({ key: 'last', text: tourneyText.last(t) }); }
+  }
+  // ④ Every two levels: Level 3, 5, 7 … (breaks skipped; not in the same minute as the last call).
+  if (t.started && st.start && t.status === 'running' && !t.isBreak && t.levelNo > st.level) {
+    if (t.levelNo >= 3 && t.levelNo % 2 === 1 && !lastNow && !startNow && t.remaining > 1) ev.push({ key: 'level' + t.levelNo, text: tourneyText.level(t) });
+    st.level = t.levelNo;
+  }
+  return { state: st, events: ev };
+}
+
 export const SCHEMA = "CREATE TABLE IF NOT EXISTS bot_runtime (\n id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL DEFAULT '{}',\n lease TEXT, lease_until INTEGER NOT NULL DEFAULT 0\n);\nINSERT OR IGNORE INTO bot_runtime(id) VALUES(1);\nCREATE TABLE IF NOT EXISTS bot_settings (key TEXT PRIMARY KEY,value TEXT NOT NULL);\nCREATE TABLE IF NOT EXISTS bot_subscribers (id TEXT PRIMARY KEY,filter TEXT NOT NULL CHECK(filter IN ('all','NLH','PLO','off')));\nCREATE TABLE IF NOT EXISTS bot_destinations (id TEXT PRIMARY KEY,kind TEXT NOT NULL CHECK(kind IN ('group','channel')),title TEXT NOT NULL DEFAULT '');\nCREATE TABLE IF NOT EXISTS bot_updates (id INTEGER PRIMARY KEY,created INTEGER NOT NULL);\nCREATE TABLE IF NOT EXISTS bot_jobs (\n id TEXT PRIMARY KEY, target TEXT NOT NULL, stream TEXT NOT NULL,\n method TEXT NOT NULL DEFAULT 'sendMessage', payload TEXT NOT NULL,\n created INTEGER NOT NULL, due INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,\n status TEXT NOT NULL DEFAULT 'pending', error TEXT\n);\nCREATE INDEX IF NOT EXISTS bot_jobs_due ON bot_jobs(status,due);\n";
 
 
@@ -185,9 +248,57 @@ async function telegram(env,method,payload) {
     return {ok:true,result:b.result};
   }catch{return {ok:false,code:0,retry:60};}
 }
+const NOTIFY='https://everest-waiting-api.drumsjw47.workers.dev/tournament/notify';
+// Today's tournaments (times, seats, levels; no player names).
+export async function tourneySource(env={},fetcher=fetch) {
+  const read=env.PPM_API && typeof env.PPM_API.fetch==='function' ? (url,options)=>env.PPM_API.fetch(url,options) : fetcher;
+  const r=await read(NOTIFY,{headers:{Accept:'application/json','User-Agent':'EverestTelegramBot/2.2'},signal:AbortSignal.timeout(8000),cache:'no-store'});
+  if(!r.ok)throw new Error('NOTIFY_HTTP_'+r.status);
+  const j=await r.json();return Array.isArray(j.tournaments)?j.tournaments:[];
+}
+// A picture of the tournament TV page (Cloudflare Browser Rendering). null when it cannot be made: the text is sent instead.
+export async function screenshot(env,url,fetcher=fetch) {
+  if(!env.CF_ACCOUNT_ID||!env.CF_RENDER_TOKEN)return null;
+  try{
+    const r=await fetcher(`https://api.cloudflare.com/client/v4/accounts/${env.CF_ACCOUNT_ID}/browser-rendering/screenshot`,{method:'POST',headers:{Authorization:'Bearer '+env.CF_RENDER_TOKEN,'Content-Type':'application/json'},
+      body:JSON.stringify({url,viewport:{width:1920,height:1080},gotoOptions:{waitUntil:'load',timeout:30000},waitForSelector:{selector:'.screen',timeout:20000},addStyleTag:[{content:'#hint{display:none!important}'}]}),signal:AbortSignal.timeout(50000)});
+    if(!r.ok||!(r.headers.get('Content-Type')||'').startsWith('image/')){console.error('Screenshot failed: HTTP '+r.status);return null;}
+    return await r.arrayBuffer();
+  }catch{console.error('Screenshot failed');return null;}
+}
+async function telegramPhoto(env,chat,png,caption) {
+  try {
+    const f=new FormData();f.append('chat_id',String(chat));f.append('caption',caption);f.append('photo',new Blob([png],{type:'image/png'}),'tournament.png');
+    const r=await fetch(`https://api.telegram.org/bot${env.BOT_TOKEN}/sendPhoto`,{method:'POST',body:f,signal:AbortSignal.timeout(30000)});
+    const b=await r.json();
+    if(!b.ok)return {ok:false,code:Number(b.error_code)||r.status,retry:Math.min(3600,Math.max(5,Number(b.parameters?.retry_after)||0))};
+    return {ok:true,result:b.result};
+  }catch{return {ok:false,code:0,retry:60};}
+}
 async function same(a,b) {
   const digest=async s=>new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(s)));
   const x=await digest(a),y=await digest(b);let d=0;for(let i=0;i<x.length;i++)d|=x[i]^y[i];return d===0;
+}
+// A tournament notice; the start notice carries the TV picture (method sendShot: the picture is taken when it is sent).
+function tourneyJob(db,id,target,e,time) {
+  if(!e.photo)return job(db,id,target,'tourney',e.text,time);
+  return db.prepare('INSERT OR IGNORE INTO bot_jobs(id,target,stream,method,payload,created,due) VALUES(?,?,?,?,?,?,?)').bind(id,String(target),'tourney','sendShot',JSON.stringify({chat_id:target,caption:e.text,shot:e.photo}),time,time);
+}
+async function tourneyPoll(env,time) {
+  const db=env.DB;
+  if(await setting(db,'tourney','1')!=='1')return;
+  const list=await tourneySource(env);
+  if(!list.length)return;
+  const destinations=(await db.prepare('SELECT * FROM bot_destinations').all()).results;
+  const statements=[];
+  for(const t of list) {
+    const key='tourney:'+t.id,before=await setting(db,key,'null');
+    const step=tourneyStep(JSON.parse(before),t,time*1000);
+    for(const e of step.events)for(const d of destinations)statements.push(tourneyJob(db,`tourney:${t.id}:${e.key}:${d.id}`,d.id,e,time));
+    const after=JSON.stringify(step.state);
+    if(after!==before)statements.push(set(db,key,after));
+  }
+  if(statements.length)await db.batch(statements);
 }
 function job(db,id,target,stream,text,time,extra={}) {
   const payload={chat_id:target,text,link_preview_options:{is_disabled:true},...extra};
@@ -205,7 +316,7 @@ export async function poll(env) {
   if(await setting(db,'connected')!=='1')return;
   await leased(db,async()=>{
     const time=now();
-    if(await setting(db,'enabled')==='1') {
+    if(await setting(db,'enabled')==='1') try {
       const tables=await source(env);
       const lineup=await lineupSource(env);
       const previous=JSON.parse((await db.prepare('SELECT data FROM bot_runtime WHERE id=1').first()).data);
@@ -239,10 +350,12 @@ export async function poll(env) {
       if(eligible(event.channel,'channel'))for(const r of destinations.filter(r=>r.kind==='channel'))statements.push(job(db,`channel:${sequence}:${r.id}`,r.id,'channel',message(tables,time,{...event.channel,minPlayers:5,periodic:event.channel.reason==='periodic',lineup}),time));
       statements.push(db.prepare('UPDATE bot_runtime SET data=? WHERE id=1').bind(JSON.stringify(event.state)));
       await db.batch(statements);
-    }
+    }catch{console.error('Table update failed; will retry next minute.');}
+    // Tournament notices (own switch: /tourneyon /tourneyoff; also needs /updateson).
+    if(await setting(db,'enabled')==='1') try{await tourneyPoll(env,time);}catch{console.error('Tournament notices failed; will retry next minute.');}
     await flush(env);
     // Old-row cleanup once an hour, not every minute: each run scans the tables and D1 counts every row read.
-    if(Math.floor(time/60)%60===0)await db.batch([db.prepare('DELETE FROM bot_updates WHERE created<?').bind(time-7*86400),db.prepare("DELETE FROM bot_jobs WHERE created<? AND status!='pending'").bind(time-7*86400)]);
+    if(Math.floor(time/60)%60===0)await db.batch([db.prepare("DELETE FROM bot_settings WHERE key LIKE 'tourney:%' AND json_extract(value,'$.day')<?").bind(new Date((time-3*86400+8*3600)*1000).toISOString().slice(0,10)),db.prepare('DELETE FROM bot_updates WHERE created<?').bind(time-7*86400),db.prepare("DELETE FROM bot_jobs WHERE created<? AND status!='pending'").bind(time-7*86400)]);
   });
 }
 
@@ -250,6 +363,7 @@ async function flush(env) {
   const db=env.DB,time=now();
   // Bounded sends keep a single run within its lease; remaining jobs persist for next tick.
   const rows=(await db.prepare("SELECT * FROM bot_jobs WHERE status='pending' AND due<=? ORDER BY created,id LIMIT 6").bind(time).all()).results;
+  const shots=new Map();
   for(const r of rows) {
     if(time-r.created>(r.stream==='common'?21600:1800)) {
       await db.prepare("UPDATE bot_jobs SET status='expired' WHERE id=?").bind(r.id).run();continue;
@@ -263,7 +377,14 @@ async function flush(env) {
         await db.prepare("UPDATE bot_jobs SET status='cancelled' WHERE id=?").bind(r.id).run();continue;
       }
     }
-    const result=await telegram(env,r.method,payload);
+    let result;
+    if(r.method==='sendShot') {
+      // One picture per page for all destinations; without a picture the same words go as a normal message.
+      if(!shots.has(payload.shot))shots.set(payload.shot,await screenshot(env,payload.shot));
+      const png=shots.get(payload.shot),text={chat_id:payload.chat_id,text:payload.caption,link_preview_options:{is_disabled:true}};
+      result=png?await telegramPhoto(env,payload.chat_id,png,payload.caption):await telegram(env,'sendMessage',text);
+      if(png&&!result.ok&&result.code===400)result=await telegram(env,'sendMessage',text);
+    }else result=await telegram(env,r.method,payload);
     if(result.ok) {
       const updates=[db.prepare("UPDATE bot_jobs SET status='sent',error=NULL WHERE id=?").bind(r.id)];
       if(['group','channel'].includes(r.stream))updates.push(db.prepare(`UPDATE bot_runtime SET data=json_set(data,'$.${r.stream}At',?) WHERE id=1`).bind(now()));
@@ -315,10 +436,23 @@ export async function update(env,u) {
             if(await setting(db,'enabled')!=='1')statements.push(db.prepare('UPDATE bot_runtime SET data=? WHERE id=1').bind(JSON.stringify({pendingThanksDay:previous.pendingThanksDay??null,thankedDay:previous.thankedDay??null,sequence:previous.sequence||0})));
             statements.push(set(db,'enabled','1'));reply(`雲端推播已啟用，目前 ${tables.filter(t=>t.open).length} 桌。`);
           }else if(owner&&privateChat&&cmd==='/updatesoff') {statements.push(set(db,'enabled','0'));statements.push(db.prepare("UPDATE bot_jobs SET status='cancelled' WHERE status='pending' AND stream IN ('group','channel','common')"));reply('雲端自動推播已暫停，/tables 仍可查詢。');
+          }else if(owner&&privateChat&&cmd==='/tourneyon') {statements.push(set(db,'tourney','1'));reply('錦標賽推播已開啟（需同時 /updateson）。');
+          }else if(owner&&privateChat&&cmd==='/tourneyoff') {statements.push(set(db,'tourney','0'));statements.push(db.prepare("UPDATE bot_jobs SET status='cancelled' WHERE status='pending' AND stream='tourney'"));reply('錦標賽推播已暫停。');
+          }else if(owner&&privateChat&&cmd==='/tourneytest') {
+            // Preview of every tournament notice for today's first tournament, sent only to the owner.
+            let list=[];try{list=await tourneySource(env);}catch{}
+            const t=list[0];
+            if(!t)reply('今天沒有錦標賽（setup / running）。');
+            else{
+              const regEndsAt=t.regEndsAt||(t.startAt||time*1000)+3600e3;
+              const sample={...t,regEndsAt,seated:Math.max(t.seated,10),remaining:Math.max(t.remaining,10),label:t.levelNo>=3?t.label:'Level 3',blinds:t.levelNo>=3?t.blinds:'200 / 300 / 300'};
+              const list2=[{key:'t30',text:tourneyText.t30(sample)},{key:'start',text:tourneyText.start(sample),photo:DISPLAY_URL+t.id},{key:'table',text:tourneyText.table(sample,2)},{key:'full',text:tourneyText.full(sample)},{key:'level',text:tourneyText.level(sample)},{key:'last',text:tourneyText.last(sample)}];
+              list2.forEach((e,i)=>statements.push(tourneyJob(db,`test:${u.update_id}:${i}`,m.chat.id,e,time)));
+            }
           }else if(owner&&privateChat&&cmd==='/status') {
             const targets=(await db.prepare('SELECT * FROM bot_destinations').all()).results;
             const errors=(await db.prepare("SELECT target,error FROM bot_jobs WHERE status='failed' ORDER BY created DESC LIMIT 3").all()).results;
-            reply(`Cloudflare bot\n推播：${await setting(db,'enabled','0')==='1'?'ON':'OFF'}\n${targets.map(t=>`${t.kind}: ${t.title||t.id}`).join('\n')}\n最近發送異常：${errors.length?errors.map(e=>`${e.target}: ${e.error}`).join('; '):'無'}`);
+            reply(`Cloudflare bot\n推播：${await setting(db,'enabled','0')==='1'?'ON':'OFF'}\n錦標賽推播：${await setting(db,'tourney','1')==='1'?'ON':'OFF'} · TV 截圖：${env.CF_ACCOUNT_ID&&env.CF_RENDER_TOKEN?'已設定':'未設定（只發文字）'}\n${targets.map(t=>`${t.kind}: ${t.title||t.id}`).join('\n')}\n最近發送異常：${errors.length?errors.map(e=>`${e.target}: ${e.error}`).join('; '):'無'}`);
           }else if(privateChat&&cmd?.startsWith('/'))reply('Commands: /tables /subscribe /unsubscribe\nContact : @midoripokerroom to reserve your seat');
         }
       }
@@ -390,7 +524,7 @@ export default {
         return new Response(setupPage.replace('{{CSRF}}',csrf),{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'no-store','Content-Security-Policy':"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'none'",'Referrer-Policy':'same-origin','Set-Cookie':`__Host-everest_setup_csrf=${csrf}; Secure; HttpOnly; SameSite=Strict; Path=/; Max-Age=900`}});
       }
       if(path==='/setup'&&req.method==='POST')return await setup(req,env);
-      if(path==='/'&&req.method==='GET')return json({service:'Everest Telegram',version:'2.0.7',setup:'/setup'});
+      if(path==='/'&&req.method==='GET')return json({service:'Everest Telegram',version:'2.2.0',setup:'/setup'});
       if(path==='/telegram'&&req.method==='POST') {
         const secret=await setting(env.DB,'webhook_secret');
         if(!secret||!await same(req.headers.get('X-Telegram-Bot-Api-Secret-Token')||'',secret))return json({error:'Forbidden'},403);
