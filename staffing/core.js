@@ -304,11 +304,15 @@ export const PREP = 30;
 export function usage(plan, ctx, runs, absent = []) {
   const S = settingsOf(ctx.settings), M = 1440, extraRule = +S.dealerExtra || 0;
   const open = new Uint8Array(M), need = new Uint8Array(M);
+  // A table closed and reopened (PPM splits runs) is still one table: count each table once per minute.
+  const byTable = new Map();
   for (const r of runs || []) {
-    const a = Math.max(0, Math.floor(r.from)), b = Math.min(M, Math.ceil(r.to));
-    for (let m = a; m < b; m++) open[m]++;
-    for (let m = Math.max(0, a - PREP); m < Math.min(M, b + PREP); m++) need[m]++;
+    const k = r.table || '?'; if (!byTable.has(k)) byTable.set(k, { open: new Uint8Array(M), need: new Uint8Array(M) });
+    const t = byTable.get(k), a = Math.max(0, Math.floor(r.from)), b = Math.min(M, Math.ceil(r.to));
+    for (let m = a; m < b; m++) t.open[m] = 1;
+    for (let m = Math.max(0, a - PREP); m < Math.min(M, b + PREP); m++) t.need[m] = 1;
   }
+  for (const t of byTable.values()) for (let m = 0; m < M; m++) { open[m] += t.open[m]; need[m] += t.need[m]; }
   const out = new Set((absent || []).map(lc));
   const bars = timeline(plan, ctx).filter((b) => !out.has(lc(b.name)));
   const dealersOn = new Uint8Array(M), people = new Map();
