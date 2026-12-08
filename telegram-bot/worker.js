@@ -164,6 +164,7 @@ export function tablesFor(seated, tableSeats) {
   return n;
 }
 export const tourneyText = {
+  t120: (t) => [`📣 Tournament today! ${t.name} starts in 2 hours (${t.startTime}).`, prizeLine(t), buyinLine(t), `🎯 Starting Stack: ${num(t.stack)}`, '', `📞 Contact us to reserve your tournament seat!`, CONTACT, `📍 Midori Casino 2F`].filter((l) => l !== null).join('\n'),
   t30: (t) => [`⏰ Starting in 30 minutes!`, `Today's ${t.name} kicks off at ${t.startTime}.`, prizeLine(t), buyinLine(t), '', `📞 Contact us to reserve your tournament seat!`, CONTACT, `📍 Midori Casino 2F`].filter((l) => l !== null).join('\n'),
   start: (t) => [`🃏 Shuffle up and deal! Today's ${t.name} has started!`, prizeLine(t), `💵 Buy-in: ${t.buyin ? peso(t.buyin) + ' (incl. fee)' : 'FREE'} | 🎯 Starting Stack: ${num(t.stack)}`,
     t.regEndsAt ? `⏳ Late Registration: until ${hm(t.regEndsAt)} (end of ${t.lateRegLabel})` : null, '', `📍 Contact us and come to Midori Casino 2F to join our tournament as soon as possible!`, CONTACT].filter((l) => l !== null).join('\n'),
@@ -177,16 +178,18 @@ export const tourneyText = {
 // One step for one tournament. prev = what was already announced (null the first time it is seen).
 // Returns { state, events: [{ key, text, photo? }] }. Commit state only together with the queued messages.
 export function tourneyStep(prev, t, nowMs) {
-  const st = { day: t.day, t30: false, start: false, tables: 1, full: false, level: 0, last: false, ...(prev || {}) };
+  const st = { day: t.day, t120: false, t30: false, start: false, tables: 1, full: false, level: 0, last: false, ...(prev || {}) };
   if (!prev && t.started && t.startedAt && nowMs - t.startedAt > 15 * 60e3) {
     // First seen well after the start (e.g. the bot was just switched on): nothing old is announced.
-    Object.assign(st, { t30: true, start: true, tables: Math.max(1, tablesFor(t.seated, t.tableSeats)), full: t.seated >= t.totalSeats, level: t.levelNo, last: t.lateRegIdx >= 0 && t.idx >= t.lateRegIdx });
+    Object.assign(st, { t120: true, t30: true, start: true, tables: Math.max(1, tablesFor(t.seated, t.tableSeats)), full: t.seated >= t.totalSeats, level: t.levelNo, last: t.lateRegIdx >= 0 && t.idx >= t.lateRegIdx });
     return { state: st, events: [] };
   }
   const ev = [];
+  // ⓪ 2 hours before the planned start (sent between 120 and 100 minutes before).
+  if (!st.t120 && !t.started && t.startAt && nowMs >= t.startAt - 120 * 60e3 && nowMs < t.startAt - 100 * 60e3) { st.t120 = true; ev.push({ key: 't120', text: tourneyText.t120(t) }); }
   // ① 30 minutes before the planned start (sent between 30 and 20 minutes before; never after the clock starts).
   if (!st.t30 && !t.started && t.startAt && nowMs >= t.startAt - 30 * 60e3 && nowMs < t.startAt - 20 * 60e3) { st.t30 = true; ev.push({ key: 't30', text: tourneyText.t30(t) }); }
-  if (t.started) st.t30 = true;
+  if (t.started) st.t30 = st.t120 = true;
   // ② Started: clock running and at least 5 players seated (with the TV picture).
   let startNow = false;
   if (!st.start && t.started && t.seated >= 5) { st.start = startNow = true; ev.push({ key: 'start', text: tourneyText.start(t), photo: DISPLAY_URL + t.id }); }
@@ -446,7 +449,7 @@ export async function update(env,u) {
             else{
               const regEndsAt=t.regEndsAt||(t.startAt||time*1000)+3600e3;
               const sample={...t,regEndsAt,seated:Math.max(t.seated,10),remaining:Math.max(t.remaining,10),label:t.levelNo>=3?t.label:'Level 3',blinds:t.levelNo>=3?t.blinds:'200 / 300 / 300'};
-              const list2=[{key:'t30',text:tourneyText.t30(sample)},{key:'start',text:tourneyText.start(sample),photo:DISPLAY_URL+t.id},{key:'table',text:tourneyText.table(sample,2)},{key:'full',text:tourneyText.full(sample)},{key:'level',text:tourneyText.level(sample)},{key:'last',text:tourneyText.last(sample)}];
+              const list2=[{key:'t120',text:tourneyText.t120(sample)},{key:'t30',text:tourneyText.t30(sample)},{key:'start',text:tourneyText.start(sample),photo:DISPLAY_URL+t.id},{key:'table',text:tourneyText.table(sample,2)},{key:'full',text:tourneyText.full(sample)},{key:'level',text:tourneyText.level(sample)},{key:'last',text:tourneyText.last(sample)}];
               list2.forEach((e,i)=>statements.push(tourneyJob(db,`test:${u.update_id}:${i}`,m.chat.id,e,time)));
             }
           }else if(owner&&privateChat&&cmd==='/status') {
