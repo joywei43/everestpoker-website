@@ -285,3 +285,21 @@ CREATE TABLE IF NOT EXISTS tourney_tx(id INTEGER PRIMARY KEY AUTOINCREMENT, tour
 CREATE INDEX IF NOT EXISTS tourney_tx_t ON tourney_tx(tourney_id,id);
 CREATE TABLE IF NOT EXISTS tourney_events(id INTEGER PRIMARY KEY AUTOINCREMENT, tourney_id INTEGER NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS tourney_events_t ON tourney_events(tourney_id,id);
+
+-- ===== Cash-game point promotions (Admin → Promo Points) =====
+-- Points are worked out from play_sessions each time; only redemptions and manual adjustments are stored.
+-- rules: [{blinds:'25 / 50', min_buy_in:5000, rate:1}], options: [{key, name, points, value, reward_type}]. rounding: minute | hour (full hours per day only).
+CREATE TABLE IF NOT EXISTS promo_campaigns(id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, from_day TEXT NOT NULL, to_day TEXT NOT NULL, rules TEXT NOT NULL DEFAULT '[]', options TEXT NOT NULL DEFAULT '[]',
+ rounding TEXT NOT NULL DEFAULT 'minute', active INTEGER NOT NULL DEFAULT 1, note TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '');
+-- points_c = points × 100 (redeem is negative). reward_id = the Tournament Tickets reward written to the member's Rewards.
+CREATE TABLE IF NOT EXISTS promo_ledger(id INTEGER PRIMARY KEY AUTOINCREMENT, campaign_id INTEGER NOT NULL, member_id INTEGER NOT NULL REFERENCES members(id), kind TEXT NOT NULL, points_c INTEGER NOT NULL,
+ option_key TEXT NOT NULL DEFAULT '', option_name TEXT NOT NULL DEFAULT '', value INTEGER NOT NULL DEFAULT 0, reward_id INTEGER, note TEXT NOT NULL DEFAULT '', created_by TEXT NOT NULL DEFAULT '', approved_by TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL,
+ voided INTEGER NOT NULL DEFAULT 0, void_reason TEXT NOT NULL DEFAULT '', voided_by TEXT NOT NULL DEFAULT '', voided_at INTEGER, used_at INTEGER, used_by TEXT NOT NULL DEFAULT '', used_note TEXT NOT NULL DEFAULT '');
+CREATE INDEX IF NOT EXISTS promo_ledger_member ON promo_ledger(campaign_id,member_id);
+-- The Christmas 2026 promotion, set up once (managers can change it in Admin afterwards).
+INSERT INTO promo_campaigns(name,from_day,to_day,rules,options,rounding,active,note,created_at,created_by,updated_at,updated_by)
+ SELECT 'Christmas Cash Game Rewards','2026-12-07','2026-12-24',
+ '[{"blinds":"25 / 50","min_buy_in":5000,"rate":1},{"blinds":"50 / 100","min_buy_in":10000,"rate":2.5}]',
+ '[{"key":"kob","name":"Knock Out Bounty Ticket","points":15,"value":600,"reward_type":"tournament_ticket"},{"key":"xmas","name":"Christmas Gift Special Ticket","points":25,"value":1200,"reward_type":"tournament_ticket"}]',
+ 'minute',1,'Points from different qualifying stakes may be combined. Tickets are non-transferable and cannot be exchanged for cash. Unredeemed points expire after the promotion.',1796572800,'setup',1796572800,'setup'
+ WHERE NOT EXISTS (SELECT 1 FROM promo_campaigns WHERE name='Christmas Cash Game Rewards' AND from_day='2026-12-07');
