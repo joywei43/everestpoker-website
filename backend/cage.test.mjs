@@ -123,6 +123,12 @@ console.log('cage insurance ok');
   assert.equal((await call('/cage/card/off', 'POST', { uid: '04A1B2C3', ...ok }, maria)).status, 200);
   assert.equal((await call('/cage/card/04A1B2C3', 'GET', null, maria)).body.inactive, true);
   assert.equal((await call('/cage/card/xx', 'GET', null, maria)).status, 400);
+  // Cards given: list of every card in use with its member; off=1 adds turned-off cards.
+  c = await call('/cage/cards?all=1', 'GET', null, maria);
+  assert.equal(c.status, 200); assert.deepEqual(c.body.cards.map((x) => x.uid), ['3912374512'], 'only cards in use');
+  assert.equal(c.body.cards[0].member.member_no, a); assert.equal(c.body.cards[0].member.nickname, 'Card Tester A');
+  c = await call('/cage/cards?all=1&off=1', 'GET', null, maria);
+  assert.equal(c.body.cards.length, 2); assert.equal(c.body.cards[0].active, true); assert.equal(c.body.cards[1].active, false);
   // Too many wrong passwords for one account → wait.
   for (let i = 0; i < 5; i++) await call('/cage/card/off', 'POST', { uid: '3912374512', approver_user: 'Ana', approver_password: 'bad' }, maria);
   assert.equal((await call('/cage/card/off', 'POST', { uid: '3912374512', approver_user: 'Ana', approver_password: 'ana-pass' }, maria)).status, 429, 'locked after 5 wrong tries');

@@ -30,6 +30,12 @@ async function handleCards(req, env, path, now, reply, user, role) {
     return reply({ uid, card: { uid, linked_at: c.linked_at, linked_by: c.linked_by }, member });
   }
   if (path === '/cage/cards' && req.method === 'GET') {
+    const q = new URL(req.url).searchParams;
+    // ?all=1 → every card in use (one row per card) with its member, newest first; ?all=1&off=1 adds turned-off / replaced cards.
+    if (q.get('all')) {
+      const rows = (await env.DB.prepare(`SELECT c.uid,c.active,c.linked_at,c.linked_by,c.approved_by,c.replaced_at,c.replaced_by,m.member_no,m.surname,m.middle_name,m.family_name,m.nickname,m.nationality,m.status FROM member_cards c JOIN members m ON m.id=c.member_id ${q.get('off') ? '' : 'WHERE c.active=1'} ORDER BY c.active DESC, c.linked_at DESC LIMIT 5000`).all()).results || [];
+      return reply({ cards: rows.map((r) => ({ uid: r.uid, active: !!r.active, linked_at: r.linked_at, linked_by: r.linked_by, approved_by: r.approved_by, replaced_at: r.replaced_at, replaced_by: r.replaced_by, member: { member_no: r.member_no, name: displayName(r), nickname: r.nickname || '', nationality: r.nationality || '', status: r.status } })) });
+    }
     const no = normNo(new URL(req.url).searchParams.get('member_no') || '');
     const m = no && await env.DB.prepare('SELECT id FROM members WHERE member_no=? COLLATE NOCASE').bind(no).first();
     if (!m) return reply({ error: 'Member not found.' }, 404);
