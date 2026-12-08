@@ -354,3 +354,15 @@ export function lateOf(plan, ctx, name, arrived) {
   const start = Math.min(...bars.map((b) => b.from)), at = (a - 600 + 1440) % 1440;
   return { start: bars.find((b) => b.from === start).start, minutes: Math.max(0, at - start) };
 }
+
+// ---------- Tables PPM does not record (tournaments) ----------
+// A day plan may carry extraTables: [{name, start:'HH:MM', end:'HH:MM'}], typed in by a supervisor.
+// They count like PPM tables: dealers needed, set-up / close-down, idle time.
+export function extraRuns(plan) {
+  return ((plan && plan.extraTables) || []).map((t) => {
+    const a = toMin(t.start), b = toMin(t.end); if (a == null || b == null) return null;
+    const from = (a - 600 + 1440) % 1440, to = from + (((b - a + 1440) % 1440) || 1440);
+    return { table: t.name || 'Tournament', from, to: Math.min(1440, to), extra: true };
+  }).filter(Boolean);
+}
+export const extraHours = (plan) => Math.round(extraRuns(plan).reduce((s, r) => s + r.to - r.from, 0) / 6) / 10;

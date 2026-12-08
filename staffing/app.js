@@ -98,8 +98,8 @@ function ganttHtml(day, plan, att = {}, runs = null) {
   const grid = `<div class="gtrack-bg">${hours.map((h) => `<span style="left:${pct(h * 60)}%"></span>`).join('')}</div>`;
   // Tables from PPM on top: the bar is open time, the light ends are the 30-minute set-up / close-down.
   const tables = U ? [...new Set(runs.map((r) => r.table))].sort() : [];
-  const tableRows = tables.map((t) => `<div class="grow"><div class="gname"><span class="gdot" style="background:var(--gold)"></span><b>${esc(t)}</b><small>table</small></div>
-      <div class="gtrack">${grid}${nowLine}${runs.filter((r) => r.table === t).map((r) => `<div class="gprep" style="left:${pct(Math.max(h0 * 60, r.from - C.PREP))}%;width:${pct(Math.min(h1 * 60, r.to + C.PREP)) - pct(Math.max(h0 * 60, r.from - C.PREP))}%"></div><div class="gbar gtable" style="left:${pct(r.from)}%;width:${pct(r.to) - pct(r.from)}%" title="${esc(t)} ${tl(r.from)}–${r.live ? 'now' : tl(r.to)}"><span>${tl(r.from)}–${r.live ? 'open' : tl(r.to)} · ${hm(r.to - r.from)}</span></div>`).join('')}</div></div>`).join('');
+  const tableRows = tables.map((t) => `<div class="grow"><div class="gname"><span class="gdot" style="background:${runs.some((r) => r.table === t && r.extra) ? 'var(--blue)' : 'var(--gold)'}"></span><b>${esc(t)}</b><small>${runs.some((r) => r.table === t && r.extra) ? 'tournament' : 'table'}</small></div>
+      <div class="gtrack">${grid}${nowLine}${runs.filter((r) => r.table === t).map((r) => `<div class="gprep" style="left:${pct(Math.max(h0 * 60, r.from - C.PREP))}%;width:${pct(Math.min(h1 * 60, r.to + C.PREP)) - pct(Math.max(h0 * 60, r.from - C.PREP))}%"></div><div class="gbar gtable ${r.extra ? 'gtour' : ''}" style="left:${pct(r.from)}%;width:${pct(r.to) - pct(r.from)}%" title="${esc(t)} ${tl(r.from)}–${r.live ? 'now' : tl(r.to)}"><span>${tl(r.from)}–${r.live ? 'open' : tl(r.to)} · ${hm(r.to - r.from)}</span></div>`).join('')}</div></div>`).join('');
   const openRow = U ? `<div class="grow cov"><div class="gname"><b>Tables open</b></div><div class="gcells">${hours.map((h) => { const sl = U.open.slice(h * 60, h * 60 + 60), mx = Math.max(...sl); return `<span class="${mx ? 'tb' : ''}" title="${esc(C.hourLabel(h * 60))}">${mx || ''}</span>`; }).join('')}</div></div>` : '';
   const extraRow = U ? `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor('dealer')}"></span>Extra dealers</div><div class="gcells">${hours.map((h) => { const mn = U.extraDealer.slice(h * 60, h * 60 + 60).reduce((a, v) => a + v, 0), mx = Math.max(...U.extraDealer.slice(h * 60, h * 60 + 60)); return `<span class="${mx ? 'gap' : ''}" title="${esc(C.hourLabel(h * 60))} · ${hm(mn)} of extra dealer time">${mx ? '+' + mx : ''}</span>`; }).join('')}</div></div>` : '';
   const rows = bars.map((b) => { const st = (att[b.name] || {}).status, pu = U && U.person.find((x) => x.name === b.name);
@@ -136,6 +136,7 @@ async function vToday(view) {
   const day = hashParts().q.get('d') || bizToday();
   await load(C.addDays(day, -1), C.addDays(day, 1));
   let runs = null; try { const r = await api('/staffing/runs?' + new URLSearchParams({ day })); runs = C.runsToMinutes(r.runs, r.start, r.now); } catch (e) {}
+  const extra = C.extraRuns(D.days[day]); if (extra.length) runs = [...(runs || []), ...extra];
   const saved = !!D.days[day], plan = planOf(day), att = (D.attend[day] && D.attend[day].marks) || {}, issues = C.checkDay(day, plan, ctx());
   const wm = C.workMap(plan, D.templates, D.settings);
   const onLeave = D.leaves.filter((l) => l.status === 'approved' && l.from <= day && l.to >= day);
@@ -154,6 +155,7 @@ async function vToday(view) {
       <div class="tile"><div class="k">On leave</div><div class="v">${onLeave.length}</div></div>
       ${(() => { const list = Object.entries(att).filter(([, m]) => m && m.ot), tot = list.reduce((a, [n, m]) => a + ((C.overtimeOf(plan, ctx(), n, m.ot.until) || { minutes: 0 }).minutes), 0), notOk = list.filter(([, m]) => !m.ot.approvedBy).length; return `<div class="tile"><div class="k">Overtime</div><div class="v" style="color:${notOk ? 'var(--red)' : 'inherit'}">${hm(tot)}</div><div class="small ${notOk ? '' : 'muted'}" style="${notOk ? 'color:var(--red)' : ''}">${list.length ? `${list.length} person(s)${notOk ? ` · ${notOk} not approved` : ' · all approved'}` : 'none recorded'}</div></div>`; })()}
     </div>
+    ${plan.type === 'closed' ? '' : extraTablesCard(day)}
     ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Tables and staff, hour by hour</h2><span class="small muted">Business day from 10:00. Gold = tables open in PPM; hatched = idle; red line = now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att, runs)}</div></section>`}
     ${plan.type === 'closed' ? '<div class="card"><h2>Closed</h2><p class="sub">No shifts today.</p></div>' : plan.shifts.map((s, i) => {
       const info = C.shiftInfo(s, D.templates, D.settings, plan.type);
@@ -173,6 +175,7 @@ async function vToday(view) {
     ${issues.length ? `<section class="card"><h2>Check</h2><div class="issues">${issues.map((x) => `<div class="${x.level === 'error' ? 'e' : 'w'}">• ${esc(x.text)}</div>`).join('')}</div></section>` : ''}
     <section class="card"><h2>Not working today</h2><p class="sub">${offToday.length ? offToday.map((p) => { const a = C.availability(p, day, D.leaves); return `<span class="chip ${a.block ? 'red' : ''}">${esc(p.name)}${a.block ? ' · ' + esc(a.block) : ''}</span>`; }).join(' ') : 'Everyone is working.'}</p>
     <p class="small muted">Attendance is saved straight away. ${D.settings.tipSync ? 'Someone marked Absent is taken off the day for shared tips in the cage.' : ''}</p></section>`;
+  wireExtraTables(view, day);
   const go = (d) => { location.hash = '#/today?d=' + d; };
   document.getElementById('prev').onclick = () => go(C.addDays(day, -1));
   document.getElementById('next').onclick = () => go(C.addDays(day, 1));
@@ -186,6 +189,28 @@ async function vToday(view) {
     else marks[n] = { ...prev, status: st, ...(st !== 'absent' && day === bizToday() ? { in: manilaNow().time } : {}) };
     try { await save('attend', day, { marks }, cur ? cur._v : 0); vToday(view); } catch (e) { toast(e.message, 'err'); vToday(view); }
   });
+}
+
+// Tournament (or other) tables PPM does not record: typed in so they count in the staff comparison.
+function extraTablesCard(day) {
+  const list = (D.days[day] && D.days[day].extraTables) || [], edit = isManager();
+  if (!list.length && !edit) return '';
+  return `<section class="card"><div class="row between"><h2>Tournament tables</h2><span class="small muted">Tables PPM does not record. They count like PPM tables for dealers and idle time.</span></div>
+    <div id="xt" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${list.map((t, i) => `<div class="row" data-xt="${i}"><input type="text" name="name" value="${esc(t.name || '')}" maxlength="40" style="width:170px" ${edit ? '' : 'disabled'}><label class="small">Opened <input type="time" name="start" value="${esc(t.start || '')}" ${edit ? '' : 'disabled'}></label><label class="small">Closed <input type="time" name="end" value="${esc(t.end || '')}" ${edit ? '' : 'disabled'}></label>${edit ? '<button class="btn sm" type="button" data-xtdel>Remove</button>' : ''}</div>`).join('') || '<p class="muted small">None for this day.</p>'}</div>
+    ${edit ? '<div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="xtadd">+ Add a table</button><button class="btn sm primary" type="button" id="xtsave">Save tables</button><span id="xtm" class="small muted"></span></div>' : ''}</section>`;
+}
+function wireExtraTables(view, day) {
+  const add = document.getElementById('xtadd'); if (!add) return;
+  const read = () => [...view.querySelectorAll('[data-xt]')].map((r) => ({ name: r.querySelector('[name=name]').value.trim() || 'Tournament', start: r.querySelector('[name=start]').value, end: r.querySelector('[name=end]').value }));
+  const box = document.getElementById('xt');
+  add.onclick = () => { const n = view.querySelectorAll('[data-xt]').length; if (!n) box.innerHTML = ''; const d = document.createElement('div'); d.className = 'row'; d.dataset.xt = n; d.innerHTML = `<input type="text" name="name" value="Tournament ${n + 1}" maxlength="40" style="width:170px"><label class="small">Opened <input type="time" name="start"></label><label class="small">Closed <input type="time" name="end"></label><button class="btn sm" type="button" data-xtdel>Remove</button>`; box.appendChild(d); d.querySelector('[data-xtdel]').onclick = () => d.remove(); };
+  view.querySelectorAll('[data-xtdel]').forEach((b) => b.onclick = () => b.closest('[data-xt]').remove());
+  document.getElementById('xtsave').onclick = async () => {
+    const list = read(); if (list.some((t) => !t.start || !t.end)) { document.getElementById('xtm').textContent = 'Fill in when each table opened and closed.'; return; }
+    const cur = D.days[day], p = clone(cur || planOf(day)); for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k];
+    p.extraTables = list;
+    try { await save('day', day, p, cur ? cur._v : 0); toast('Tournament tables saved'); vToday(view); } catch (e) { document.getElementById('xtm').textContent = e.message; }
+  };
 }
 
 // Mark someone late: when they arrived; the minutes late show straight away.
@@ -620,6 +645,7 @@ async function vReports(view) {
   const dayOt = (d) => Object.keys((D.attend[d] && D.attend[d].marks) || {}).reduce((a, n) => a + ((otMin(d, n) || { min: 0 }).min), 0);
   const manHours = (d) => { let h = 0; for (const [, slots] of C.workMap(plans[d], D.templates, D.settings)) h += C.dayHours(slots); return Math.round(h * 10) / 10; };
   const short = (d) => C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error' && /short/.test(x.text)).length;
+  if (st) for (const d of days) st.tableHours[d] = Math.round(((st.tableHours[d] || 0) + C.extraHours(plans[d])) * 10) / 10; // tournament tables typed in Today
   const sumMH = planned.reduce((a, d) => a + manHours(d), 0), sumTH = st ? planned.reduce((a, d) => a + (st.tableHours[d] || 0), 0) : 0;
   const csv = () => { const rows = [['Name', 'Days', 'Hours', 'Late', 'Absent', 'Overtime (h)', 'Overtime not approved (h)', ...D.settings.roles.map((r) => r.name)], ...totals.map((p) => { const a = att(p.name); return [p.name, p.days, p.hours, a.late, a.absent, (a.ot / 60).toFixed(2), (a.otNo / 60).toFixed(2), ...D.settings.roles.map((r) => p.byRole[r.id] || 0)]; })]; const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([rows.map((r) => r.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(',')).join('\r\n')], { type: 'text/csv' })); a.download = `Everest-staffing-${from}-${to}.csv`; a.click(); };
   const max = st ? Math.max(1, ...st.byWeekday.flat()) : 1;
