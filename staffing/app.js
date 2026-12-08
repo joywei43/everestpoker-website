@@ -192,18 +192,21 @@ async function vToday(view) {
 }
 
 // Tournament (or other) tables PPM does not record: typed in so they count in the staff comparison.
+// Tournament tables are T5, T3, T2, T1 (the order they open in the tournament system).
+const TOURNEY_TABLES = ['T5', 'T3', 'T2', 'T1'];
+const xtSelect = (val, edit) => `<select name="name" style="width:110px" ${edit ? '' : 'disabled'}>${[...TOURNEY_TABLES, ...(val && !TOURNEY_TABLES.includes(val) ? [val] : [])].map((n) => `<option ${n === val ? 'selected' : ''}>${esc(n)}</option>`).join('')}</select>`;
 function extraTablesCard(day) {
   const list = (D.days[day] && D.days[day].extraTables) || [], edit = isManager();
   if (!list.length && !edit) return '';
   return `<section class="card"><div class="row between"><h2>Tournament tables</h2><span class="small muted">Tables PPM does not record. They count like PPM tables for dealers and idle time.</span></div>
-    <div id="xt" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${list.map((t, i) => `<div class="row" data-xt="${i}"><input type="text" name="name" value="${esc(t.name || '')}" maxlength="40" style="width:170px" ${edit ? '' : 'disabled'}><label class="small">Opened <input type="time" name="start" value="${esc(t.start || '')}" ${edit ? '' : 'disabled'}></label><label class="small">Closed <input type="time" name="end" value="${esc(t.end || '')}" ${edit ? '' : 'disabled'}></label>${edit ? '<button class="btn sm" type="button" data-xtdel>Remove</button>' : ''}</div>`).join('') || '<p class="muted small">None for this day.</p>'}</div>
+    <div id="xt" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${list.map((t, i) => `<div class="row" data-xt="${i}">${xtSelect(t.name || '', edit)}<label class="small">Opened <input type="time" name="start" value="${esc(t.start || '')}" ${edit ? '' : 'disabled'}></label><label class="small">Closed <input type="time" name="end" value="${esc(t.end || '')}" ${edit ? '' : 'disabled'}></label>${edit ? '<button class="btn sm" type="button" data-xtdel>Remove</button>' : ''}</div>`).join('') || '<p class="muted small">None for this day.</p>'}</div>
     ${edit ? '<div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="xtadd">+ Add a table</button><button class="btn sm primary" type="button" id="xtsave">Save tables</button><span id="xtm" class="small muted"></span></div>' : ''}</section>`;
 }
 function wireExtraTables(view, day) {
   const add = document.getElementById('xtadd'); if (!add) return;
   const read = () => [...view.querySelectorAll('[data-xt]')].map((r) => ({ name: r.querySelector('[name=name]').value.trim() || 'Tournament', start: r.querySelector('[name=start]').value, end: r.querySelector('[name=end]').value }));
   const box = document.getElementById('xt');
-  add.onclick = () => { const n = view.querySelectorAll('[data-xt]').length; if (!n) box.innerHTML = ''; const d = document.createElement('div'); d.className = 'row'; d.dataset.xt = n; d.innerHTML = `<input type="text" name="name" value="Tournament ${n + 1}" maxlength="40" style="width:170px"><label class="small">Opened <input type="time" name="start"></label><label class="small">Closed <input type="time" name="end"></label><button class="btn sm" type="button" data-xtdel>Remove</button>`; box.appendChild(d); d.querySelector('[data-xtdel]').onclick = () => d.remove(); };
+  add.onclick = () => { const n = view.querySelectorAll('[data-xt]').length; if (!n) box.innerHTML = ''; const used = read().map((t) => t.name), next = TOURNEY_TABLES.find((x) => !used.includes(x)) || TOURNEY_TABLES[0]; const d = document.createElement('div'); d.className = 'row'; d.dataset.xt = n; d.innerHTML = `${xtSelect(next, true)}<label class="small">Opened <input type="time" name="start"></label><label class="small">Closed <input type="time" name="end"></label><button class="btn sm" type="button" data-xtdel>Remove</button>`; box.appendChild(d); d.querySelector('[data-xtdel]').onclick = () => d.remove(); };
   view.querySelectorAll('[data-xtdel]').forEach((b) => b.onclick = () => b.closest('[data-xt]').remove());
   document.getElementById('xtsave').onclick = async () => {
     const list = read(); if (list.some((t) => !t.start || !t.end)) { document.getElementById('xtm').textContent = 'Fill in when each table opened and closed.'; return; }
