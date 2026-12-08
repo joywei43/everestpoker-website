@@ -156,4 +156,11 @@ const br = C.payoutList(gb, 40, 40000); assert.equal(br.brokenGtd, true); assert
 assert.equal(br.rows.reduce((a, r) => a + r.amount, 0), 40000); assert.ok(br.rows[0].amount >= 6000 && br.rows[1].amount >= 4000 && br.rows[3].amount >= 4000, JSON.stringify(br.rows));
 const br2 = C.payoutList(gb, 12, 12000); assert.equal(br2.places, 2, '12 entries: 2 places (2nd at least ₱4,000)'); assert.equal(br2.rows[1].amount >= 4000, true);
 assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [4500, 4000, 1500]);
+// Blinds in steps of 100, never negative.
+{ const bad = (lv) => C.cleanConfig({ ...C.defaultConfig(), levels: lv });
+  assert.throws(() => bad([{ type: 'level', sb: 100, bb: 250, ante: 0, minutes: 15 }]), /Level 1: BB 250 — blinds and ante go in steps of 100/);
+  assert.throws(() => bad([{ type: 'level', sb: 100, bb: 200, ante: 0, minutes: 15 }, { type: 'break', minutes: 10 }, { type: 'level', sb: -100, bb: 200, ante: 0, minutes: 15 }]), /Level 2: SB cannot be negative/);
+  assert.throws(() => bad([{ type: 'level', sb: 100, bb: 200, ante: 50, minutes: 15 }]), /BB ante 50/);
+  assert.equal(bad([{ type: 'level', sb: 0, bb: 100, ante: 0, minutes: 15 }]).levels[0].bb, 100);
+  assert.doesNotThrow(() => C.cleanConfig(C.defaultConfig())); }
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');

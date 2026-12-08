@@ -592,7 +592,7 @@ function settingsView() {
 `,
     blinds: `    <h2>Blind structure</h2>
       <table><tr><th></th><th>Type</th><th>SB</th><th>BB</th><th>BB ante</th><th>Min</th><th title="Chip race during this break, e.g. 25">Chip race</th><th></th></tr>${L.map((l, i) => `<tr class="lv-row"><td class="sub mini" style="white-space:nowrap">${esc(C.itemLabel(L, i))}</td><td><select data-lv="${i}.type" style="min-width:86px"><option value="level" ${l.type !== 'break' ? 'selected' : ''}>Level</option><option value="break" ${l.type === 'break' ? 'selected' : ''}>Break</option></select></td>
-        ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" data-lv="${i}.sb" value="${l.sb}"></td><td><input type="number" data-lv="${i}.bb" value="${l.bb}"></td><td><input type="number" data-lv="${i}.ante" value="${l.ante}"></td>`}
+        ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" min="0" step="100" data-lv="${i}.sb" value="${l.sb}" class="${(l.sb < 0 || l.sb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.bb" value="${l.bb}" class="${(l.bb < 0 || l.bb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.ante" value="${l.ante}" class="${(l.ante < 0 || l.ante % 100) ? 'bad-in' : ''}"></td>`}
         <td><input type="number" step="0.5" data-lv="${i}.minutes" value="${l.minutes}" style="width:70px"></td><td>${l.type === 'break' ? `<input data-lv="${i}.chipRace" value="${esc(l.chipRace || '')}" placeholder="e.g. 25" style="width:80px">` : ''}</td><td class="r" style="white-space:nowrap"><button class="link" data-act="lv-up" data-i="${i}">↑</button><button class="link" data-act="lv-down" data-i="${i}">↓</button><button class="link" data-act="lv-ins" data-i="${i}">+</button><button class="link" data-act="lv-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><button data-act="lv-add" data-k="level">+ Level</button><button data-act="lv-add" data-k="break">+ Break</button><button data-act="lv-mins">Set all level minutes…</button></div>
       <div class="sub" style="margin-top:8px">To replace the whole structure, edit the Blind Structure sheet of the Excel template and use ⬆ Upload Excel at the top.</div>`,
@@ -975,13 +975,24 @@ document.addEventListener('change', (e) => {
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
-  if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
+  if (draftInput(el, true) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
 });
-function draftInput(el) {
+function draftInput(el, done) {
   if (!S.draft) return false;
   const val = () => el.type === 'checkbox' ? el.checked : el.type === 'number' || el.dataset.num ? Number(el.value) : el.value;
   if (el.dataset.d) { const parts = el.dataset.d.split('.'); let o = S.draft; for (const p of parts.slice(0, -1)) o = o[p]; o[parts[parts.length - 1]] = val(); return true; }
-  if (el.dataset.lv) { const [i, k] = el.dataset.lv.split('.'); S.draft.config.levels[i][k] = k === 'type' || k === 'chipRace' ? el.value : Number(el.value); return true; }
+  if (el.dataset.lv) {
+    const [i, k] = el.dataset.lv.split('.');
+    let v = k === 'type' || k === 'chipRace' ? el.value : Number(el.value);
+    // SB / BB / ante: steps of 100, never negative (rounded to the nearest 100).
+    // While typing only mark it; when the field is left, round to the nearest 100.
+    if (['sb', 'bb', 'ante'].includes(k)) {
+      const r = Math.max(0, Math.round((v || 0) / C.BLIND_STEP) * C.BLIND_STEP);
+      if (!done) el.classList.toggle('bad-in', r !== v);
+      else { if (r !== v) { toast(`Blinds and ante go in steps of ${C.BLIND_STEP} and cannot be negative: ${v} → ${r}`, true); el.value = r; } v = r; el.classList.remove('bad-in'); }
+    }
+    S.draft.config.levels[i][k] = v; return true;
+  }
   if (el.dataset.tb) { const [i, k] = el.dataset.tb.split('.'); S.draft.config.tables[i][k] = k === 'open' ? el.checked : k === 'seats' ? Number(el.value) : el.value; return true; }
   return false;
 }
