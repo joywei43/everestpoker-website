@@ -51,6 +51,7 @@ jobs:
             echo ',"groups":'; q "SELECT g.id, g.name, g.kind, g.owner, g.sort, g.active, l.label FROM member_groups g LEFT JOIN group_labels l ON l.group_id=g.id ORDER BY g.sort"
             echo ',"table_revenue":'; q "SELECT day, table_name, revenue FROM table_revenue ORDER BY day"
             echo ',"daily_reports":'; q "SELECT day, revenue FROM daily_reports ORDER BY day"
+            echo ',"staffing":'; q "SELECT kind, id, data, version FROM staffing_docs WHERE deleted=0 AND (kind IN ('settings','person','template','leave') OR id >= '2026-12-01')"
             echo '}'
           } > /tmp/out.json
           openssl rand -hex 32 > /tmp/k
