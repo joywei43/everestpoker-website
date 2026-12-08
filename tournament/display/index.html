@@ -16,7 +16,7 @@ html,body{margin:0;height:100%;background:radial-gradient(ellipse at top,#10294a
 .screen{height:100vh;display:grid;grid-template-rows:auto 1fr auto;padding:1.2vh 1.2vw;gap:1.2vh}
 .head{display:grid;grid-template-columns:14vw 1fr 14vw;align-items:center;border-bottom:1px solid var(--line);padding-bottom:1vh}
 .head img{height:9vh;object-fit:contain}
-.head .spade{justify-self:end;font-size:9vh;color:var(--gold2);line-height:1}
+.head .partner{justify-self:end;height:9vh;width:auto;object-fit:contain}
 .title{text-align:center}.title h1{margin:0;font-size:7.4vh;font-weight:700;letter-spacing:.03em;line-height:1}.title div{color:var(--gold2);font-size:2.8vh;letter-spacing:.14em;font-weight:600}
 .body{display:grid;grid-template-columns:24vw 1fr 27vw;gap:1.2vw;min-height:0}
 .panel{background:rgba(13,32,56,.85);border:1px solid var(--line);border-radius:1.2vh;padding:1.6vh 1.4vw;min-height:0;overflow:hidden}
@@ -89,7 +89,7 @@ function draw(full) {
   if (full || layout !== 'clock') drawClock(at); else clockBits(at);
 }
 function head() {
-  return `<div class="head"><img src="../../admin/logo.png" alt=""><div class="title"><h1>${esc(D.name)}</h1><div>${esc(D.subtitle || '')}</div></div><div class="spade">♠</div></div>`;
+  return `<div class="head"><img src="../../admin/logo.png" alt=""><div class="title"><h1>${esc(D.name)}</h1><div>${esc(D.subtitle || '')}</div></div><img class="partner" src="midori-logo.png" alt="MIDORI"></div>`;
 }
 function drawClock(at) {
   layout = 'clock';
