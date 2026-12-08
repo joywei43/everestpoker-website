@@ -18,7 +18,9 @@ for (const n of [1, 2, 3, 7, 10, 12, 15, 30, 45]) {
   assert.equal(p.length, n); assert.equal(Math.round(p.reduce((s, v) => s + v, 0) * 10) / 10, 100);
   for (let i = 1; i < n; i++) assert.ok(p[i] <= p[i - 1], 'never more than the place above');
 }
-assert.deepEqual(C.payoutPercents(7), [38.6, 19.3, 12.9, 9.6, 7.7, 6.4, 5.5]);
+assert.deepEqual(C.payoutPercents(7), [35, 22, 14, 10, 8, 6, 5]);
+for (let n = 1; n <= 10; n++) assert.equal(Math.round(C.PAYOUT_CHART[n].reduce((a, v) => a + v, 0) * 10) / 10, 100, 'chart ' + n + ' adds up');
+assert.equal(C.paidPlaces(100, { template: 'p8' }), 8); assert.equal(C.paidPlaces(30, { template: 'p8' }), 3);
 const p15 = C.payoutPercents(15); assert.equal(p15[0], 30); assert.equal(p15[9], p15[11]); assert.equal(p15[12], p15[14]);
 
 // Amounts: rounded down to ₱100, leftover to first, total exact.
@@ -137,4 +139,11 @@ assert.equal(C.payoutList(gc, 30, 30000).gtd, undefined, 'bigger pool: template'
 assert.throws(() => C.cleanConfig({ ...gc, prize: { ...gc.prize, gtdTable: [{ amount: 5000 }, { amount: 4000 }] } }), /short by ₱1,000/);
 assert.ok(C.gtdCheck({ ...gc, prize: { ...gc.prize, gtdTable: [{ amount: 3000 }, { amount: 7000 }] } }).warnings.some((w) => /2nd place gets more/.test(w)));
 assert.equal(C.gtdFromTemplate(gc).reduce((a, r) => a + r.amount, 0), 10000);
+// Guarantee broken: ITM split, but no place under its guaranteed amount and new places at least the guaranteed minimum.
+const gb = C.cleanConfig({ buyin: { contrib: 1000, fee: 0, stack: 1 }, itm: { template: 'p10' }, prize: { mode: 'guaranteed', guarantee: 10000, unit: 100, gtdTable: [{ amount: 6000 }, { amount: 4000 }] } });
+const atG = C.payoutList(gb, 10, 10000); assert.equal(atG.gtd, true);
+const br = C.payoutList(gb, 40, 40000); assert.equal(br.brokenGtd, true); assert.equal(br.places, 4);
+assert.equal(br.rows.reduce((a, r) => a + r.amount, 0), 40000); assert.ok(br.rows[0].amount >= 6000 && br.rows[1].amount >= 4000 && br.rows[3].amount >= 4000, JSON.stringify(br.rows));
+const br2 = C.payoutList(gb, 12, 12000); assert.equal(br2.places, 2, '12 entries: 2 places (2nd at least ₱4,000)'); assert.equal(br2.rows[1].amount >= 4000, true);
+assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [4500, 4000, 1500]);
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');

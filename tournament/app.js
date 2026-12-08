@@ -19,6 +19,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const now = () => Date.now() + S.skew;
 const readOnly = () => S.role === 'senior' || S.role === 'dealer';
 const isManager = () => S.role === 'admin' || S.role === 'master';
+const plural = (w) => (/y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
 const nick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
 const tm = (sec) => new Date(sec * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -202,7 +203,7 @@ function stats() {
   const s = S.data.summary, cfg = S.data.config;
   return `<div class="grid g4">
     <div class="stat"><span>Players left</span><b>${s.remaining}</b></div>
-    <div class="stat"><span>Entries</span><b>${s.entries}</b><div class="sub">${s.buyins} buy-ins · ${s.rebuys} ${esc(cfg.rebuy.label.toLowerCase())}s${cfg.addon.enabled ? ` · ${s.addons} add-ons` : ''}</div></div>
+    <div class="stat"><span>Entries</span><b>${s.entries}</b><div class="sub">${s.buyins} buy-ins · ${s.rebuys} ${esc(plural(cfg.rebuy.label.toLowerCase()))}${cfg.addon.enabled ? ` · ${s.addons} add-ons` : ''}</div></div>
     <div class="stat"><span>Chips in play</span><b>${C.fmt(s.chips)}</b><div class="sub">Average ${C.fmt(s.avg)}${s.avg && clockNow() && levels()[clockNow().idx] && levels()[clockNow().idx].bb ? ' · ' + Math.round(s.avg / levels()[clockNow().idx].bb) + ' BB' : ''}</div></div>
     <div class="stat"><span>Prize pool</span><b style="color:var(--gold)">${C.peso(s.pool)}</b><div class="sub">${s.service || s.leaderboard ? `After ${[s.service ? cfg.prize.servicePct + '% service' : '', s.leaderboard ? cfg.prize.leaderboardPct + '% leaderboard' : ''].filter(Boolean).join(' + ')} · ` : ''}${s.overlay > 0 ? 'Overlay ' + C.peso(s.overlay) : s.overlay < 0 ? 'Kept ' + C.peso(-s.overlay) : 'From players'} · reg. fees ${C.peso(s.fees)}</div></div>
     <div class="stat"><span>ITM</span><b>${s.payouts.places} paid</b><div class="sub">${esc((C.ITM_TEMPLATES.find((t) => t.id === cfg.itm.template) || {}).name || '')}${s.payouts.manual ? ' · manual list' : ''}</div></div>
@@ -447,7 +448,7 @@ function playersView() {
   list.sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || a.tbl.localeCompare(b.tbl) || a.seat - b.seat);
   return `<div class="row" style="margin-bottom:12px"><div class="seg">${[['active', 'Playing'], ['out', 'Out'], ['itm', 'In the money'], ['all', 'All']].map(([k, l]) => `<button data-act="filter" data-k="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input id="pq" placeholder="Search name / number" value="${esc(S.q)}" style="max-width:260px"><span class="sub" style="margin-left:auto">${list.length} shown</span></div>
-    <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(d.config.rebuy.label)}s</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
+    <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(plural(d.config.rebuy.label))}</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
     ${list.map((e) => `<tr><td><b>${esc(nick(e))}</b><div class="sub">${esc(e.name)}</div></td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.member_no)}</a>` : '<span class="sub">guest</span>'} <span class="sub">${esc(e.nationality)}</span></td>
       <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${esc(e.tbl)} #${e.seat}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
       <td>${e.place ? `<b>${placeText(e)}</b>` : ''}</td><td class="r num">${e.paid_at ? `<span class="pill run">Paid ${C.peso(e.prize)}</span>` : e.due ? C.peso(e.due) : ''}</td>
@@ -464,7 +465,7 @@ function payoutsView() {
   const pe = S.payEdit;
   const total = (pe || rows).reduce((a, r) => a + (Number(r.amount) || 0), 0);
   return `<div class="split"><div>
-    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.gtd ? '<span class="pill itm">guaranteed table</span>' : ''}${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
+    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.gtd ? '<span class="pill itm">guaranteed table</span>' : ''}${s.payouts.brokenGtd ? '<span class="pill run">guarantee passed · ITM split, guaranteed amounts kept</span>' : ''}${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
     ${pe ? `<div class="card"><div class="sub">Type the amount for each place. A note can name a non-cash prize (e.g. "Main Event ticket"). The list stays fixed even if more players enter.</div>
         <table><tr><th>Place</th><th>Amount ₱</th><th>Note</th><th></th></tr>${pe.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-pe="${i}.amount" value="${r.amount}"></td><td><input data-pe="${i}.note" value="${esc(r.note || '')}"></td><td><button class="link" data-act="pe-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
         <div class="row" style="margin-top:8px"><button data-act="pe-add">+ Place</button><span class="sub">Total <b data-pe-total>${C.peso(total)}</b> · prize pool ${C.peso(s.pool)}</span></div>
@@ -476,7 +477,7 @@ function payoutsView() {
   </div><div>
     <h2>Prize pool</h2><div class="card">
       <div class="row" style="justify-content:space-between"><span>Buy-ins (${s.buyins} × ${C.peso(cfg.buyin.contrib)})</span><b class="num">${C.peso(part('buyin'))}</b></div>
-      <div class="row" style="justify-content:space-between"><span>${esc(cfg.rebuy.label)}s (${s.rebuys})</span><b class="num">${C.peso(part('rebuy'))}</b></div>
+      <div class="row" style="justify-content:space-between"><span>${esc(plural(cfg.rebuy.label))} (${s.rebuys})</span><b class="num">${C.peso(part('rebuy'))}</b></div>
       <div class="row" style="justify-content:space-between"><span>Add-ons (${s.addons})</span><b class="num">${C.peso(part('addon'))}</b></div>
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:6px"><span>From players</span><b class="num">${C.peso(s.contributions)}</b></div>
       ${s.service ? `<div class="row" style="justify-content:space-between"><span>− Staff / Service fee ${cfg.prize.servicePct}%</span><b class="num">${C.peso(s.service)}</b></div>` : ''}
@@ -488,7 +489,7 @@ function payoutsView() {
       <div class="row" style="justify-content:space-between"><span class="sub">Fees (house income)</span><span class="num">${C.peso(s.fees)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="sub">Paid out so far</span><span class="num">${C.peso(s.paidOut)}</span></div></div>
     <h2>ITM template</h2><div class="card">
-      <div class="sub">Paid places = (buy-ins + ${esc(cfg.rebuy.label.toLowerCase())}s) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
+      <div class="sub">Paid places = (buy-ins + ${esc(plural(cfg.rebuy.label.toLowerCase()))}) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
       <div class="row" style="margin-top:8px">${C.ITM_TEMPLATES.map((t) => `<button data-act="itm" data-k="${t.id}" class="${cfg.itm.template === t.id ? 'pri' : ''}" ${readOnly() ? 'disabled' : ''}>${esc(t.name)}</button>`).join('')}</div>
       ${cfg.itm.template === 'custom' ? `<div class="row" style="margin-top:8px"><span class="sub">Places</span><input id="itmplaces" type="number" value="${cfg.itm.places || 1}" style="width:90px"><button data-act="itm-places">Save</button></div>` : ''}
       <table style="margin-top:10px"><tr><th>Entries</th>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<th class="r">${n}</th>`).join('')}</tr><tr><td class="sub">Paid</td>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<td class="r">${C.paidPlaces(n, cfg.itm)}</td>`).join('')}</tr></table></div>
@@ -501,7 +502,7 @@ function gtdBox(c) {
   const rows = c.prize.gtdTable || [], chk = C.gtdCheck(c);
   const tk = C.ticketPrizes(c.prize, rows.length);
   return `<div class="card" style="margin:12px 0;background:#0e1d31"><b>Guaranteed payouts (optional)</b>
-    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee; when more players come and the pool is bigger, the ITM template takes over.</div>
+    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee. When more money comes in, the pool is split by the ITM % — but no place gets less than here, and new paid places get at least the last place's amount.</div>
     ${rows.length ? `<table style="margin-top:8px"><tr><th>Place</th><th>Cash ₱</th><th>Note</th><th></th></tr>${rows.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-d="config.prize.gtdTable.${i}.amount" value="${r.amount}" data-live="gtd"></td><td><input data-d="config.prize.gtdTable.${i}.note" value="${esc(r.note)}" placeholder="${tk[i] ? esc(tk[i].note) : ''}"></td><td><button class="link" data-act="gtd-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>` : ''}
     <div class="row" style="margin-top:8px"><button data-act="gtd-add">+ Place</button><button data-act="gtd-fill">Fill from ITM template</button>${rows.length ? '<button data-act="gtd-clear">Clear</button>' : ''}</div>
     <div id="gtdcheck">${gtdCheckHtml(chk)}</div></div>`;
@@ -548,7 +549,9 @@ function settingsView() {
     <label>Ticket prizes (taken off the prize pool before the cash split)</label>
     ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
     <button data-act="tk-add">+ Ticket prize</button>
-    <h2 style="margin-top:18px">Registration fee split (report)</h2><div class="f2"><div><label>PAGCOR %</label>${num('config.regFee.pagcorPct', c.regFee.pagcorPct)}</div><div><label>CDC %</label>${num('config.regFee.cdcPct', c.regFee.cdcPct)}</div></div>
+    <h2 style="margin-top:18px">Payout chart</h2><div class="sub">Percent of the cash prize pool, the same for every ITM template (the template only decides how many places are paid). Above 10 places the system continues the curve.</div>
+    <table style="margin-top:6px">${Object.entries(C.PAYOUT_CHART).map(([n, l]) => `<tr><td class="sub" style="width:80px">${n} paid</td><td class="num">${l.map((v) => v + '%').join(' · ')}</td></tr>`).join('')}</table>
+    <div class="sub" style="margin-top:14px">Registration fees: PAGCOR 25% · CDC 5% (fixed, shown in the report).</div>
 `,
     tables: `<h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
       <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
@@ -592,7 +595,7 @@ function reportHtml(R, forPrint) {
       ${kv('— with fee waived', `${R.feeWaived.count} · −${C.peso(R.feeWaived.amount)}`)}
       ${kv('— special price', `${R.special.count} · −${C.peso(R.special.amount)}`)}
       ${kv('— paid with a ticket', `${R.tickets.count} · worth ${C.peso(R.tickets.value)}`)}
-      ${kv(esc(cfg.rebuy.label) + 's', `${R.rebuy.count} · ${C.peso(R.rebuy.collected)}`)}
+      ${kv(esc(plural(cfg.rebuy.label)), `${R.rebuy.count} · ${C.peso(R.rebuy.collected)}`)}
       ${kv('Add-ons', `${R.addon.count} · ${C.peso(R.addon.collected)}`)}
       ${kv('Paid with', methods || '—')}${R.voided ? kv('Cancelled records (not counted)', R.voided) : ''}
     </table></div><div><h2>Money</h2><table>
@@ -631,7 +634,7 @@ function reportCsv() {
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   rows.push(['Tournament', R.tournament.name], ['Day', R.tournament.day], ['Status', R.tournament.status], [], ['Players', R.players], ['Total entries', R.entries],
     ['Buy-ins', R.buyin.count, R.buyin.collected], ['Fee waived', R.feeWaived.count, R.feeWaived.amount], ['Special price', R.special.count, R.special.amount], ['Tickets', R.tickets.count, R.tickets.value],
-    [cfg.rebuy.label + 's', R.rebuy.count, R.rebuy.collected], ['Add-ons', R.addon.count, R.addon.collected], ['Collected', '', R.collected], ['Registration fees', '', R.regFee.total], ['PAGCOR ' + R.regFee.pagcorPct + '%', '', R.regFee.pagcor], ['CDC ' + R.regFee.cdcPct + '%', '', R.regFee.cdc], ['Everest net fee', '', R.regFee.net],
+    [plural(cfg.rebuy.label), R.rebuy.count, R.rebuy.collected], ['Add-ons', R.addon.count, R.addon.collected], ['Collected', '', R.collected], ['Registration fees', '', R.regFee.total], ['PAGCOR ' + R.regFee.pagcorPct + '%', '', R.regFee.pagcor], ['CDC ' + R.regFee.cdcPct + '%', '', R.regFee.cdc], ['Everest net fee', '', R.regFee.net],
     ['Prize money put in', '', R.contributions], ['Staff / Service fee ' + R.servicePct + '%', '', R.service], ['Leaderboard ' + R.leaderboardPct + '%', '', R.leaderboard], ['Ticket prizes', '', R.ticketPrizes], ['Prize pool', '', R.pool], ['Overlay', '', R.overlay], ['Prizes paid', '', R.paidOut], [],
     ['Place', 'To', 'Name', 'Nickname', 'Member', 'Nationality', 'Prize', 'Paid', 'Method', 'Identity']);
   for (const x of R.itm) rows.push([x.place, x.place_to || '', x.name, x.nick, x.member_no, x.nationality, x.due, x.paid_at ? x.paid : '', x.method, x.card ? 'member card' : x.approved_by]);

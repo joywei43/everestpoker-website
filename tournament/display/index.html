@@ -101,7 +101,7 @@ function drawClock(at) {
     <div class="panel">
       <div class="stat"><span>PLAYERS REMAINING</span><b>${s.remaining}</b></div>
       <div class="stat"><span>TOTAL ENTRIES</span><b>${s.entries}</b></div>
-      <div class="stat"><span>${esc(D.rebuyLabel.toUpperCase())}S${D.addonOn || s.addons ? ' / ADD-ONS' : ''}</span><b class="s">${s.rebuys}${D.addonOn || s.addons ? ' / ' + s.addons : ''}</b></div>
+      <div class="stat"><span>${esc(D.rebuyLabel.toUpperCase().replace(/Y$/, "IE"))}S${D.addonOn || s.addons ? ' / ADD-ONS' : ''}</span><b class="s">${s.rebuys}${D.addonOn || s.addons ? ' / ' + s.addons : ''}</b></div>
       <div class="stat"><span>CHIPS IN PLAY</span><b>${C.fmt(s.chips)}</b></div>
       <div class="stat"><span>AVERAGE STACK</span><b>${C.fmt(s.avg)}</b><span data-k="avgbb"></span></div>
       <div class="stat"><span>ITM</span><b class="s">${s.paid} Paid</b></div>
