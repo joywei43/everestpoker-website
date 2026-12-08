@@ -584,15 +584,20 @@ function importSimple(sheets, cfg, out) {
   }
   const st = findSheet(sheets, 'Structure');
   if (st) {
-    const rows = st.slice(1).filter((r) => String(r[0] ?? '').trim() !== '' || String(r[4] ?? '').trim() !== '');
+    // Columns are found by their header, so BB Ante (or Remove chip) can be left out.
+    const H = (st[0] || []).map(norm), at = (names, d) => { const i = H.findIndex((h) => names.some((x) => h.startsWith(x))); return i >= 0 ? i : d; };
+    const c = { lv: at(['level'], 0), sb: at(['sb', 'smallblind'], 1), bb: at(['bb', 'bigblind'], 2), ante: at(['bbante', 'ante'], -1), min: at(['minutes', 'min', 'duration'], 4), race: at(['remove', 'chiprace', 'colorup', 'colourup'], -1) };
+    if (c.ante === c.bb) c.ante = -1;
+    const mins = (v) => parseFloat(String(v ?? '').replace(/[^0-9.]/g, ''));
+    const rows = st.slice(1).filter((r) => String(r[c.lv] ?? '').trim() !== '' || String(r[c.min] ?? '').trim() !== '');
     const levels = rows.map((r, i) => {
-      const lv = String(r[0] ?? '').trim(), isBreak = /^b/i.test(lv), minutes = numOf(r[4]);
+      const lv = String(r[c.lv] ?? '').trim(), isBreak = /^b/i.test(lv), minutes = mins(r[c.min]);
       if (!(minutes > 0)) throw new Error(`Structure row ${i + 2} (${lv || '?'}): Minutes is missing.`);
-      const race = String(r[5] ?? '').trim();
+      const race = c.race >= 0 ? String(r[c.race] ?? '').trim() : '';
       if (isBreak) return { type: 'break', sb: 0, bb: 0, ante: 0, minutes, ...(race ? { chipRace: race } : {}) };
-      const sb = numOf(r[1]), bb = numOf(r[2]);
+      const sb = numOf(r[c.sb]), bb = numOf(r[c.bb]);
       if (!(bb > 0) || !(sb >= 0)) throw new Error(`Structure row ${i + 2} (Level ${lv}): SB / BB are not numbers.`);
-      return { type: 'level', sb, bb, ante: numOf(r[3]) || 0, minutes };
+      return { type: 'level', sb, bb, ante: c.ante >= 0 ? numOf(r[c.ante]) || 0 : 0, minutes };
     });
     if (!levels.length) throw new Error('The Structure sheet is empty.');
     cfg.levels = levels; out.changed.push(`Structure: ${levels.filter((l) => l.type !== 'break').length} levels, ${levels.filter((l) => l.type === 'break').length} breaks`);
