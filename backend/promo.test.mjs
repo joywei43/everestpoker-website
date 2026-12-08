@@ -99,6 +99,27 @@ r = await call(`/promo-points/${id}/member/1`, 'GET', null, maria);
 assert.equal(r.body.available, 30);
 assert.equal(sql.prepare('SELECT voided FROM rewards WHERE id=?').get(tk.reward_id).voided, 1);
 
+// Items (e.g. a jacket): limited stock, handed over at once, Merchandise in Rewards.
+r = await call(`/promo-points/${id}`, 'PUT', { ...cfg, options: [...cfg.options, { key: 'jacket', name: 'Everest Jacket', points: 10, value: 2500, kind: 'item', stock: 1 }] }, mgr);
+assert.equal(r.status, 200, JSON.stringify(r.body));
+assert.equal((await call(`/promo-points/${id}`, 'PUT', { ...cfg, options: [{ key: 'j', name: 'J', points: 10, value: 1, kind: 'item', stock: -1 }] }, mgr)).status, 400);
+r = await call(`/promo-points/${id}/member/1/redeem`, 'POST', { option: 'jacket', approved_by: 'Cey', note: 'size L' }, maria);
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const jk = sql.prepare("SELECT * FROM promo_ledger WHERE option_key='jacket'").get();
+assert.ok(jk.used_at); assert.match(jk.used_note, /Handed over size L/);
+assert.equal(sql.prepare('SELECT type FROM rewards WHERE id=?').get(jk.reward_id).type, 'merchandise');
+assert.match((await call(`/promo-points/${id}/member/1/redeem`, 'POST', { option: 'jacket', approved_by: 'Cey' }, maria)).body.error, /none left/);
+r = await call(`/promo-points/${id}/board`, 'GET', null, maria);
+assert.equal(r.body.campaign.options.find((o) => o.key === 'jacket').left, 0);
+
+// Ledger across promotions.
+r = await call(`/promo-points/ledger?from=${ld(now - 86400)}&to=${ld(now + 86400)}`, 'GET', null, maria);
+assert.equal(r.status, 200);
+assert.equal(r.body.rows.length, 3, 'voided ticket, adjustment, jacket');
+assert.equal(r.body.totals.count, 1); assert.equal(r.body.totals.value, 2500);
+assert.equal(r.body.items[0].option_name, 'Everest Jacket'); assert.equal(r.body.items[0].kind, 'item');
+assert.equal((await call(`/promo-points/ledger?from=x&to=y`, 'GET', null, maria)).status, 400);
+
 // Closed promotion: no more redemptions.
 sql.prepare("UPDATE promo_campaigns SET to_day=? WHERE id=?").run(ld(now - 86400), id);
 assert.match((await call(`/promo-points/${id}/member/1/redeem`, 'POST', { option: 'kob', approved_by: 'Phoebe' }, maria)).body.error, /closed/);

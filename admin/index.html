@@ -112,9 +112,9 @@ dialog form{padding:20px;display:flex;flex-direction:column;gap:14px}
 'use strict';
 const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
 const TOKEN_KEY = 'ppm-session', USER_KEY = 'ppm-user', ROLE_KEY = 'ppm-role';
-const TYPES = { promo_cash: 'Promotion-Cash', promo_chip: 'Promotion-Chip', rakeback: 'Rakeback', hotel: 'Hotel Stay', fnb: 'Food and Beverage', transport_air: 'Transportation-Air', transport_grab: 'Transportation-Grab', tournament_ticket: 'Tournament Tickets', other: 'Other', free_chip: 'Free Chip', transportation: 'Transportation' };
-const ISSUE_TYPES = ['promo_cash', 'promo_chip', 'rakeback', 'hotel', 'fnb', 'transport_air', 'transport_grab', 'tournament_ticket', 'other']; // free_chip and transportation: old records only
-const TYPE_CHIP = { free_chip: 'blue', promo_cash: 'green', promo_chip: 'amber', rakeback: 'blue', hotel: '', fnb: '', transportation: '', transport_air: '', transport_grab: '', tournament_ticket: 'dark', other: '' };
+const TYPES = { promo_cash: 'Promotion-Cash', promo_chip: 'Promotion-Chip', rakeback: 'Rakeback', hotel: 'Hotel Stay', fnb: 'Food and Beverage', transport_air: 'Transportation-Air', transport_grab: 'Transportation-Grab', tournament_ticket: 'Tournament Tickets', merchandise: 'Merchandise', other: 'Other', free_chip: 'Free Chip', transportation: 'Transportation' };
+const ISSUE_TYPES = ['promo_cash', 'promo_chip', 'rakeback', 'hotel', 'fnb', 'transport_air', 'transport_grab', 'tournament_ticket', 'merchandise', 'other']; // free_chip and transportation: old records only
+const TYPE_CHIP = { free_chip: 'blue', promo_cash: 'green', promo_chip: 'amber', rakeback: 'blue', hotel: '', fnb: '', transportation: '', transport_air: '', transport_grab: '', tournament_ticket: 'dark', merchandise: 'blue', other: '' };
 const root = document.getElementById('root');
 let token = sessionStorage.getItem(TOKEN_KEY) || '';
 let staff = sessionStorage.getItem(USER_KEY) || '';
@@ -1635,7 +1635,7 @@ async function viewPromoPoints(view, arg) {
         <span class="chip ${stChip}">${stLabel}</span></div><div class="small muted">${day(Date.parse(c.from_day + 'T12:00:00+08:00') / 1000)} – ${day(Date.parse(c.to_day + 'T12:00:00+08:00') / 1000)}, until 11:59 PM</div></div>
       <div class="grid" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(240px,1fr))">
         <div><div class="small muted" style="margin-bottom:4px">EARN</div><table><tbody>${c.rules.map((r) => `<tr><td><b>${esc(r.blinds)}</b></td><td>min buy-in ${peso(r.min_buy_in)}</td><td class="num"><b>${ptsFmt(r.rate)}</b> pt / hour</td></tr>`).join('')}</tbody></table></div>
-        <div><div class="small muted" style="margin-bottom:4px">REDEEM</div><table><tbody>${c.options.map((o) => `<tr><td><b>${ptsFmt(o.points)} pts</b></td><td>${esc(o.name)}</td><td class="num">${peso(o.value)}</td></tr>`).join('')}</tbody></table></div>
+        <div><div class="small muted" style="margin-bottom:4px">REDEEM</div><table><tbody>${board.campaign.options.map((o) => `<tr><td><b>${ptsFmt(o.points)} pts</b></td><td>${esc(o.name)}${o.kind === 'item' ? ' <span class="chip blue">item</span>' : ''}${o.left != null ? ` <span class="small ${o.left ? 'muted' : ''}" style="${o.left ? '' : 'color:var(--red)'}">${o.left} left</span>` : ''}</td><td class="num">${peso(o.value)}</td></tr>`).join('')}</tbody></table></div>
       </div>
       <p class="small muted" style="margin:10px 0 0">Only playing time counts (rest time does not). The day's buy-ins at that level are added up and must reach the minimum; a table move carries the day's buy-in. ${c.rounding === 'hour' ? 'Only full hours each day count.' : 'Counted by the minute.'} Different levels add up. ${esc(c.note || '')}</p>
     </section>
@@ -1678,7 +1678,7 @@ function promoLog(el, rows, reload, showMember) {
       <td>${l.kind === 'redeem' ? `<span class="chip dark">${esc(l.option_name)}</span>` : '<span class="chip amber">Adjustment</span>'}${l.note ? `<div class="small muted">${esc(l.note)}</div>` : ''}${l.voided ? `<div class="small muted">Voided: ${esc(l.void_reason)}</div>` : ''}</td>
       <td class="num">${l.points > 0 ? '+' : ''}${ptsFmt(l.points)}</td><td class="num">${l.kind === 'redeem' ? peso(l.value) : ''}</td>
       <td class="small">${esc(l.created_by)}${l.approved_by && l.approved_by !== l.created_by ? ' · ' + esc(l.approved_by) : ''}</td>
-      <td class="small">${l.kind !== 'redeem' || l.voided ? '' : l.used_at ? `<span class="chip">Used ${day(l.used_at)}</span>${l.used_note ? `<div class="muted">${esc(l.used_note)}</div>` : ''}${isManager() ? ` <button class="linkbtn" data-unuse="${l.id}">undo</button>` : ''}` : `<span class="chip green">Not used</span> <button class="btn sm" data-use="${l.id}">Mark used</button>`}</td>
+      <td class="small">${l.kind !== 'redeem' || l.voided ? '' : l.used_at ? `<span class="chip">${/^Handed over/.test(l.used_note || '') ? 'Handed over' : 'Used'} ${day(l.used_at)}</span>${l.used_note ? `<div class="muted">${esc(l.used_note)}</div>` : ''}${isManager() ? ` <button class="linkbtn" data-unuse="${l.id}">undo</button>` : ''}` : `<span class="chip green">Not used</span> <button class="btn sm" data-use="${l.id}">Mark used</button>`}</td>
       <td>${isMaster() && !l.voided ? `<button class="btn sm" data-pvoid="${l.id}">Void</button>` : ''}</td></tr>`).join('') || `<tr><td colspan="${showMember ? 8 : 7}" class="muted">Nothing yet.</td></tr>`}
     </tbody></table></div>`;
   const post = async (path, body) => { try { await api(path, 'POST', body); reload(); } catch (e) { alert(e.message); } };
@@ -1691,9 +1691,9 @@ async function promoMember(el, c, no, supervisors, open, reload) {
   el.innerHTML = '<p class="muted">Loading…</p>';
   let d; try { d = await api(`/promo-points/${c.id}/member/${encodeURIComponent(no)}`); } catch (e) { el.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; return; }
   const m = d.member;
-  const optBtn = (o) => { const short = o.points - d.available; return `<div class="tile" style="display:flex;flex-direction:column;gap:8px;${short > 0 ? 'opacity:.65' : 'border-color:var(--green);background:#F4FBF6'}">
-      <div class="k">${ptsFmt(o.points)} points</div><div style="font-weight:700;font-size:16px">${esc(o.name)}</div><div class="s">Ticket value ${peso(o.value)}</div>
-      ${short > 0 ? `<div class="small muted">Needs ${ptsFmt(short)} more points</div>` : !open ? '<div class="small muted">Redemption is closed</div>' : `<button class="btn primary" data-redeem="${esc(o.key)}">Redeem ${ptsFmt(o.points)} pts</button>`}</div>`; };
+  const optBtn = (o) => { const short = o.points - d.available, out = o.left === 0; return `<div class="tile" style="display:flex;flex-direction:column;gap:8px;${short > 0 || out ? 'opacity:.65' : 'border-color:var(--green);background:#F4FBF6'}">
+      <div class="k">${ptsFmt(o.points)} points</div><div style="font-weight:700;font-size:16px">${esc(o.name)}</div><div class="s">${o.kind === 'item' ? 'Item' : 'Ticket'} value ${peso(o.value)}${o.left != null ? ` · ${o.left} left` : ''}</div>
+      ${out ? '<div class="small" style="color:var(--red)">None left in stock</div>' : short > 0 ? `<div class="small muted">Needs ${ptsFmt(short)} more points</div>` : !open ? '<div class="small muted">Redemption is closed</div>' : `<button class="btn primary" data-redeem="${esc(o.key)}">Redeem ${ptsFmt(o.points)} pts</button>`}</div>`; };
   el.innerHTML = `<div class="card" style="background:#FBFAF6;border-color:var(--note-line)">
       <div class="row between"><div><div style="font-size:20px;font-weight:700">${esc(m.nickname || m.name)} <span class="small muted" style="font-weight:400">${esc(m.name)} · ${esc(m.nationality || '')}</span></div>
         <div class="small mono muted"><a href="#/member/${encodeURIComponent(m.member_no)}">${esc(m.member_no)}</a>${m.status !== 'active' ? ` · <span class="chip red">${esc(m.status)}</span>` : ''}</div></div>
@@ -1701,8 +1701,8 @@ async function promoMember(el, c, no, supervisors, open, reload) {
       <div class="grid" style="margin-top:12px">${tile('Earned', ptsFmt(d.earned), Object.entries(d.hours).map(([b, s]) => esc(b) + ': ' + hm(s)).join(' · ') || 'no qualifying hours')}${tile('Redeemed', ptsFmt(d.redeemed), d.tickets + ' ticket(s) · ' + peso(d.ticket_value))}${d.adjusted ? tile('Adjusted by manager', (d.adjusted > 0 ? '+' : '') + ptsFmt(d.adjusted), '') : ''}</div>
       ${d.playing.length ? `<div class="msg" style="margin-top:12px">Playing now: ${d.playing.map((p) => `${esc(p.table)} seat ${p.seat} (${esc(p.blinds)}), ${hm(p.secs)} so far ≈ +${ptsFmt(p.est_points)} pts`).join('; ')}. These points count once the player leaves the table in PPM (if the buy-in qualifies).</div>` : ''}
       <h3 style="margin:16px 0 8px;font-size:15px">Redeem</h3>
-      <div class="grid">${c.options.map(optBtn).join('')}</div>
-      <div class="row" style="margin-top:10px"><label class="f">Approved by (supervisor)<select id="ppAppr"><option value="">— choose —</option>${supervisors.map((s) => `<option>${esc(s)}</option>`).join('')}</select></label></div>
+      <div class="grid">${d.campaign.options.map(optBtn).join('')}</div>
+      <div class="row" style="margin-top:10px"><label class="f">Approved by (supervisor)<select id="ppAppr"><option value="">— choose —</option>${supervisors.map((s) => `<option>${esc(s)}</option>`).join('')}</select></label><label class="f">Note (e.g. jacket size)<input type="text" id="ppNote" maxlength="100"></label></div>
       <div id="ppRmsg" style="margin-top:8px"></div>
       <h3 style="margin:18px 0 8px;font-size:15px">Day by day</h3>
       <div class="tbl"><table><thead><tr><th>Business day</th><th>Game</th><th class="num">Playing time</th><th class="num">Buy-in that day</th><th class="num">Points</th><th></th></tr></thead><tbody>
@@ -1721,7 +1721,7 @@ async function promoMember(el, c, no, supervisors, open, reload) {
     if (!appr) { flash(msg, 'Choose the supervisor who approved.', 'err'); el.querySelector('#ppAppr').focus(); return; }
     if (!confirm(`Redeem ${ptsFmt(o.points)} points for ${o.name} (${peso(o.value)})?\n\nPlayer: ${m.nickname || m.name} (${m.member_no})\nPoints left after: ${ptsFmt(d.available - o.points)}\nApproved by: ${appr}`)) return;
     b.disabled = true;
-    try { const r = await api(`/promo-points/${c.id}/member/${encodeURIComponent(m.member_no)}/redeem`, 'POST', { option: o.key, approved_by: appr }); await reload(); const nm = document.getElementById('ppRmsg'); if (nm) flash(nm, `${o.name} given. Recorded in ${m.nickname || m.name}'s Rewards. ${ptsFmt(r.available)} points left.`, 'ok'); }
+    try { const r = await api(`/promo-points/${c.id}/member/${encodeURIComponent(m.member_no)}/redeem`, 'POST', { option: o.key, approved_by: appr, note: el.querySelector('#ppNote').value.trim() }); await reload(); const nm = document.getElementById('ppRmsg'); if (nm) flash(nm, `${o.name} ${o.kind === 'item' ? 'handed over' : 'given'}. Recorded in ${m.nickname || m.name}'s Rewards. ${ptsFmt(r.available)} points left.`, 'ok'); }
     catch (e) { b.disabled = false; flash(msg, e.message, 'err'); }
   });
   const adj = el.querySelector('#ppAdj');
@@ -1740,8 +1740,10 @@ function promoEditor(view, c, list) {
   const ruleRow = (r) => `<div class="row pp-rule" style="gap:8px"><select data-k="blinds">${[...new Set([...PROMO_LEVELS, r.blinds])].map((b) => `<option ${b === r.blinds ? 'selected' : ''}>${esc(b)}</option>`).join('')}</select>
     <label class="small">min buy-in ₱ <input type="number" data-k="min_buy_in" min="0" step="1" value="${r.min_buy_in}" style="width:110px"></label><label class="small"><input type="number" data-k="rate" min="0.01" step="0.01" value="${r.rate}" style="width:80px"> pt / hour</label><button type="button" class="btn sm" data-rm>✕</button></div>`;
   const optRow = (o) => `<div class="row pp-opt" style="gap:8px" data-key="${esc(o.key)}"><label class="small"><input type="number" data-k="points" min="0.01" step="0.01" value="${o.points}" style="width:80px"> pts →</label>
-    <input type="text" data-k="name" value="${esc(o.name)}" placeholder="Ticket name" maxlength="80" style="flex:1;min-width:200px"><label class="small">value ₱ <input type="number" data-k="value" min="0" step="1" value="${o.value}" style="width:100px"></label>
-    <select data-k="reward_type">${['tournament_ticket', 'promo_chip', 'promo_cash', 'fnb', 'other'].map((k) => `<option value="${k}" ${k === o.reward_type ? 'selected' : ''}>${TYPES[k]}</option>`).join('')}</select><button type="button" class="btn sm" data-rm>✕</button></div>`;
+    <input type="text" data-k="name" value="${esc(o.name)}" placeholder="Ticket or item name" maxlength="80" style="flex:1;min-width:200px"><label class="small">value ₱ <input type="number" data-k="value" min="0" step="1" value="${o.value}" style="width:100px"></label>
+    <select data-k="kind" title="Ticket: used later at a tournament. Item: handed over at the counter."><option value="ticket" ${o.kind !== 'item' ? 'selected' : ''}>Ticket</option><option value="item" ${o.kind === 'item' ? 'selected' : ''}>Item (jacket…)</option></select>
+    <label class="small">stock <input type="number" data-k="stock" min="0" step="1" value="${o.stock ?? ''}" placeholder="no limit" style="width:90px"></label>
+    <select data-k="reward_type">${['tournament_ticket', 'merchandise', 'promo_chip', 'promo_cash', 'fnb', 'other'].map((k) => `<option value="${k}" ${k === o.reward_type ? 'selected' : ''}>${TYPES[k]}</option>`).join('')}</select><button type="button" class="btn sm" data-rm>✕</button></div>`;
   view.innerHTML = `<div><h1>${c ? 'Edit ' + esc(c.name) : 'New point promotion'}</h1><p class="sub">Changes apply at once: points are worked out again from PPM. Tickets already given stay as they are.</p></div>
     <section class="card"><form id="pe" style="display:flex;flex-direction:column;gap:14px">
       <div class="form"><label class="f wide">Name<input type="text" id="peName" value="${esc(v.name)}" maxlength="120" required></label><label class="f">From<input type="date" id="peFrom" value="${esc(v.from_day)}"></label><label class="f">To (until 11:59 PM)<input type="date" id="peTo" value="${esc(v.to_day)}"></label>
@@ -1761,7 +1763,7 @@ function promoEditor(view, c, list) {
     e.preventDefault();
     const body = { name: $('peName').value, from_day: $('peFrom').value, to_day: $('peTo').value, rounding: $('peRound').value, active: $('peOn').checked, note: $('peNote').value,
       rules: [...view.querySelectorAll('.pp-rule')].map((r) => ({ blinds: val(r, 'blinds'), min_buy_in: Number(val(r, 'min_buy_in')), rate: Number(val(r, 'rate')) })),
-      options: [...view.querySelectorAll('.pp-opt')].map((r) => ({ key: r.dataset.key, name: val(r, 'name'), points: Number(val(r, 'points')), value: Number(val(r, 'value')), reward_type: val(r, 'reward_type') })) };
+      options: [...view.querySelectorAll('.pp-opt')].map((r) => ({ key: r.dataset.key, name: val(r, 'name'), points: Number(val(r, 'points')), value: Number(val(r, 'value')), kind: val(r, 'kind'), stock: val(r, 'stock') === '' ? null : Number(val(r, 'stock')), reward_type: val(r, 'reward_type') })) };
     try { const r = await api('/promo-points' + (c ? '/' + c.id : ''), c ? 'PUT' : 'POST', body); location.hash = '#/promopoints/' + (c ? c.id : r.id); }
     catch (err) { flash($('peMsg'), err.message, 'err'); }
   };

@@ -1,7 +1,8 @@
 // Cash-game point promotions (e.g. Christmas Cash Game Rewards).
 // Points are not stored: they are worked out from PPM play sessions every time, so a late PPM link or a
 // session edit is picked up at once. Only redemptions and manual adjustments are stored (promo_ledger).
-// A redemption also writes a reward (Tournament Tickets) to the member's own Rewards record.
+// A redemption also writes a reward (Tournament Tickets, Merchandise, …) to the member's own Rewards record.
+// Options are tickets (handed in later at a tournament: "used") or items such as a jacket (handed over at once, optional stock).
 import { str, dayStart, localDate, displayName, normNo, liveSeats } from './members.mjs';
 import { dayOpenFromRuns, runsAround } from './operation.mjs';
 import { cageSupervisor } from './cardauth.mjs';
@@ -11,7 +12,7 @@ const all = async (stmt) => (await stmt.all()).results || [];
 const isDate = (s) => /^\d{4}-\d{2}-\d{2}$/.test(s) && !Number.isNaN(Date.parse(s + 'T00:00:00Z'));
 const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * DAY * 1000).toISOString().slice(0, 10);
 const bad = (reply, error, status = 400) => reply({ error }, status);
-const REWARD_TYPES = ['tournament_ticket', 'promo_chip', 'promo_cash', 'fnb', 'other'];
+const REWARD_TYPES = ['tournament_ticket', 'merchandise', 'promo_chip', 'promo_cash', 'fnb', 'other'];
 
 // '25 / 50', '25/50', '25-50' -> '25/50'
 export const normBlinds = (s) => String(s || '').replace(/\s+/g, '').replace(/-/g, '/');
@@ -32,20 +33,23 @@ export function cleanCampaign(b) {
     if (!(r.rate > 0) || r.rate > 1000 || Math.round(r.rate * 100) !== r.rate * 100) throw new Error('Points per hour: up to 2 decimals (e.g. 2.5).');
   }
   if (new Set(rules.map((r) => normBlinds(r.blinds))).size !== rules.length) throw new Error('Each blind level only once.');
-  const options = (Array.isArray(b.options) ? b.options : []).map((o, i) => ({
-    key: str(o && o.key, 20) || 'opt' + (i + 1), name: str(o && o.name, 80), points: Number(o && o.points), value: Number(o && o.value),
-    reward_type: REWARD_TYPES.includes(o && o.reward_type) ? o.reward_type : 'tournament_ticket'
-  })).filter((o) => o.name);
+  const options = (Array.isArray(b.options) ? b.options : []).map((o, i) => {
+    const kind = o && o.kind === 'item' ? 'item' : 'ticket';
+    const stock = o && o.stock !== '' && o.stock != null ? Number(o.stock) : null;
+    return { key: str(o && o.key, 20) || 'opt' + (i + 1), name: str(o && o.name, 80), points: Number(o && o.points), value: Number(o && o.value), kind,
+      reward_type: REWARD_TYPES.includes(o && o.reward_type) ? o.reward_type : kind === 'item' ? 'merchandise' : 'tournament_ticket', stock };
+  }).filter((o) => o.name);
   if (!options.length) throw new Error('Add at least one redemption option.');
   for (const o of options) {
     if (!(o.points > 0) || Math.round(o.points * 100) !== o.points * 100) throw new Error(`Points for "${o.name}" must be above 0.`);
-    if (!Number.isSafeInteger(o.value) || o.value < 0) throw new Error(`Ticket value for "${o.name}" must be a whole number of pesos.`);
+    if (!Number.isSafeInteger(o.value) || o.value < 0) throw new Error(`Value for "${o.name}" must be a whole number of pesos.`);
+    if (o.stock !== null && (!Number.isSafeInteger(o.stock) || o.stock < 0)) throw new Error(`Stock for "${o.name}": a whole number, or empty for no limit.`);
   }
   if (new Set(options.map((o) => o.key)).size !== options.length) throw new Error('Two options have the same key.');
   return { name, from_day: from, to_day: to, rules, options, rounding: b.rounding === 'hour' ? 'hour' : 'minute', active: b.active === false || b.active === 0 ? 0 : 1, note: str(b.note, 1000) };
 }
 
-const parseCampaign = (row) => row && ({ id: row.id, name: row.name, from_day: row.from_day, to_day: row.to_day, rules: JSON.parse(row.rules || '[]'), options: JSON.parse(row.options || '[]'),
+const parseCampaign = (row) => row && ({ id: row.id, name: row.name, from_day: row.from_day, to_day: row.to_day, rules: JSON.parse(row.rules || '[]'), options: JSON.parse(row.options || '[]').map((o) => ({ kind: 'ticket', stock: null, ...o })),
   rounding: row.rounding, active: !!row.active, note: row.note, updated_at: row.updated_at, updated_by: row.updated_by });
 const windowOf = (c) => ({ start: dayStart(c.from_day), end: dayStart(c.to_day) + DAY }); // until 11:59 PM of the last day
 
@@ -114,6 +118,13 @@ function summarize(lines, ledger, campaign) {
   return { earned: pts(earned_c), redeemed: pts(redeemed_c), adjusted: pts(adjust_c), available: pts(available_c), available_c, hours, can_redeem: available_c >= Math.round(cheapest * 100),
     tickets: live.filter((l) => l.kind === 'redeem').length, ticket_value: live.filter((l) => l.kind === 'redeem').reduce((a, l) => a + l.value, 0) };
 }
+
+// How many of each option are given (not voided), so a limited item shows what is left.
+async function givenCounts(env, campaignId) {
+  const rows = await all(env.DB.prepare("SELECT option_key, COUNT(*) n FROM promo_ledger WHERE campaign_id=? AND kind='redeem' AND voided=0 GROUP BY option_key").bind(campaignId));
+  return new Map(rows.map((r) => [r.option_key, r.n]));
+}
+const withStock = (c, given) => ({ ...c, options: c.options.map((o) => ({ ...o, given: given.get(o.key) || 0, left: o.stock == null ? null : Math.max(0, o.stock - (given.get(o.key) || 0)) })) });
 
 async function supervisors(env) {
   const row = await env.DB.prepare("SELECT data FROM cage_docs WHERE coll='settings' AND deleted=0 LIMIT 1").first();
@@ -195,7 +206,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const log = ledger.map(ledgerOut);
     const redeemed = log.filter((l) => l.kind === 'redeem' && !l.voided);
     const byOption = c.options.map((o) => ({ key: o.key, name: o.name, count: redeemed.filter((l) => l.option_key === o.key).length, value: redeemed.filter((l) => l.option_key === o.key).reduce((a, l) => a + l.value, 0) }));
-    return reply({ campaign: c, players, log, by_option: byOption,
+    return reply({ campaign: withStock(c, await givenCounts(env, c.id)), players, log, by_option: byOption,
       unmatched: { sessions: unmatched.length, hours: Math.round(unmatched.reduce((a, s) => a + (s.active_seconds || 0), 0) / 360) / 10, names: [...new Set(unmatched.map((s) => s.member_ref))].slice(0, 30) },
       open: now >= windowOf(c).start && now < windowOf(c).end && c.active });
   }
@@ -207,7 +218,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const sessions = await loadSessions(env, c, m.id);
     const lines = earnLines(sessions, c);
     const ledger = await ledgerFor(env, c.id, m.id);
-    return reply({ campaign: c, member: { member_no: m.member_no, name: displayName(m), nickname: m.nickname, nationality: m.nationality, status: m.status },
+    return reply({ campaign: withStock(c, await givenCounts(env, c.id)), member: { member_no: m.member_no, name: displayName(m), nickname: m.nickname, nationality: m.nationality, status: m.status },
       ...summarize(lines, ledger, c), lines: lines.map(({ member_id, ...l }) => ({ ...l, points: pts(l.points_c) })),
       sessions: sessions.map((s) => ({ id: s.id, day: s.day, table: s.table_name, seat: s.seat, blinds: s.blinds, start_at: s.start_at, end_at: s.end_at, secs: s.active_seconds, buy_in: s.buy_in, moved: !!s.transfer_note })),
       log: ledger.map(ledgerOut), playing: await liveAtLevels(env, c, m.id), open: now >= windowOf(c).start && now < windowOf(c).end && c.active });
@@ -225,6 +236,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     if (now >= end) return bad(reply, `Redemptions closed at 11:59 PM on ${c.to_day}.`);
     const opt = c.options.find((o) => o.key === str(b.option, 20));
     if (!opt) return bad(reply, 'Choose what to redeem.');
+    if (opt.stock != null && ((await givenCounts(env, c.id)).get(opt.key) || 0) >= opt.stock) return bad(reply, `${opt.name}: none left in stock.`, 409);
     const approver = await cageSupervisor(env, b.approved_by);
     if (!approver) return bad(reply, 'Choose the supervisor who approved.', 403);
     const lines = earnLines(await loadSessions(env, c, m.id), c);
@@ -238,13 +250,14 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
       SELECT ?,?,'redeem',?,?,?,?,?,?,?,? WHERE (SELECT COALESCE(SUM(points_c),0) FROM promo_ledger WHERE campaign_id=? AND member_id=? AND voided=0)=? RETURNING id`)
       .bind(c.id, m.id, -cost, opt.key, opt.name, opt.value, str(b.note, 200), who, approver, now, c.id, m.id, ledgerSum).first();
     if (!row) return bad(reply, 'Points changed at the same time. Look the member up again.', 409);
-    const detail = `${c.name}: ${opt.name} (${opt.points} pts)`;
+    const detail = `${c.name}: ${opt.name}${str(b.note, 100) ? ' · ' + str(b.note, 100) : ''} (${opt.points} pts)`;
     try {
       const gh = await env.DB.prepare('SELECT group_id FROM member_group_history WHERE member_id=? AND effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1').bind(m.id, now).first();
       const rw = await env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
         .bind(m.id, gh ? gh.group_id : m.group_id, opt.reward_type, detail, opt.value, now, who, approver, now, now).first();
       await env.DB.batch([
-        env.DB.prepare('UPDATE promo_ledger SET reward_id=? WHERE id=?').bind(rw.id, row.id),
+        opt.kind === 'item' ? env.DB.prepare("UPDATE promo_ledger SET reward_id=?,used_at=?,used_by=?,used_note=? WHERE id=?").bind(rw.id, now, who, ('Handed over ' + str(b.note, 100)).trim(), row.id)
+          : env.DB.prepare('UPDATE promo_ledger SET reward_id=? WHERE id=?').bind(rw.id, row.id),
         audit('promo.redeem', m.id, `${detail} · ₱${opt.value} · approved by ${approver}`),
         audit('reward.add', m.id, `${opt.reward_type} ₱${opt.value} ${detail} · approved by ${approver}`)
       ]);
@@ -266,6 +279,19 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
       audit('promo.adjust', m.id, `${c.name}: ${p > 0 ? '+' : ''}${p} pts · ${reason}`)
     ]);
     return reply({ ok: true });
+  }
+
+  // Ledger across promotions: every redemption and adjustment in a date range (Cage → Redeem → Ledger).
+  if (parts[1] === 'ledger' && parts.length === 2 && method === 'GET') {
+    const u = new URL(req.url), from = str(u.searchParams.get('from'), 10), to = str(u.searchParams.get('to'), 10), cid = Number(u.searchParams.get('campaign')) || 0;
+    if (!isDate(from) || !isDate(to) || from > to) return bad(reply, 'Give from and to dates.');
+    const rows = await all(env.DB.prepare(`SELECT l.*, m.member_no, m.nickname, m.surname, m.middle_name, m.family_name, pc.name campaign_name, pc.options campaign_options FROM promo_ledger l
+      JOIN members m ON m.id=l.member_id JOIN promo_campaigns pc ON pc.id=l.campaign_id WHERE l.created_at>=? AND l.created_at<? ${cid ? 'AND l.campaign_id=?' : ''} ORDER BY l.id DESC LIMIT 2000`)
+      .bind(...[dayStart(from), dayStart(to) + DAY, ...(cid ? [cid] : [])]));
+    const out = rows.map((l) => { const o = JSON.parse(l.campaign_options || '[]').find((x) => x.key === l.option_key); return { ...ledgerOut(l), campaign_id: l.campaign_id, campaign_name: l.campaign_name, option_kind: o && o.kind === 'item' ? 'item' : 'ticket' }; });
+    const live = out.filter((l) => l.kind === 'redeem' && !l.voided), items = new Map();
+    for (const l of live) { const k = l.campaign_name + '|' + l.option_name; const x = items.get(k) || { campaign_name: l.campaign_name, option_name: l.option_name, kind: l.option_kind, count: 0, value: 0, points: 0, unused: 0 }; x.count++; x.value += l.value; x.points -= l.points; if (!l.used_at) x.unused++; items.set(k, x); }
+    return reply({ from, to, rows: out, items: [...items.values()], totals: { count: live.length, value: live.reduce((a, l) => a + l.value, 0), points: -live.reduce((a, l) => a + l.points, 0) } });
   }
 
   // Ticket handed in at a tournament: mark it used so it cannot be used twice.
