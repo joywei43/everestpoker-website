@@ -401,6 +401,7 @@ async function viewMember(view, no) {
         <td class="num">${isManager() ? `<button type="button" class="linkbtn" data-co="${x.id}" title="Enter or correct the cash-out">${x.cash_out == null ? 'Add' : (x.busted ? 'Busted' : peso(x.cash_out))}</button>` : (x.cash_out == null ? '—' : x.busted ? 'Busted' : peso(x.cash_out))}</td>
         <td class="num" style="font-weight:600;color:${x.cash_out == null ? 'inherit' : x.cash_out - (x.buy_in || 0) >= 0 ? 'var(--green)' : 'var(--red)'}">${x.cash_out == null ? '—' : signedPeso(x.cash_out - (x.buy_in || 0))}</td><td>${groupChip(x.group_name)}</td>${isManager() ? `<td>${x.pending_change ? `<span class="chip amber" title="${esc(x.pending_change.summary)} · asked by ${esc(x.pending_change.requested_by)}: ${esc(x.pending_change.reason)}">Waiting for approval</span>${isMaster() ? ' <a class="small" href="#/approvals">Review</a>' : ''}` : `<span class="row" style="flex-wrap:nowrap;gap:6px"><button type="button" class="btn sm" data-editsess="${x.id}" title="Correct times, buy-in or cash-out">Edit</button><button type="button" class="btn sm" data-movesess="${x.id}" title="This session belongs to another member">Move</button><button type="button" class="btn sm" data-unsess="${x.id}" title="Wrong person? Send this session back to Unmatched PPM">Unlink</button><button type="button" class="btn sm danger" data-delsess="${x.id}" title="Remove this session completely">Delete</button></span>`}</td>` : ''}</tr>`).join('') || '<tr><td colspan="11" class="muted">No PPM sessions yet.</td></tr>'}
       </tbody></table></div></section>
+    <section class="card" id="tourneyCard"><div class="row between"><h2>Tournament results</h2><a class="small" href="../tournament/#/member/${encodeURIComponent(m.member_no)}" target="_blank" rel="noopener">Tournament Director ↗</a></div><div id="tourneyBody" class="small muted" style="margin-top:8px">Loading…</div></section>
     <section class="card" style="display:flex;flex-direction:column;gap:14px">
       <div class="row between"><h2>Rewards received</h2><span class="chip dark">Staff only</span></div>
       <div style="display:flex;flex-wrap:wrap;gap:20px">
@@ -436,6 +437,17 @@ async function viewMember(view, no) {
     </div>
     ${memberDialog(gs)}`;
   const reload = () => viewMember(view, no).catch((e) => flash(view, e.message, 'err'));
+  // Tournament places and prizes (from the Tournament Director, including paper sheets typed in afterwards).
+  api('/tournament/member/' + encodeURIComponent(m.member_no)).then((t) => {
+    const box = view.querySelector('#tourneyBody'); if (!box) return;
+    const ord = (n) => n + (['th', 'st', 'nd', 'rd'][(n % 100 - 20) % 10] || ['th', 'st', 'nd', 'rd'][n % 100] || 'th');
+    const T = t.totals;
+    box.className = '';
+    box.innerHTML = !t.results.length ? '<p class="muted small">No tournaments yet.</p>' : `<div class="row small" style="gap:18px;margin-bottom:10px"><span>Played <b>${T.played}</b></span><span>In the money <b>${T.itm}</b></span><span>Wins <b>${T.wins}</b></span><span>Won <b>${peso(T.prize)}</b></span><span>Spent <b>${peso(T.spent)}</b></span></div>
+      <div class="tbl"><table><thead><tr><th>Date</th><th>Tournament</th><th class="num">Field</th><th class="num">Entries</th><th class="num">Add-ons</th><th class="num">Spent</th><th>Place</th><th class="num">Prize</th></tr></thead><tbody>
+      ${t.results.map((r) => `<tr><td>${esc(r.day)}</td><td>${esc(r.name)}${r.series ? ` <span class="small muted">${esc(r.series)}</span>` : ''}${r.status !== 'finished' ? ` <span class="chip amber">${esc(r.status)}</span>` : ''}</td><td class="num">${r.field}</td><td class="num">${r.entries}</td><td class="num">${r.addons || ''}</td><td class="num">${peso(r.spent)}</td>
+        <td>${r.place ? `<b>${r.place_to && r.place_to !== r.place ? ord(r.place) + '–' + ord(r.place_to) : ord(r.place)}</b>${r.place <= r.paid_places ? ' <span class="chip green">ITM</span>' : ''}` : '<span class="muted">—</span>'}</td><td class="num">${r.prize ? '<b>' + peso(r.prize) + '</b>' : ''}</td></tr>`).join('')}</tbody></table></div>`;
+  }).catch((e) => { const box = view.querySelector('#tourneyBody'); if (box) box.textContent = e.message; });
   if (m.has_photo) api('/members/' + encodeURIComponent(no) + '/photo').then((ph) => { const img = new Image(); img.alt = ''; img.src = ph.data; const box = view.querySelector('#ph'); box.textContent = ''; box.appendChild(img); }).catch(() => {});
   view.querySelector('#phIn').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;

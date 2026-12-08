@@ -55,6 +55,7 @@ function parseRoute() {
   if (h[0] === 't' && /^\d+$/.test(h[1] || '')) return { page: 't', id: Number(h[1]), view: h[2] || 'clock' };
   if (h[0] === 'leaderboard') return { page: 'leaderboard', id: Number(h[1]) || null };
   if (h[0] === 'member') return { page: 'member', no: decodeURIComponent(h[1] || '') };
+  if (h[0] === 'paper') return { page: 'paper' };
   return { page: 'lobby' };
 }
 window.addEventListener('hashchange', route);
@@ -87,7 +88,8 @@ async function route() {
     render(); loadT().catch((e) => toast(e.message, true));
   } else {
     S.tid = null; S.data = null; render();
-    if (S.route.page === 'lobby' || !S.list) loadList().catch((e) => toast(e.message, true));
+    if (S.route.page === 'paper' && !S.paper) S.paper = paperBlank();
+    if (S.route.page === 'lobby' || S.route.page === 'paper' || !S.list) loadList().catch((e) => toast(e.message, true));
     if (S.route.page === 'leaderboard' && S.route.id) loadLb(S.route.id);
     if (S.route.page === 'member' && S.route.no) loadMember(S.route.no);
   }
@@ -133,6 +135,7 @@ function body() {
   if (r.page === 'lobby') return lobbyView();
   if (r.page === 'leaderboard') return lbView();
   if (r.page === 'member') return memberView();
+  if (r.page === 'paper') return paperView();
   if (!S.data) return '<div class="sub">Loading…</div>';
   return ({ clock: clockView, cage: cageView, tables: tablesView, players: playersView, payouts: payoutsView, settings: settingsView, report: reportView, log: logView }[r.view] || clockView)();
 }
@@ -173,6 +176,7 @@ function lobbyView() {
       <div class="sub" style="margin-top:6px">Buy-in, structure, tables and ITM template are copied. Players and money are not.</div>
       <label>…or settings from Excel (<a href="./everest-tournament-template.xlsx" download>template</a>)</label><input type="file" id="newxlsx" accept=".xlsx,.csv">
       <button class="pri" style="margin-top:12px" ${readOnly() ? 'disabled' : ''}>Create</button></form>
+      ${isManager() ? '<div class="card" style="margin-top:14px"><b>Ran it on paper?</b><div class="sub" style="margin:4px 0 8px">Type in the paper sheet afterwards (players, rebuys, add-ons, places, prizes). Goes into member results and reports, not into the cage books.</div><a href="#/paper"><button>Type in a paper sheet</button></a></div>' : ''}
       ${seriesBox(L.series)}
     </div></div>`;
 }
@@ -750,6 +754,81 @@ function memberView() {
       <td>${r.place ? `<b>${r.place_to && r.place_to !== r.place ? C.ordinal(r.place) + '–' + C.ordinal(r.place_to) : C.ordinal(r.place)}</b>${r.place <= r.paid_places ? ' <span class="pill itm">ITM</span>' : ''}` : '<span class="sub">—</span>'}</td><td class="r num">${r.prize ? C.peso(r.prize) : ''}</td><td class="r">${r.points || ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">No tournaments yet.</td></tr>'}</table></div>`;
 }
 
+
+/* ---------------- paper sheet ---------------- */
+// A tournament run on paper, typed in afterwards. Registration fee: once per player, on the first rebuy.
+const paperRow = () => ({ member_no: '', label: '', guest_name: '', rebuys: 0, addons: 0, place: '', prize: '' });
+function paperBlank() {
+  return { tourney_id: '', name: '', day: S.list ? S.list.today : '', series_id: '', guarantee: 10000, buyin: 0, rebuy: 300, rebuyFee: 50, addon: 300, paperTotal: '', note: '',
+    rows: Array.from({ length: 10 }, paperRow), search: { i: -1, list: [] }, busy: false };
+}
+function paperTotals(P) {
+  const rows = P.rows.filter((r) => r.member_no || r.guest_name);
+  const n = (v) => Math.max(0, Math.floor(Number(v) || 0));
+  const rebuys = rows.reduce((a, r) => a + n(r.rebuys), 0), addons = rows.reduce((a, r) => a + n(r.addons), 0);
+  const fees = rows.filter((r) => n(r.rebuys)).length * n(P.rebuyFee);
+  const pool = rows.length * n(P.buyin) + rebuys * n(P.rebuy) + addons * n(P.addon);
+  return { players: rows.length, rebuys, addons, fees, pool, collected: pool + fees, prizes: rows.reduce((a, r) => a + n(r.prize), 0) };
+}
+function paperView() {
+  if (!isManager()) return '<div class="note warn">Only a manager can type in a paper sheet.</div>';
+  const P = S.paper || (S.paper = paperBlank()), L = S.list;
+  const T = paperTotals(P), n = (v) => Math.floor(Number(v) || 0);
+  const empty = L ? L.tournaments.filter((t) => t.status === 'setup' && t.entries === 0) : [];
+  const diff = P.paperTotal !== '' ? T.collected - n(P.paperTotal) : null;
+  const rowHtml = (r, i) => `<tr><td class="sub">${i + 1}</td>
+    <td style="min-width:240px">${r.member_no ? `<b>#${esc(r.member_no)}</b> ${esc(r.label)} <button class="link" data-act="pp-clear" data-i="${i}">change</button>` : r.guest_name ? `${esc(r.guest_name)} <span class="pill">guest</span> <button class="link" data-act="pp-clear" data-i="${i}">change</button>`
+      : `<input id="ppq${i}" data-ppq="${i}" placeholder="Member no. or name" autocomplete="off"><div class="sugg" id="ppsugg${i}">${P.search.i === i ? paperSugg(i) : ''}</div>`}</td>
+    <td><input data-pp="${i}.rebuys" type="number" min="0" value="${esc(r.rebuys)}" style="width:70px"></td>
+    <td><input data-pp="${i}.addons" type="number" min="0" value="${esc(r.addons)}" style="width:70px"></td>
+    <td class="r num">${r.member_no || r.guest_name ? C.peso(n(P.buyin) + n(r.rebuys) * n(P.rebuy) + (n(r.rebuys) ? n(P.rebuyFee) : 0) + n(r.addons) * n(P.addon)) : ''}</td>
+    <td><input data-pp="${i}.place" type="number" min="1" value="${esc(r.place)}" style="width:64px" placeholder="—"></td>
+    <td><input data-pp="${i}.prize" type="number" min="0" value="${esc(r.prize)}" style="width:100px" placeholder="—"></td>
+    <td><button class="link" data-act="pp-del" data-i="${i}" title="Remove row">✕</button></td></tr>`;
+  return `<h2>Type in a paper sheet</h2>
+    <div class="note">The cash was already handled that day, so nothing is added to the cage books. The tournament is saved as finished: places and prizes go into each member's results (Admin → Member) and the leaderboard.</div>
+    <div class="card" style="margin-top:12px"><div class="grid g4">
+      <div><label>Tournament</label><select data-ppf="tourney_id"><option value="">— new tournament —</option>${empty.map((t) => `<option value="${t.id}" ${String(t.id) === String(P.tourney_id) ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)} (empty, not started)</option>`).join('')}</select></div>
+      ${P.tourney_id ? '<div class="sub" style="align-self:end">Name, day, series and structure come from that tournament.</div>' : `<div><label>Name</label><input data-ppf="name" value="${esc(P.name)}" placeholder="e.g. Christmas Freeroll 10K"></div>
+      <div><label>Day</label><input data-ppf="day" type="date" value="${esc(P.day)}"></div>
+      <div><label>Series</label><select data-ppf="series_id"><option value="">— none —</option>${(L ? L.series : []).filter((x) => x.active).map((x) => `<option value="${x.id}" ${String(x.id) === String(P.series_id) ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></div>`}
+      <div><label>Guarantee (₱, 0 = none)</label><input data-ppf="guarantee" type="number" min="0" value="${esc(P.guarantee)}"></div>
+      <div><label>Buy-in (₱, 0 = free)</label><input data-ppf="buyin" type="number" min="0" value="${esc(P.buyin)}"></div>
+      <div><label>Rebuy (₱)</label><input data-ppf="rebuy" type="number" min="0" value="${esc(P.rebuy)}"></div>
+      <div><label>Registration fee (₱, once, on the first rebuy)</label><input data-ppf="rebuyFee" type="number" min="0" value="${esc(P.rebuyFee)}"></div>
+      <div><label>Add-on (₱)</label><input data-ppf="addon" type="number" min="0" value="${esc(P.addon)}"></div>
+      <div><label>Paper total collected (₱, to check)</label><input data-ppf="paperTotal" type="number" min="0" value="${esc(P.paperTotal)}" placeholder="e.g. 11600"></div>
+    </div></div>
+    <div class="card" style="padding:0;margin-top:12px"><table><tr><th>#</th><th>Player</th><th>Rebuys</th><th>Add-ons</th><th class="r">Paid</th><th>Place</th><th>Prize ₱</th><th></th></tr>
+      ${P.rows.map(rowHtml).join('')}</table>
+      <div style="padding:10px"><button data-act="pp-add">+ Row</button></div></div>
+    <div class="card" style="margin-top:12px"><div class="grid g4">
+      <div class="stat"><span>Players</span><b>${T.players}</b></div><div class="stat"><span>Rebuys · Add-ons</span><b>${T.rebuys} · ${T.addons}</b></div>
+      <div class="stat"><span>Collected</span><b>${C.peso(T.collected)}</b></div><div class="stat"><span>Registration fees</span><b>${C.peso(T.fees)}</b></div>
+      <div class="stat"><span>Prize pool</span><b>${C.peso(T.pool)}</b></div><div class="stat"><span>Prizes paid</span><b>${C.peso(T.prizes)}</b></div></div>
+      ${diff === null ? '' : diff === 0 ? '<div class="note" style="margin-top:8px">✓ Matches the paper total.</div>' : `<div class="note warn" style="margin-top:8px">Paper total ${C.peso(n(P.paperTotal))}, rows add up to ${C.peso(T.collected)} (${diff > 0 ? '+' : '−'}${C.peso(Math.abs(diff))}). Check the rows.</div>`}
+      ${T.prizes && T.prizes !== T.pool ? `<div class="sub" style="margin-top:6px">Prizes paid differ from the prize pool by ${C.peso(T.pool - T.prizes)}.</div>` : ''}
+      <label style="margin-top:8px">Note (optional)</label><input data-ppf="note" value="${esc(P.note)}" maxlength="200" placeholder="e.g. paper sheet signed by …">
+      <button class="pri" style="margin-top:12px" data-act="pp-save" ${P.busy ? 'disabled' : ''}>Save as finished tournament</button></div>`;
+}
+const paperSugg = (i) => S.paper.search.list.map((x, k) => `<button data-act="pp-pick" data-i="${i}" data-k="${k}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.name)} · ${esc(x.nationality || '')}</span></button>`).join('')
+  + (S.paper.rows[i] ? `<button data-act="pp-guest" data-i="${i}" class="sub">Not a member: save as guest</button>` : '');
+async function paperSave() {
+  const P = S.paper, n = (v) => Math.floor(Number(v) || 0);
+  const rows = P.rows.filter((r) => r.member_no || r.guest_name);
+  const T = paperTotals(P);
+  if (!rows.length) { toast('Add the players.', true); return; }
+  if (P.paperTotal !== '' && T.collected !== n(P.paperTotal) && !confirm(`The rows add up to ${C.peso(T.collected)}, the paper says ${C.peso(n(P.paperTotal))}. Save anyway?`)) return;
+  if (!confirm(`Save ${P.tourney_id ? 'into the chosen tournament' : `"${P.name}" (${P.day})`} as finished?\n${T.players} players · ${T.rebuys} rebuys · ${T.addons} add-ons · prizes ${C.peso(T.prizes)}\nNothing is added to the cage books.`)) return;
+  P.busy = true; render();
+  try {
+    const r = await api('/tournament/paper', 'POST', { tourney_id: P.tourney_id || null, name: P.name, day: P.day, series_id: P.series_id || null, guarantee: n(P.guarantee), note: P.note,
+      buyin: { contrib: n(P.buyin), fee: 0 }, rebuy: { contrib: n(P.rebuy), fee: n(P.rebuyFee) }, addon: { contrib: n(P.addon), fee: 0 }, fee_once: true,
+      players: rows.map((x) => ({ member_no: x.member_no, guest_name: x.member_no ? '' : x.guest_name, rebuys: n(x.rebuys), addons: n(x.addons), place: n(x.place) || null, prize: n(x.prize) })) });
+    S.paper = null; toast('Saved'); location.hash = `#/t/${r.id}/report`;
+  } catch (x) { P.busy = false; render(); toast(x.message, true); }
+}
+
 /* ---------------- live clock ---------------- */
 function tick() {
   if (!S.data || S.route.page !== 't') return;
@@ -834,6 +913,9 @@ const drawSugg = (id, act) => { const box = $(id); if (box) box.innerHTML = S.se
 document.addEventListener('input', (e) => {
   const el = e.target;
   if (el.id === 'mq') { S.q = el.value; const v = el.value.trim(); if (/^\d{7,}$/.test(v) || /^[0-9A-Fa-f]{8,}$/.test(v) && /\d/.test(v)) return; memberSearch(v, (l) => { S.search = l; drawSugg('msugg', 'pick'); }); return; }
+  if (el.dataset.ppq != null && S.paper) { const i = Number(el.dataset.ppq); S.paper.search.i = i; memberSearch(el.value, (l) => { S.paper.search = { i, list: l }; const box = $('ppsugg' + i); if (box) box.innerHTML = paperSugg(i); }); S.paper.typed = el.value; return; }
+  if (el.dataset.pp && S.paper) { const [i, k] = el.dataset.pp.split('.'); S.paper.rows[i][k] = el.value; return; }
+  if (el.dataset.ppf && S.paper) { S.paper[el.dataset.ppf] = el.value; return; }
   if (el.id === 'mlq') { S.q = el.value; memberSearch(el.value, (l) => { S.search = l; drawSugg('mlsugg', 'mlpick'); }); return; }
   if (el.id === 'pq') { S.q = el.value; const pos = el.selectionStart; render(); const n = $('pq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
   if (el.id === 'guest') { S.guest = el.value; return; }
@@ -849,6 +931,7 @@ document.addEventListener('change', (e) => {
   const el = e.target;
   if (el.id === 'xlsxf' && el.files[0]) { importFile(el.files[0]); el.value = ''; return; }
   if (el.id === 'newxlsx') { S.newImport = null; if (el.files[0]) readImport(el.files[0], C.defaultConfig()).then((r) => { S.newImport = r; const f = $('newf'); if (f && r.name && !f.name.value) f.name.value = r.name; if (f && r.day) f.day.value = r.day; toast('Read: ' + r.changed.join(' · ')); }).catch((x) => { el.value = ''; toast(x.message, true); }); return; }
+  if ((el.dataset.pp || el.dataset.ppf) && S.paper) { if (el.dataset.ppf) S.paper[el.dataset.ppf] = el.value; render(); return; }
   if (el.id === 'pappr') { S.pappr = el.value; render(); return; }
   if (el.id === 'payappr') { S.payAppr = el.value; render(); return; }
   if (el.id === 'embedt') { try { localStorage.setItem('cage-tourney', el.value); } catch {} S.tid = null; embedRoute(); return; }
@@ -959,6 +1042,12 @@ const H = {
   async 'move-here'(b) { const e = S.data.entries.find((x) => x.id === S.tile); S.tile = null; await act('move', { moves: [{ id: e.id, table: b.dataset.t, seat: Number(b.dataset.s) }], why: 'manual' }, `${nick(e)} → ${b.dataset.t} seat ${b.dataset.s}`); },
   async 'move-go'(b) { S.tile = null; S.moveTo = null; await act('move', { moves: [{ id: Number(b.dataset.id), table: b.dataset.t, seat: Number(b.dataset.s) }], why: b.dataset.why }, 'Moved'); },
   pick(b) { selectMember(S.search[Number(b.dataset.i)]); },
+  'pp-pick'(b) { const P = S.paper, i = Number(b.dataset.i), m = P.search.list[Number(b.dataset.k)]; if (P.rows.some((r, j) => j !== i && r.member_no === m.member_no)) { toast(`#${m.member_no} is already on the sheet: put the rebuys / add-ons on that row.`, true); return; } Object.assign(P.rows[i], { member_no: m.member_no, label: `${m.nickname || ''} ${m.name !== m.nickname ? '· ' + m.name : ''}`.trim(), guest_name: '' }); P.search = { i: -1, list: [] }; render(); const nx = $('ppq' + (i + 1)); if (nx) nx.focus(); },
+  'pp-guest'(b) { const P = S.paper, i = Number(b.dataset.i), name = prompt('Guest name (not a member):', P.typed || ''); if (!name) return; Object.assign(P.rows[i], { guest_name: name.trim(), member_no: '', label: '' }); P.search = { i: -1, list: [] }; render(); },
+  'pp-clear'(b) { Object.assign(S.paper.rows[Number(b.dataset.i)], { member_no: '', label: '', guest_name: '' }); render(); },
+  'pp-del'(b) { S.paper.rows.splice(Number(b.dataset.i), 1); if (!S.paper.rows.length) S.paper.rows.push(paperRow()); render(); },
+  'pp-add'() { S.paper.rows.push(paperRow()); render(); },
+  'pp-save'() { paperSave(); },
   mlpick(b) { const m = S.search[Number(b.dataset.i)]; S.search = []; S.q = ''; S.member = null; location.hash = '#/member/' + encodeURIComponent(m.member_no); },
   'sel-clear'() { S.sel = null; S.selErr = ''; render(); },
   guest() { const n = S.guest.trim(); if (!n) { toast('Type the guest name.', true); return; } const e = S.data.entries.find((x) => !x.member_no && x.name.toLowerCase() === n.toLowerCase() && x.status !== 'void'); S.sel = { member_no: '', name: n, nickname: n, guest: true, entry_id: e ? e.id : null }; S.selErr = ''; render(); },

@@ -356,4 +356,31 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   wv = (await call(`/tournament/${w}`, 'GET', null, maria)).body;
   assert.equal(wv.entries.find((e) => e.id === o7.id).place, 7); assert.equal(wv.summary.waiting, 0); assert.equal(wv.summary.remaining, 6);
 }
-console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history');
+// Paper sheet (Dec 8 freeroll): free buy-in, first rebuy ₱350 (₱300 + ₱50 fee), later rebuys and add-ons ₱300; no cage records.
+{
+  const cageBefore = cageEntries().length;
+  const P = [['1', 2, 2, 5, 900], ['2', 0, 2, 7, 500], ['3', 3, 1], ['4', 4, 2], ['5', 2, 0, 3, 1900], ['6', 3, 2, 6, 500], ['7', 1, 1], ['8', 0, 1], ['9', 0, 2], ['10', 1, 1], ['11', 1, 2, 2, 2400], ['12', 1, 2, 4, 1300]]
+    .map(([no, rebuys, addons, place, prize]) => ({ member_no: no, rebuys, addons, place, prize }));
+  const body = { name: 'Christmas Freeroll 10K', day: '2026-12-08', guarantee: 10000, buyin: { contrib: 0, fee: 0 }, rebuy: { contrib: 300, fee: 50 }, addon: { contrib: 300, fee: 0 },
+    players: [...P, { guest_name: 'Walk-in Joji', rebuys: 1, addons: 0, place: 1, prize: 3500 }] };
+  assert.equal((await call('/tournament/paper', 'POST', body, maria)).status, 403, 'manager only');
+  assert.match((await call('/tournament/paper', 'POST', { ...body, players: [...body.players, { member_no: '1' }] }, boss)).body.error, /twice/);
+  assert.match((await call('/tournament/paper', 'POST', { ...body, players: body.players.map((p) => p.place === 7 ? { ...p, place: 8 } : p) }, boss)).body.error, /gaps/);
+  const r2 = await call('/tournament/paper', 'POST', body, boss);
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  assert.deepEqual(r2.body.totals, { players: 13, buyins: 13, rebuys: 19, addons: 18, collected: 11600, fees: 500, pool: 11100, prizes: 11000 });
+  assert.equal(cageEntries().length, cageBefore, 'paper sheet adds nothing to the cage books');
+  const pv = (await call(`/tournament/${r2.body.id}`, 'GET', null, maria)).body;
+  assert.equal(pv.tourney.status, 'finished'); assert.equal(pv.summary.entries, 32); assert.equal(pv.summary.paidOut, 11000); assert.equal(pv.summary.payouts.places, 7);
+  const g = pv.entries.find((e) => e.member_no === 'EV-000004');
+  assert.equal(g.rebuys, 4); assert.equal(g.addons, 2); assert.equal(pv.tx.filter((x) => x.entry_id === g.id).reduce((a, x) => a + x.amount, 0), 1850);
+  assert.equal(pv.entries.find((e) => e.name === 'Walk-in Joji').place, 1);
+  const mh = (await call('/tournament/member/EV-000005', 'GET', null, maria)).body.results.find((x) => x.id === r2.body.id);
+  assert.equal(mh.place, 3); assert.equal(mh.prize, 1900); assert.equal(mh.entries, 3); assert.equal(mh.spent, 650);
+  // Typing into an empty, never-started tournament reuses it; one with players is refused.
+  const empty = (await call('/tournament/create', 'POST', { name: 'Freeroll 12/9', day: '2026-12-09' }, maria)).body.id;
+  const r3 = await call('/tournament/paper', 'POST', { tourney_id: empty, guarantee: 0, rebuy: { contrib: 300 }, players: [{ member_no: '1', place: 1, prize: 300 }] }, boss);
+  assert.equal(r3.body.id, empty); assert.equal((await call(`/tournament/${empty}`, 'GET', null, maria)).body.tourney.name, 'Freeroll 12/9');
+  assert.equal((await call('/tournament/paper', 'POST', { tourney_id: id, players: [{ member_no: '1' }] }, boss)).status, 409);
+}
+console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history, paper sheet');

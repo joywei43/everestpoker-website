@@ -20,6 +20,8 @@
 //   GET  /tournament/series                 · POST /tournament/series {id?, name, from_day, to_day, points}
 //   GET  /tournament/leaderboard?series=<id>
 //   GET  /tournament/member/<member_no>
+//   POST /tournament/paper                 {tourney_id? | name, day, series_id?}, guarantee, rebuy, addon, players:[…]  (manager: a finished
+//                                          tournament typed in from the paper sheet; money is NOT added to the cage books)
 // Money goes into the cage books as cage entries (type tourney_in / tourney_out / tourney_adj), so the cage pouches and
 // profit and loss include tournaments without typing anything twice.
 import * as C from '../tournament/core.js';
@@ -607,6 +609,97 @@ async function memberHistory(env, no) {
     totals: { played: out.length, itm: out.filter((r) => r.place && r.place <= r.paid_places).length, wins: out.filter((r) => r.place === 1).length, prize: out.reduce((a, r) => a + r.prize, 0), spent: out.reduce((a, r) => a + r.spent, 0) } };
 }
 
+/* ---------------- paper sheet ---------------- */
+// A tournament run on paper is typed in afterwards: who played, rebuys, add-ons, the finishing places and the prizes
+// paid. It is saved as a finished tournament so it shows in each member's results, the leaderboard and the reports.
+// The cash was already handled at the table / cage that day, so nothing is written to the cage books.
+// Registration fee: charged once per player, on their first rebuy (or their first paid entry when there is no rebuy).
+export function paperPlan(b) {
+  const int = (v, max = 1e9) => Math.min(max, Math.max(0, Math.floor(Number(v) || 0)));
+  const buyin = { contrib: int(b.buyin && b.buyin.contrib), fee: int(b.buyin && b.buyin.fee) };
+  const rebuy = { contrib: int(b.rebuy && b.rebuy.contrib), fee: int(b.rebuy && b.rebuy.fee) };
+  const addon = { contrib: int(b.addon && b.addon.contrib), fee: int(b.addon && b.addon.fee) };
+  const feeOnce = b.fee_once !== false;
+  const rows = (Array.isArray(b.players) ? b.players : []).slice(0, 300).map((p, i) => ({
+    i, member_no: str(p && p.member_no, 20), guest_name: str(p && p.guest_name, 60),     rebuys: int(p && p.rebuys, 99), addons: int(p && p.addons, 9), place: int(p && p.place, 500) || null, prize: int(p && p.prize) }));
+  if (!rows.length) throw err('Add the players from the sheet.');
+  for (const r of rows) if (!r.member_no && !r.guest_name) throw err(`Row ${r.i + 1}: choose the member (or type a guest name).`);
+  const places = rows.filter((r) => r.place).sort((a, b2) => a.place - b2.place);
+  places.forEach((r, k) => { if (r.place !== k + 1) throw err(`Places must be 1, 2, 3… without gaps or repeats (check ${C.ordinal(r.place)}).`); });
+  if (rows.some((r) => r.prize && !r.place)) throw err('A prize needs a place.');
+  const txs = rows.map((r) => {
+    const list = [{ kind: 'buyin', contrib: buyin.contrib, fee: buyin.fee }];
+    for (let k = 0; k < r.rebuys; k++) list.push({ kind: 'rebuy', contrib: rebuy.contrib, fee: feeOnce ? 0 : rebuy.fee });
+    for (let k = 0; k < r.addons; k++) list.push({ kind: 'addon', contrib: addon.contrib, fee: addon.fee });
+    if (feeOnce && rebuy.fee) { const first = list.find((x) => x.kind === 'rebuy'); if (first) first.fee += rebuy.fee; }
+    return list.map((x) => ({ ...x, amount: x.contrib + x.fee }));
+  });
+  const all2 = txs.flat();
+  const totals = { players: rows.length, buyins: rows.length, rebuys: rows.reduce((a, r) => a + r.rebuys, 0), addons: rows.reduce((a, r) => a + r.addons, 0),
+    collected: all2.reduce((a, x) => a + x.amount, 0), fees: all2.reduce((a, x) => a + x.fee, 0), pool: all2.reduce((a, x) => a + x.contrib, 0), prizes: rows.reduce((a, r) => a + r.prize, 0) };
+  return { buyin, rebuy, addon, feeOnce, rows, txs, places, totals };
+}
+
+async function paperRecord(env, now, user, role, b) {
+  if (!isManager(role)) throw err('Only a manager can type in a tournament from the paper sheet.', 403);
+  const plan = paperPlan(b);
+  const members = [];
+  for (const r of plan.rows) {
+    if (!r.member_no) { members.push(null); continue; }
+    const m = await env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(r.member_no)).first();
+    if (!m) throw err(`Row ${r.i + 1}: member ${r.member_no} not found.`, 404);
+    if (members.some((x) => x && x.id === m.id)) throw err(`${displayName(m)} #${m.member_no} is on the sheet twice: put the rebuys / add-ons on one row.`);
+    members.push(m);
+  }
+  let id = Number(b.tourney_id) || 0, created = false, base = C.defaultConfig(), name = str(b.name, 80), day = DAY.test(b.day || '') ? b.day : '', seriesId = b.series_id ? Number(b.series_id) : null;
+  if (id) {
+    const t = await env.DB.prepare('SELECT * FROM tourneys WHERE id=?').bind(id).first();
+    if (!t) throw err('Tournament not found.', 404);
+    const used = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM tourney_tx WHERE tourney_id=? AND voided=0) tx, (SELECT COUNT(*) FROM tourney_entries WHERE tourney_id=? AND status<>'void') en").bind(id, id).first();
+    if (t.status !== 'setup' || used.tx || used.en) throw err('That tournament already has players or money in the system: choose "new tournament" instead.', 409);
+    base = JSON.parse(t.config); name = name || t.name; day = day || t.day; if (b.series_id === undefined) seriesId = t.series_id;
+  }
+  if (!name) throw err('Name the tournament.');
+  if (!day) throw err('Day is YYYY-MM-DD.');
+  const guarantee = Math.max(0, Math.floor(Number(b.guarantee) || 0));
+  const cfg = C.cleanConfig({ ...base,
+    buyin: { ...base.buyin, contrib: plan.buyin.contrib, fee: plan.buyin.fee },
+    rebuy: { ...base.rebuy, enabled: plan.totals.rebuys > 0 || base.rebuy.enabled, contrib: plan.rebuy.contrib, fee: plan.rebuy.fee },
+    addon: { ...base.addon, enabled: plan.totals.addons > 0 || base.addon.enabled, contrib: plan.addon.contrib, fee: plan.addon.fee, max: Math.max(1, ...plan.rows.map((r) => r.addons)) },
+    prize: { ...base.prize, mode: guarantee ? 'guaranteed' : 'normal', guarantee, gtdTable: [], tickets: [] },
+    payoutOverride: plan.places.length ? plan.places.map((r) => ({ amount: r.prize, note: '' })) : null,
+    regClosed: true, announcement: '', h4h: false });
+  if (cfg.payoutOverride) cfg.payoutOverrideBy = { name: 'Paper sheet', at: now };
+  const actor = str(user || 'staff', 60), note = str(b.note, 200);
+  const clock = { idx: 0, running: false, remaining: C.itemMs(cfg.levels[0]), endsAt: null, startedAt: null };
+  const stmts = [];
+  if (id) stmts.push(env.DB.prepare("UPDATE tourneys SET name=?,day=?,series_id=?,status='finished',config=?,clock=?,version=version+1,updated_at=?,finished_at=? WHERE id=?").bind(name, day, seriesId, JSON.stringify(cfg), JSON.stringify(clock), now, now, id));
+  else {
+    const r = await env.DB.prepare("INSERT INTO tourneys(series_id,name,day,status,config,clock,version,created_at,created_by,updated_at,finished_at) VALUES(?,?,?,'finished',?,?,1,?,?,?,?) RETURNING id")
+      .bind(seriesId, name, day, JSON.stringify(cfg), JSON.stringify(clock), now, actor, now, now).first();
+    id = r.id; created = true;
+  }
+  plan.rows.forEach((r, k) => {
+    const m = members[k];
+    const placed = !!r.place, won = placed && r.place === 1;
+    stmts.push(env.DB.prepare('INSERT INTO tourney_entries(tourney_id,member_id,member_no,name,nick,nationality,status,tbl,seat,place,place_to,busted_at,prize,paid_at,paid_by,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,0,?,NULL,?,?,?,?,?,?)')
+      .bind(id, m ? m.id : null, m ? m.member_no : '', m ? displayName(m) : r.guest_name, m ? m.nickname || '' : '', m ? m.nationality || '' : '', won ? 'active' : 'busted', '', r.place, won ? null : now, r.prize, r.prize ? now : null, r.prize ? actor : '', now, actor));
+    for (const x of plan.txs[k]) {
+      stmts.push(env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,(SELECT MAX(id) FROM tourney_entries WHERE tourney_id=?),?,?,?,?,?,?,0,?,?,'',?,0,0,'',?,'',0,'')")
+        .bind(id, id, m ? m.id : null, x.kind, x.amount ? 'cash' : 'free', x.amount, x.contrib, x.fee, now, actor, x.amount, 'Paper sheet'));
+    }
+    if (r.prize) stmts.push(env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,(SELECT MAX(id) FROM tourney_entries WHERE tourney_id=?),?,'payout','cash',?,0,0,0,?,?,'',?,0,0,'','Paper sheet','',0,'')")
+      .bind(id, id, m ? m.id : null, r.prize, now, actor, r.prize));
+  });
+  const T = plan.totals;
+  stmts.push(event(env, id, now, actor, 'setup', `Typed in from the paper sheet: ${T.players} players, ${T.rebuys} rebuys, ${T.addons} add-ons, collected ${C.peso(T.collected)} (fees ${C.peso(T.fees)}, prize pool ${C.peso(T.pool)}), prizes ${C.peso(T.prizes)} to ${plan.places.length} places · not added to the cage books${note ? ' · ' + note : ''}`));
+  stmts.push(auditStmt(env, now, actor, 'tournament.paper', `${name} (${day}) typed in from the paper sheet: ${T.players} players, prizes ${C.peso(T.prizes)}`));
+  // Each player's money and prize rows follow their entry, so they point at the newest entry of this tournament.
+  try { await env.DB.batch(stmts); }
+  catch (e) { if (created) await env.DB.prepare('DELETE FROM tourneys WHERE id=?').bind(id).run(); throw e; }
+  return { ok: true, id, totals: T };
+}
+
 /* ---------------- router ---------------- */
 export const isTournamentPath = (p) => p === '/tournament' || p.startsWith('/tournament/');
 
@@ -652,6 +745,7 @@ async function route(req, env, path, now, reply, user, role) {
   }
   if (path === '/tournament/leaderboard' && req.method === 'GET') return reply(await leaderboard(env, Number(q.get('series'))));
   if (path.startsWith('/tournament/member/') && req.method === 'GET') return reply(await memberHistory(env, decodeURIComponent(path.slice('/tournament/member/'.length))));
+  if (path === '/tournament/paper' && req.method === 'POST') return reply(await paperRecord(env, now, user, role, await body(req)));
   if (path === '/tournament/create' && req.method === 'POST') {
     const b = await body(req), name = str(b.name, 80);
     if (!name) return reply({ error: 'Name the tournament.' }, 400);
