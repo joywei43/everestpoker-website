@@ -301,5 +301,8 @@ INSERT INTO promo_campaigns(name,from_day,to_day,rules,options,rounding,active,n
  SELECT 'Christmas Cash Game Rewards','2026-12-07','2026-12-24',
  '[{"blinds":"25 / 50","min_buy_in":5000,"rate":1},{"blinds":"50 / 100","min_buy_in":10000,"rate":2.5}]',
  '[{"key":"kob","name":"Knock Out Bounty Ticket","points":15,"value":600,"reward_type":"tournament_ticket"},{"key":"xmas","name":"Christmas Gift Special Ticket","points":25,"value":1200,"reward_type":"tournament_ticket"}]',
- 'minute',1,'Points from different qualifying stakes may be combined. Tickets are non-transferable and cannot be exchanged for cash. Unredeemed points expire after the promotion.',1796572800,'setup',1796572800,'setup'
+ 'hour',1,'Points from different qualifying stakes may be combined. Tickets are non-transferable and cannot be exchanged for cash. Unredeemed points expire after the promotion.',1796572800,'setup',1796572800,'setup'
  WHERE NOT EXISTS (SELECT 1 FROM promo_campaigns WHERE name='Christmas Cash Game Rewards' AND from_day='2026-12-07');
+-- Dec 9, 2026: the Christmas promotion counts full hours only, per business day (once; a manager can still change it later in Admin).
+UPDATE promo_campaigns SET rounding='hour' WHERE name='Christmas Cash Game Rewards' AND from_day='2026-12-07' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='promo.migrate.full-hours');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1796745600,'setup','promo.migrate.full-hours',NULL,'Christmas Cash Game Rewards: only full hours each day count' WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='promo.migrate.full-hours');
