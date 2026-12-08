@@ -428,7 +428,7 @@ function tablesView() {
       ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing${waitList().length ? ` · <b style="color:var(--gold)">${waitList().length} waiting</b>` : ''} · ${open.length} tables open</span></div>
     <div class="ppm"><aside class="tlist">${open.map((t) => { const n = map.get(t.name).size, src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
         return `<button class="titem ${t.name === S.selTable ? 'on' : ''} ${src ? 'src' : ''} ${dst ? 'dst' : ''}" data-act="seltable" data-t="${esc(t.name)}" data-drop-t="${esc(t.name)}"><b>${esc(t.name)}</b><span class="num">${n} / ${t.seats}</span><div class="bar"><i style="width:${Math.round(n / t.seats * 100)}%"></i></div></button>`; }).join('')}
-      <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. The last open table breaks first.</div></aside>
+      <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. New players fill the first table first; the last open table breaks first.</div></aside>
       <section>${sel ? oval(sel) : '<div class="sub">No open table.</div>'}</section></div>
     <h2 style="margin-top:22px">All tables</h2>
     <div class="tables">${open.map((t) => { const src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
@@ -605,7 +605,7 @@ function settingsView() {
     <table style="margin-top:6px">${Object.entries(C.PAYOUT_CHART).map(([n, l]) => `<tr><td class="sub" style="width:80px">${n} paid</td><td class="num">${l.map((v) => v + '%').join(' · ')}</td></tr>`).join('')}</table>
     <div class="sub" style="margin-top:14px">Registration fees: PAGCOR 25% · CDC 5% (fixed, shown in the report).</div>
 `,
-    tables: `<h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
+    tables: `<h2>Tables</h2><div class="sub">Order = seating order: new players fill the <b>first</b> table, the next one starts when the tables in play are full; when every open seat is taken, buy-ins go on the waiting list. Breaking goes the other way: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
       <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
         <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <button data-act="tb-add" style="margin-top:8px">+ Table</button>

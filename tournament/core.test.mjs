@@ -72,13 +72,23 @@ assert.equal(C.regOpen(L, cfg, C.clockAt(L, ck, t0 + 31 * 60000)), false);
 assert.equal(C.regOpen(L, { lateRegIdx: -1 }, C.clockAt(L, ck, t0)), false);
 assert.equal(C.regOpen(L, { lateRegIdx: 3, regClosed: true }, C.clockAt(L, ck, t0)), false);
 
-// Seats: fewest players first, no double seats.
+// Seats: tables fill in their listed order (next table only when those in play are full), no double seats.
 let seq = 0; const rand = () => ((seq = (seq * 9301 + 49297) % 233280) / 233280);
 const tables = [{ name: 'T1', seats: 9, open: true }, { name: 'T2', seats: 9, open: true }, { name: 'T3', seats: 9, open: true }];
 let players = [];
 for (let i = 0; i < 20; i++) { const s = C.assignSeat(tables, players, rand); players.push({ id: i, ...s }); }
-assert.deepEqual(C.tableCounts(tables, players).map((t) => t.n).sort(), [6, 7, 7]);
+assert.deepEqual(C.tableCounts(tables, players).map((t) => t.n), [9, 9, 2]);
 assert.equal(new Set(players.map((p) => p.table + p.seat)).size, 20);
+// Default room: T5 → T3 → T2 → T1, 36 seats, then the waiting list.
+{ const dt = C.defaultConfig().tables, ps = [];
+  assert.deepEqual(dt.map((t) => t.name), ['T5', 'T3', 'T2', 'T1']);
+  for (let i = 0; i < 36; i++) { const s = C.assignSeat(dt, ps, rand); assert.ok(s); ps.push({ id: i, ...s }); if (i === 0) assert.equal(s.table, 'T5'); if (i === 9) assert.equal(s.table, 'T3'); if (i === 27) assert.equal(s.table, 'T1'); }
+  assert.equal(C.assignSeat(dt, ps, rand), null, '37th player → waiting list');
+  // A bust at T3 refills T3, not a new table.
+  const left = ps.filter((p) => !(p.table === 'T3' && p.id === 9));
+  assert.equal(C.assignSeat(dt, left, rand).table, 'T3'); }
+// The old even spread, rebuilt for the balance tests below.
+players = []; for (let i = 0; i < 20; i++) players.push({ id: i, table: ['T1', 'T2', 'T3'][i % 3], seat: Math.floor(i / 3) + 1 });
 // Balance advice when a table is 2 short.
 players = players.filter((p) => !(p.table === 'T1' && p.seat !== players.find((x) => x.table === 'T1').seat)).slice(0); // T1 keeps one player
 let adv = C.floorAdvice(tables, players, { threshold: 2 });

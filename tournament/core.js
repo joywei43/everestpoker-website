@@ -243,12 +243,16 @@ const freeSeats = (t, taken) => { const out = []; for (let s = 1; s <= t.seats; 
 const pick = (list, rand) => list[Math.min(list.length - 1, Math.floor(rand() * list.length))];
 
 // A new player: a random free seat at one of the open tables with the fewest players.
+// Tables fill in their listed order: a player goes to the table in play with the fewest players; the next table in the
+// list only starts when every table in play is full (the floor then balances). No free seat at all → null (waiting list).
 export function assignSeat(tables, players, rand = Math.random, except = []) {
   const map = seatMap(tables, players);
   const cand = tables.filter((t) => t.open && !except.includes(t.name) && freeSeats(t, map.get(t.name)).length);
   if (!cand.length) return null;
-  const min = Math.min(...cand.map((t) => map.get(t.name).size));
-  const t = pick(cand.filter((x) => map.get(x.name).size === min), rand);
+  const inPlay = cand.filter((t) => map.get(t.name).size);
+  let t;
+  if (inPlay.length) { const min = Math.min(...inPlay.map((x) => map.get(x.name).size)); t = pick(inPlay.filter((x) => map.get(x.name).size === min), rand); }
+  else t = cand[0];
   return { table: t.name, seat: pick(freeSeats(t, map.get(t.name)), rand) };
 }
 
@@ -332,7 +336,8 @@ export function defaultConfig() {
     itm: { template: 'p10', places: 0, min: 1 },
     payoutOverride: null,
     levels: DEFAULT_LEVELS.map((l) => ({ ...l })),
-    tables: ['T1', 'T2', 'T3', 'T4'].map((name) => ({ name, seats: 9, open: true })),
+    // Fill order T5 → T3 → T2 → T1 (T5 is the main / final table; T1 breaks first). 4 × 9 = 36 seats, then the waiting list.
+    tables: ['T5', 'T3', 'T2', 'T1'].map((name) => ({ name, seats: 9, open: true })),
     balance: { threshold: 2, finalSize: 9, finalTable: '' },
     display: { footer: '' },
     announcement: '', h4h: false, h4hMinutes: 2,
