@@ -243,7 +243,9 @@ export function hourGaps(plan, ctx) {
 }
 // Put a person on one shift code for a day (or off with ''), as their main role. Returns the new plan.
 export function setPersonShift(plan, person, code, templates) {
-  const p = JSON.parse(JSON.stringify(plan || { type: 'regular', shifts: [] })), k = lc(person.name), role = (person.roles || [])[0] || 'floor';
+  // A code can fix the role (AFM, AFM-A … = Acting Floor): whoever takes it works that role that day.
+  const tpl = (templates || []).find((t) => t.id === code) || {};
+  const p = JSON.parse(JSON.stringify(plan || { type: 'regular', shifts: [] })), k = lc(person.name), role = tpl.role || (person.roles || [])[0] || 'floor';
   for (const s of p.shifts || []) for (const r of Object.keys(s.assign || {})) s.assign[r] = (s.assign[r] || []).filter((n) => lc(n) !== k);
   p.shifts = (p.shifts || []).filter((s) => !((templates || []).find((t) => t.id === s.tpl) || {}).open || Object.values(s.assign || {}).some((l) => l.length) || s.tpl === code);
   if (code) {

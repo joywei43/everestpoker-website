@@ -543,7 +543,7 @@ async function vShifts(view) {
     <div class="row between"><div><h1>Shifts &amp; rules</h1><p class="sub">Each shift says when it runs, how many tables on each kind of day, and how many people of each role it needs.</p></div>
     ${edit ? `<div class="row"><button class="btn primary" id="add">Add a shift</button>${D.templates.length ? '' : '<button class="btn" id="std">Add the standard shifts</button>'}</div>` : ''}</div>
     <section class="card"><div class="tbl"><table><tr><th>Shift</th><th>Time</th>${types.map((t) => `<th class="num">Tables · ${esc(t.name.split(' ')[0])}</th>`).join('')}${S.roles.map((r) => `<th class="num">${esc(r.name)}</th>`).join('')}</tr>
-    ${D.templates.map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span>${t.open ? ' <span class="chip blue">code</span>' : ''}</td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span>${t.tbc ? ' <span class="chip amber">TBC</span>' : ''}</td>
+    ${D.templates.map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span>${t.open ? ' <span class="chip blue">code</span>' : ''}${t.role ? ` <span class="chip">as ${esc(roleName(t.role))}</span>` : ''}</td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span>${t.tbc ? ' <span class="chip amber">TBC</span>' : ''}</td>
       ${types.map((dt) => `<td class="num">${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : '<span class="muted">—</span>'}</td>`).join('')}
       ${S.roles.map((r) => `<td class="num">${r.id === 'dealer' && !(t.need && t.need.dealer != null) ? '<span class="small muted">tables + ' + S.dealerExtra + '</span>' : (t.need && t.need[r.id]) || 0}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${2 + types.length + S.roles.length}" class="muted">No shifts yet.</td></tr>`}</table></div>
     <p class="small muted">"—" = the shift does not run on that kind of day. On a Tournament day both the day shift and the night shift run; at the overlap (18:00–21:00) add a dealer in the planner with "+ one more" when two tables are busy.</p></section>
@@ -573,6 +573,7 @@ async function vShifts(view) {
       <label class="f">Starts<input type="time" name="start" value="${esc(t.start)}" required></label><label class="f">Ends<input type="time" name="end" value="${esc(t.end)}" required></label></div>
       <label><input type="checkbox" name="open" ${t.open ? 'checked' : ''}> Shift code only (like E, N, DS in the Excel schedule): no fixed headcount; coverage is checked hour by hour</label>
       <label><input type="checkbox" name="tbc" ${t.tbc ? 'checked' : ''}> Times to be confirmed</label>
+      <label class="f">Everyone on this code works as<select name="role"><option value="">their main job</option>${S.roles.map((r) => `<option value="${esc(r.id)}" ${t.role === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <h3>Tables (empty = does not run that day)</h3><div class="form">${types.map((dt) => `<label class="f">${esc(dt.name)}<input type="number" min="0" max="10" name="tb_${dt.id}" value="${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : ''}"></label>`).join('')}</div>
       <h3>People needed</h3><div class="form">${S.roles.map((r) => `<label class="f">${esc(r.name)}<input type="number" min="0" max="20" name="nd_${esc(r.id)}" value="${t.need && t.need[r.id] != null ? t.need[r.id] : r.id === 'dealer' ? '' : 0}" ${r.id === 'dealer' ? `placeholder="auto: tables + ${S.dealerExtra}"` : ''}></label>`).join('')}</div>
       <div id="dm"></div><div class="row between">${isNew ? '<span></span>' : '<button class="btn danger" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="ok">Save</button></div></div></form>`;
@@ -582,7 +583,7 @@ async function vShifts(view) {
       const tablesBy = {}, need = {};
       for (const dt of types) { const v = f['tb_' + dt.id].value; if (v !== '') tablesBy[dt.id] = +v; }
       for (const r of S.roles) { const v = f['nd_' + r.id].value; if (v !== '') need[r.id] = +v; }
-      const data = { name: f.name.value.trim(), start: f.start.value, end: f.end.value, tablesBy, need, open: f.open.checked, tbc: f.tbc.checked };
+      const data = { name: f.name.value.trim(), start: f.start.value, end: f.end.value, tablesBy, need, open: f.open.checked, tbc: f.tbc.checked, role: f.role.value || undefined };
       if (data.open) { data.tablesBy = undefined; data.need = {}; }
       const id = isNew ? slug(data.name).toUpperCase().slice(0, 20) : t.id; // the name is the code for shift codes (E, N, DS…)
       if (isNew && D.templates.some((x) => x.id === id)) { dlg.querySelector('#dm').innerHTML = '<div class="msg err">A shift with that name exists.</div>'; return; }
