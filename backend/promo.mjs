@@ -46,7 +46,7 @@ export function cleanCampaign(b) {
     if (o.stock !== null && (!Number.isSafeInteger(o.stock) || o.stock < 0)) throw new Error(`Stock for "${o.name}": a whole number, or empty for no limit.`);
   }
   if (new Set(options.map((o) => o.key)).size !== options.length) throw new Error('Two options have the same key.');
-  return { name, from_day: from, to_day: to, rules, options, rounding: b.rounding === 'hour' ? 'hour' : 'minute', active: b.active === false || b.active === 0 ? 0 : 1, note: str(b.note, 1000) };
+  return { name, from_day: from, to_day: to, rules, options, rounding: b.rounding === 'minute' ? 'minute' : 'hour', active: b.active === false || b.active === 0 ? 0 : 1, note: str(b.note, 1000) };
 }
 
 const parseCampaign = (row) => row && ({ id: row.id, name: row.name, from_day: row.from_day, to_day: row.to_day, rules: JSON.parse(row.rules || '[]'), options: JSON.parse(row.options || '[]').map((o) => ({ kind: 'ticket', stock: null, ...o })),
@@ -54,9 +54,10 @@ const parseCampaign = (row) => row && ({ id: row.id, name: row.name, from_day: r
 const windowOf = (c) => ({ start: dayStart(c.from_day), end: dayStart(c.to_day) + DAY }); // until 11:59 PM of the last day
 
 // ---------- pure: sessions -> points ----------
-// sessions: { member_id, start_at, end_at, active_seconds, buy_in, transfer_note, blinds, day, ... }
-// One line per member, business day and blind level. The day's buy-ins at that level (added up, so a top-up counts)
-// must reach the minimum; a table move carries no new buy-in but is covered by the buy-in already made that day.
+// sessions: { member_id, start_at, end_at, active_seconds, first_buy_in, fb_source, blinds, day, ... }
+// Each sitting counts only if the chips first brought to the table (the cage buy-in that seated the player) reach the
+// level's minimum; add-ons later do not count. A table move keeps the first buy-in of the sitting it came from.
+// One line per member, business day and blind level; with rounding 'hour' only full hours of the counted time score.
 export function earnLines(sessions, campaign) {
   const rule = new Map(campaign.rules.map((r) => [normBlinds(r.blinds), r]));
   const { start: P0, end: P1 } = windowOf(campaign);
@@ -67,18 +68,43 @@ export function earnLines(sessions, campaign) {
     const span = Math.max(1, s.end_at - s.start_at), overlap = Math.min(s.end_at, P1) - Math.max(s.start_at, P0);
     const secs = Math.round((Number(s.active_seconds) || 0) * Math.min(1, Math.max(0, overlap) / span)); // cut at the promotion's edges
     const k = `${s.member_id}|${s.day}|${normBlinds(s.blinds)}`;
-    if (!lines.has(k)) lines.set(k, { member_id: s.member_id, day: s.day, blinds: r.blinds, rate: r.rate, min_buy_in: r.min_buy_in, secs: 0, buy_in: 0, moved_in: 0, sessions: 0 });
+    if (!lines.has(k)) lines.set(k, { member_id: s.member_id, day: s.day, blinds: r.blinds, rate: r.rate, min_buy_in: r.min_buy_in, secs: 0, counted_secs: 0, sessions: 0, first_buy_ins: [], short: [] });
     const l = lines.get(k);
+    const fb = Number.isSafeInteger(s.first_buy_in) ? s.first_buy_in : null;
+    const ok = fb !== null && fb >= r.min_buy_in;
+    s.counted = ok;
+    s.reason = ok ? '' : fb === null ? 'No buy-in recorded' : `First buy-in ₱${fb.toLocaleString('en-US')} is under ₱${r.min_buy_in.toLocaleString('en-US')}`;
     l.secs += secs; l.sessions++;
-    if (Number.isSafeInteger(s.buy_in)) l.buy_in += s.buy_in; else if (s.transfer_note) l.moved_in++;
+    if (ok) l.counted_secs += secs;
+    if (fb !== null && !l.first_buy_ins.includes(fb)) l.first_buy_ins.push(fb);
+    if (!ok && !l.short.includes(s.reason)) l.short.push(s.reason);
   }
   for (const l of lines.values()) {
-    l.qualified = l.buy_in >= l.min_buy_in;
-    l.reason = l.qualified ? '' : (l.buy_in ? `Buy-in ₱${l.buy_in.toLocaleString('en-US')} is under ₱${l.min_buy_in.toLocaleString('en-US')}` : 'No buy-in recorded');
-    const hours = campaign.rounding === 'hour' ? Math.floor(l.secs / 3600) : l.secs / 3600;
-    l.points_c = l.qualified ? Math.floor(hours * Math.round(l.rate * 100) + 1e-9) : 0;
+    l.qualified = l.counted_secs > 0;
+    l.reason = l.short.join('; ');
+    l.buy_in = l.first_buy_ins.length ? Math.max(...l.first_buy_ins) : 0;
+    const hours = campaign.rounding === 'hour' ? Math.floor(l.counted_secs / 3600) : l.counted_secs / 3600;
+    l.points_c = Math.floor(hours * Math.round(l.rate * 100) + 1e-9);
   }
   return [...lines.values()].sort((a, b) => (a.day < b.day ? 1 : a.day > b.day ? -1 : a.blinds.localeCompare(b.blinds)));
+}
+
+// First buy-in of each sitting: the cage buy-in (ppm_waiting) that seated the player at that table and seat; a table move
+// takes it from the sitting the player came from; a sitting seated by hand in PPM falls back to the seat's buy-in.
+export function firstBuyIns(sessions, seatings) {
+  const byMember = new Map();
+  for (const w of seatings) { if (!byMember.has(w.member_id)) byMember.set(w.member_id, []); byMember.get(w.member_id).push(w); }
+  const sorted = [...sessions].sort((a, b) => a.start_at - b.start_at);
+  const last = new Map();
+  for (const s of sorted) {
+    const w = (byMember.get(s.member_id) || []).find((x) => x.table_name === s.table_name && Number(x.seat) === Number(s.seat) && Math.abs(x.seated_at - s.start_at) <= 120);
+    const prev = last.get(s.member_id);
+    if (w) { s.first_buy_in = w.amount; s.fb_source = 'cage'; }
+    else if (s.transfer_note && prev && s.start_at - prev.end_at <= 1800) { s.first_buy_in = prev.first_buy_in; s.fb_source = 'moved'; }
+    else { s.first_buy_in = Number.isSafeInteger(s.buy_in) ? s.buy_in : null; s.fb_source = 'seat'; }
+    if (s.member_id) last.set(s.member_id, s);
+  }
+  return sessions;
 }
 
 // Business day of a start time: the day opens at 12:00 or when the first table opens that morning, so a night game stays on its day.
@@ -95,6 +121,10 @@ async function loadSessions(env, c, memberId = null) {
   const rows = await all(env.DB.prepare(`SELECT id,member_id,member_ref,table_name,seat,blinds,game_type,start_at,end_at,active_seconds,buy_in,transfer_note FROM play_sessions
     WHERE start_at<? AND end_at>? ${memberId ? 'AND member_id=?' : ''} ORDER BY start_at`).bind(...[end, start, ...(memberId ? [memberId] : [])]));
   const dayOf = await dayFinder(env, c.from_day, c.to_day);
+  // Load every session of those members in the window (any level), so a table move can find where it came from.
+  const seatings = await all(env.DB.prepare(`SELECT member_id,amount,seated_at,table_name,seat FROM ppm_waiting WHERE status='seated' AND seated_at>=? AND seated_at<? ${memberId ? 'AND member_id=?' : ''}`)
+    .bind(...[start - DAY, end, ...(memberId ? [memberId] : [])]));
+  firstBuyIns(rows, seatings);
   return rows.filter((r) => levels.includes(normBlinds(r.blinds))).map((r) => ({ ...r, day: dayOf(r.start_at) }));
 }
 
@@ -113,7 +143,7 @@ function summarize(lines, ledger, campaign) {
   const adjust_c = live.filter((l) => l.kind === 'adjust').reduce((a, l) => a + l.points_c, 0);
   const available_c = earned_c + adjust_c - redeemed_c;
   const hours = {};
-  for (const l of lines) if (l.qualified) hours[l.blinds] = (hours[l.blinds] || 0) + l.secs;
+  for (const l of lines) if (l.counted_secs) hours[l.blinds] = (hours[l.blinds] || 0) + (campaign.rounding === 'hour' ? Math.floor(l.counted_secs / 3600) * 3600 : l.counted_secs);
   const cheapest = Math.min(...campaign.options.map((o) => o.points));
   return { earned: pts(earned_c), redeemed: pts(redeemed_c), adjusted: pts(adjust_c), available: pts(available_c), available_c, hours, can_redeem: available_c >= Math.round(cheapest * 100),
     tickets: live.filter((l) => l.kind === 'redeem').length, ticket_value: live.filter((l) => l.kind === 'redeem').reduce((a, l) => a + l.value, 0) };
@@ -143,8 +173,17 @@ async function liveAtLevels(env, c, memberId) {
   const row = await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first();
   if (!row) return [];
   const levels = new Set(c.rules.map((r) => normBlinds(r.blinds)));
-  return (await liveSeats(env)).filter((x) => x.member_id === memberId && levels.has(normBlinds(x.blinds)))
-    .map((x) => { const r = c.rules.find((q) => normBlinds(q.blinds) === normBlinds(x.blinds)); return { table: x.table, seat: x.seat, blinds: r.blinds, secs: x.active_seconds, buy_in: x.buy_in, est_points: pts(Math.floor(x.active_seconds / 3600 * Math.round(r.rate * 100))) }; });
+  const live = (await liveSeats(env)).filter((x) => x.member_id === memberId && levels.has(normBlinds(x.blinds)));
+  if (!live.length) return [];
+  const seatings = await all(env.DB.prepare("SELECT member_id,amount,seated_at,table_name,seat FROM ppm_waiting WHERE status='seated' AND member_id=? ORDER BY seated_at DESC LIMIT 20").bind(memberId));
+  return live.map((x) => {
+    const r = c.rules.find((q) => normBlinds(q.blinds) === normBlinds(x.blinds));
+    const w = seatings.find((q) => q.table_name === x.table && Number(q.seat) === Number(x.seat) && Math.abs(q.seated_at - x.started) <= 120);
+    const fb = w ? w.amount : x.buy_in, ok = Number.isSafeInteger(fb) && fb >= r.min_buy_in;
+    const hrs = c.rounding === 'hour' ? Math.floor(x.active_seconds / 3600) : x.active_seconds / 3600;
+    return { table: x.table, seat: x.seat, blinds: r.blinds, secs: x.active_seconds, buy_in: x.buy_in, first_buy_in: fb ?? null, qualifies: ok,
+      est_points: ok ? pts(Math.floor(hrs * Math.round(r.rate * 100))) : 0 };
+  });
 }
 
 export const isPromoPath = (path) => path === '/promo-points' || path.startsWith('/promo-points/');
@@ -198,7 +237,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const players = ids.map((id) => {
       const m = members.get(id) || {};
       const s = summarize(lines.filter((l) => l.member_id === id), ledger.filter((l) => l.member_id === id), c);
-      const short = lines.filter((l) => l.member_id === id && !l.qualified).length;
+      const short = lines.filter((l) => l.member_id === id && l.short.length).length;
       return { member_no: m.member_no, name: displayName(m), nickname: m.nickname, nationality: m.nationality, group_name: m.group_name, ...s, not_counted: short,
         last_day: lines.filter((l) => l.member_id === id).map((l) => l.day).sort().pop() || null };
     }).sort((a, b) => b.available - a.available || b.earned - a.earned);
@@ -220,7 +259,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const ledger = await ledgerFor(env, c.id, m.id);
     return reply({ campaign: withStock(c, await givenCounts(env, c.id)), member: { member_no: m.member_no, name: displayName(m), nickname: m.nickname, nationality: m.nationality, status: m.status },
       ...summarize(lines, ledger, c), lines: lines.map(({ member_id, ...l }) => ({ ...l, points: pts(l.points_c) })),
-      sessions: sessions.map((s) => ({ id: s.id, day: s.day, table: s.table_name, seat: s.seat, blinds: s.blinds, start_at: s.start_at, end_at: s.end_at, secs: s.active_seconds, buy_in: s.buy_in, moved: !!s.transfer_note })),
+      sessions: sessions.map((s) => ({ id: s.id, day: s.day, table: s.table_name, seat: s.seat, blinds: s.blinds, start_at: s.start_at, end_at: s.end_at, secs: s.active_seconds, buy_in: s.buy_in, first_buy_in: s.first_buy_in ?? null, fb_source: s.fb_source, counted: !!s.counted, reason: s.reason || '', moved: !!s.transfer_note })),
       log: ledger.map(ledgerOut), playing: await liveAtLevels(env, c, m.id), open: now >= windowOf(c).start && now < windowOf(c).end && c.active });
   }
 

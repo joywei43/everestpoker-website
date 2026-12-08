@@ -146,10 +146,11 @@ function vRedeem() {
     const d = S.detail[c.id]; if (!d) continue;
     const opts = d.campaign.options;
     h += `<div style="margin-top:16px;border-top:1px solid var(--line);padding-top:14px"><div class="row" style="justify-content:space-between;align-items:flex-end">
-      <div><div class="sub">${esc(c.name)}</div><div class="sub">Earned ${pts(d.earned)} · Redeemed ${pts(d.redeemed)}${d.adjusted ? ' · Adjusted ' + (d.adjusted > 0 ? '+' : '') + pts(d.adjusted) : ''} · ${Object.entries(d.hours).map(([b, s]) => esc(b) + ' ' + hm(s)).join(' · ') || 'no qualifying hours yet'}</div></div>
+      <div><div class="sub">${esc(c.name)}</div><div class="sub">Earned ${pts(d.earned)} · Redeemed ${pts(d.redeemed)}${d.adjusted ? ' · Adjusted ' + (d.adjusted > 0 ? '+' : '') + pts(d.adjusted) : ''} · ${Object.entries(d.hours).map(([b, s]) => esc(b) + ' ' + (c.rounding === 'hour' ? Math.round(s / 3600) + ' full h' : hm(s))).join(' · ') || 'no qualifying hours yet'}${c.rounding === 'hour' ? ' · full hours per day only' : ''}</div></div>
       <div class="r"><div class="sub">AVAILABLE POINTS</div><div class="big">${pts(d.available)}</div></div></div>
-      ${d.playing.length ? `<div class="note info">Playing now: ${d.playing.map((p) => `${esc(p.table)} (${esc(p.blinds)}) ${hm(p.secs)} ≈ +${pts(p.est_points)} pts`).join('; ')} — counted after leaving the table.</div>` : ''}
-      ${d.lines.some((l) => !l.qualified) ? `<div class="note bad">Not counted: ${d.lines.filter((l) => !l.qualified).map((l) => `${esc(l.day)} ${esc(l.blinds)} ${hm(l.secs)} — ${esc(l.reason)}`).join('; ')}</div>` : ''}
+      ${d.available < 0 ? `<div class="note bad">Redeemed ${pts(-d.available)} points more than the player now has (rules changed after the redemption). Tell a manager.</div>` : ''}
+      ${d.playing.length ? `<div class="note info">Playing now: ${d.playing.map((p) => `${esc(p.table)} (${esc(p.blinds)}) ${hm(p.secs)}, first buy-in ${p.first_buy_in == null ? '—' : peso(p.first_buy_in)} ${p.qualifies ? `≈ +${pts(p.est_points)} pts` : '— under the minimum, no points'}`).join('; ')} — counted after leaving the table.</div>` : ''}
+      ${d.lines.some((l) => l.short.length) ? `<div class="note bad">Not counted: ${d.lines.filter((l) => l.short.length).map((l) => `${esc(l.day)} ${esc(l.blinds)} ${hm(l.secs - l.counted_secs)} — ${esc(l.reason)}`).join('; ')}</div>` : ''}
       <div class="opts">${opts.map((o) => {
         const short = o.points - d.available, out = o.left === 0, can = short <= 0 && !out && d.open && !readOnly() && m.status === 'active';
         const sel = S.pick && S.pick.c === c.id && S.pick.k === o.key;
