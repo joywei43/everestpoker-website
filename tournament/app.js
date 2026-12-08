@@ -974,7 +974,15 @@ const H = {
   },
   print() { printSlips(slipsFor(S.ticket, 'both')); },
   reprint(b) { reprint(Number(b.dataset.id), b.dataset.k); },
-  'print-test'() { printSlips(`<div class="slip"><div class="ph">EVEREST POKER ROOM</div><div class="pt">PRINTER TEST</div><div class="ps">T1</div><div class="pss">SEAT 9</div><div class="pf">${new Date().toLocaleString('en-GB')}</div></div>`); },
+  // A sample buy-in for this tournament (sample player, first table): the real receipt + seat card layout, marked TEST.
+  'print-test'() {
+    const cfg = S.data.config, bty = cfg.bounty ? cfg.bounty.amount || 0 : 0, t = cfg.tables.find((x) => x.open) || { name: 'T5' };
+    const x = { id: 0, kind: 'buyin', method: 'cash', contrib: cfg.buyin.contrib, fee: cfg.buyin.fee, bounty: bty, amount: cfg.buyin.contrib + cfg.buyin.fee + bty, list_price: cfg.buyin.contrib + cfg.buyin.fee + bty, chips: cfg.buyin.stack, at: Math.floor(now() / 1000), actor: S.user, promo: '' };
+    const e = { id: 0, name: 'Sample Player', nick: 'Sample', member_no: 'EV-000000', tbl: t.name, seat: 1, status: 'active' };
+    const mode = printMode() === 'off' ? 'both' : printMode();
+    const html = (mode !== 'seat' ? receiptSlip(x, e) : '') + (mode !== 'receipt' ? seatSlip(e, x) : '');
+    printSlips(html.replace(/<div class="slip">/g, '<div class="slip"><div class="pf"><b>*** TEST PRINT · NOT A RECEIPT ***</b></div>'));
+  },
   'ticket-close'() { S.ticket = null; S.sel = null; render(); const q = $('mq'); if (q) q.focus(); },
   void(b) { S.voidId = Number(b.dataset.id); render(); const i = $('vreason'); if (i) i.focus(); },
   async 'void-go'(b) { const reason = ($('vreason') || {}).value || ''; if (!reason.trim()) { toast('Write why.', true); return; } S.voidId = null; await act('void', { tx_id: Number(b.dataset.id), reason }, 'Cancelled — the cage record is cancelled too'); },
