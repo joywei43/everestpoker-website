@@ -243,6 +243,16 @@ const btx = v.tx.find((x) => x.kind === 'bounty' && x.amount === 1000);
 assert.equal((await call(`/tournament/${bt2}/void`, 'POST', { tx_id: btx.id, reason: 'test' }, maria)).status, 200);
 v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
 assert.equal(C.buildReport(v).bounty.unpaid, 1000);
+// Hand-for-hand: turning it on stops the clock; each hand takes h4hMinutes off; turning it off restarts.
+v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body;
+assert.equal(v.clock.running, true);
+await call(`/tournament/${pt}/setup`, 'POST', { config: { ...v.config, h4h: true, h4hMinutes: 2 } }, maria);
+v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body; assert.equal(v.clock.running, false);
+const remBefore = v.clock.remaining;
+await call(`/tournament/${pt}/clock`, 'POST', { action: 'hand', arg: 120 }, maria);
+v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body; assert.equal(v.clock.remaining, remBefore - 120000); assert.ok(v.events.some((e) => /hand finished/.test(e.detail)));
+await call(`/tournament/${pt}/setup`, 'POST', { config: { ...v.config, h4h: false } }, maria);
+v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body; assert.equal(v.clock.running, true);
 // Version guard: a stale write is retried, not lost.
 const tv = sql.prepare('SELECT version FROM tourneys WHERE id=?').get(id).version;
 assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourneys WHERE id=?)=? THEN 1 ELSE json('conflict') END").all(id, tv - 1); });

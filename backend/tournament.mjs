@@ -661,6 +661,11 @@ async function route(req, env, path, now, reply, user, role) {
         }
         let clock = s.clock;
         if (clock.idx >= cfg.levels.length) clock = { ...clock, idx: cfg.levels.length - 1 };
+        // Hand-for-hand stops the clock (each hand then takes time off); ending it starts the clock again.
+        if (cfg.h4h !== s.cfg.h4h && clock.startedAt && s.t.status !== 'finished') {
+          clock = C.clockAction(cfg.levels, clock, cfg.h4h ? 'pause' : 'start', now * 1000);
+          stmts.push(event(env, id, now, user, 'clock', cfg.h4h ? `Hand-for-hand started · clock stopped · ${cfg.h4hMinutes} min off per hand` : 'Hand-for-hand ended · clock running'));
+        }
         stmts.push(env.DB.prepare('UPDATE tourneys SET config=?,clock=? WHERE id=?').bind(JSON.stringify(cfg), JSON.stringify(clock), id));
       }
       if (b.name != null) { const n = str(b.name, 80); if (!n) throw err('Name the tournament.'); stmts.push(env.DB.prepare('UPDATE tourneys SET name=? WHERE id=?').bind(n, id)); }
@@ -677,6 +682,7 @@ async function route(req, env, path, now, reply, user, role) {
       const c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg);
       const stmts = [env.DB.prepare('UPDATE tourneys SET clock=? WHERE id=?').bind(JSON.stringify(c), id)];
       if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started'));
+      if (b.action === 'hand') stmts.push(event(env, id, now, user, 'clock', `Hand-for-hand: hand finished · −${s.cfg.h4hMinutes} min · ${C.itemLabel(s.cfg.levels, c.idx)} ${C.mmss(c.remaining)} left`));
       if (['next', 'prev', 'goto', 'restart'].includes(b.action)) stmts.push(event(env, id, now, user, 'clock', `${C.itemLabel(s.cfg.levels, c.idx)} (${C.blindsText(s.cfg.levels[c.idx])})`));
       return { stmts, result: { ok: true, clock: c } };
     }));

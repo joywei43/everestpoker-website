@@ -89,6 +89,10 @@ button.big{padding:14px 18px;font-size:17px}
 .seat.sel{border-color:var(--gold);background:#2b220c}
 .seat.picked{border-color:var(--red);background:#2d1414}
 .sheet{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);background:#0f2138;border:1px solid #3c6390;border-radius:16px;padding:14px 16px;z-index:40;width:min(640px,calc(100% - 24px));box-shadow:0 10px 40px rgba(0,0,0,.5)}
+/* settings save bar */
+.savebar{position:sticky;bottom:0;z-index:15;margin:16px -18px -18px;padding:12px 18px;background:#08111e;border-top:2px solid var(--line);display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.savebar .state{font-weight:700;color:#9fe3bd}.savebar .state.dirty{color:var(--amber)}
+.savebar button.big{margin-left:0}.savebar .sub{flex:1}
 /* settings menu (like the old Tournament Director) */
 .setgrid{display:grid;grid-template-columns:210px 1fr;gap:16px;align-items:start}
 .setnav{display:flex;flex-direction:column;gap:4px;position:sticky;top:120px}
@@ -117,7 +121,7 @@ button.big{padding:14px 18px;font-size:17px}
 .ticket .big{font-family:'Barlow Condensed';font-size:64px;font-weight:700;color:var(--gold);line-height:1}
 .sugg{display:flex;flex-direction:column;gap:4px;margin-top:6px}
 .sugg button{text-align:left}
-#toast{position:fixed;bottom:18px;right:18px;z-index:60;max-width:420px}
+#toast{position:fixed;bottom:90px;right:18px;z-index:60;max-width:420px}
 #toast div{background:#11291c;border:1px solid #2b6a45;border-radius:10px;padding:10px 14px;margin-bottom:8px;box-shadow:0 6px 24px rgba(0,0,0,.4)}
 #toast div.bad{background:#2d1414;border-color:#8a2d2d}
 .login{max-width:360px;margin:14vh auto 0;padding:0 16px}

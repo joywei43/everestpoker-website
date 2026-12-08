@@ -19,6 +19,7 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const now = () => Date.now() + S.skew;
 const readOnly = () => S.role === 'senior' || S.role === 'dealer';
 const isManager = () => S.role === 'admin' || S.role === 'master';
+const plural = (w) => (/y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
 const nick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
 const tm = (sec) => new Date(sec * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
@@ -57,6 +58,7 @@ function parseRoute() {
   return { page: 'lobby' };
 }
 window.addEventListener('hashchange', route);
+window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
 async function embedRoute() {
   await loadList().catch(() => {});
   const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
@@ -67,8 +69,14 @@ async function embedRoute() {
   if (S.tid !== id) { S.tid = id; S.data = null; S.sel = null; S.ticket = null; }
   render(); loadT().catch((e) => toast(e.message, true));
 }
+let lastHash = location.hash;
 async function route() {
   if (EMBED) return embedRoute();
+  const next = parseRoute();
+  if (S.route.view === 'settings' && isDirty() && !(next.page === 't' && next.view === 'settings' && next.id === S.tid)) {
+    if (!confirm('You have unsaved settings. Leave without saving?')) { history.replaceState(null, '', lastHash || '#/'); return; }
+  }
+  lastHash = location.hash;
   S.route = parseRoute(); S.tile = null; S.plan = null; S.moveTo = null; S.picked = []; S.multi = false; S.payEdit = null; S.deal = null; S.voidId = null; S.payFor = null;
   if (S.route.page === 't') {
     if (S.tid !== S.route.id) { S.tid = S.route.id; S.data = null; S.draft = null; S.sel = null; S.ticket = null; }
@@ -195,7 +203,7 @@ function stats() {
   const s = S.data.summary, cfg = S.data.config;
   return `<div class="grid g4">
     <div class="stat"><span>Players left</span><b>${s.remaining}</b></div>
-    <div class="stat"><span>Entries</span><b>${s.entries}</b><div class="sub">${s.buyins} buy-ins · ${s.rebuys} ${esc(cfg.rebuy.label.toLowerCase())}s${cfg.addon.enabled ? ` · ${s.addons} add-ons` : ''}</div></div>
+    <div class="stat"><span>Entries</span><b>${s.entries}</b><div class="sub">${s.buyins} buy-ins · ${s.rebuys} ${esc(plural(cfg.rebuy.label.toLowerCase()))}${cfg.addon.enabled ? ` · ${s.addons} add-ons` : ''}</div></div>
     <div class="stat"><span>Chips in play</span><b>${C.fmt(s.chips)}</b><div class="sub">Average ${C.fmt(s.avg)}${s.avg && clockNow() && levels()[clockNow().idx] && levels()[clockNow().idx].bb ? ' · ' + Math.round(s.avg / levels()[clockNow().idx].bb) + ' BB' : ''}</div></div>
     <div class="stat"><span>Prize pool</span><b style="color:var(--gold)">${C.peso(s.pool)}</b><div class="sub">${s.service || s.leaderboard ? `After ${[s.service ? cfg.prize.servicePct + '% service' : '', s.leaderboard ? cfg.prize.leaderboardPct + '% leaderboard' : ''].filter(Boolean).join(' + ')} · ` : ''}${s.overlay > 0 ? 'Overlay ' + C.peso(s.overlay) : s.overlay < 0 ? 'Kept ' + C.peso(-s.overlay) : 'From players'} · reg. fees ${C.peso(s.fees)}</div></div>
     <div class="stat"><span>ITM</span><b>${s.payouts.places} paid</b><div class="sub">${esc((C.ITM_TEMPLATES.find((t) => t.id === cfg.itm.template) || {}).name || '')}${s.payouts.manual ? ' · manual list' : ''}</div></div>
@@ -221,6 +229,7 @@ function clockView() {
     <div class="row"><input id="ann" value="${esc(cfg.announcement)}" placeholder="e.g. Add-on at the break · Dinner break 20 min" style="flex:1"><button data-act="ann">Show</button><button data-act="ann-clear">Clear</button></div>
     <div class="row" style="margin-top:10px">
       <button data-act="h4h" class="${cfg.h4h ? 'bad' : ''}">${cfg.h4h ? 'Hand-for-hand ON · turn off' : 'Start hand-for-hand'}</button>
+      ${cfg.h4h ? `<button class="gold big" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}
       <button data-act="reg-toggle" data-clk="regbtn">${cfg.regClosed ? 'Reopen registration' : 'Close registration now'}</button>
       ${d.tourney.status === 'finished' ? `<button data-act="reopen">Reopen tournament</button>` : `<button data-act="finish" class="gold">Finish tournament…</button>`}
     </div>
@@ -270,7 +279,7 @@ function cageView() {
   const can = { buyin: m && !mine.length && reg.open, rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && cfg.addon.enabled && activeE && activeE.addons < cfg.addon.max };
   const promo = S.method === 'ticket' ? '' : S.promo;
   const bPart = (p) => (p === cfg.addon ? 0 : bty);
-  const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' fee' : ''})` : ''}`;
+  const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
   const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`;
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : ''}` : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
@@ -366,7 +375,7 @@ function tablesView() {
   return `${adviceBox()}${infoAlerts()}
     <div class="row" style="margin-bottom:12px"><label class="chk" style="margin:0"><input type="checkbox" data-act="multi" ${S.multi ? 'checked' : ''}> Several out in the same hand</label>
       ${S.multi ? `<span class="sub">Click each player who is out (${S.picked.length} chosen)</span><button class="bad" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places (same hand)</button><button class="bad" data-act="bust-multi" data-tie="0" ${S.picked.length ? '' : 'disabled'}>Out in the order clicked</button>` : '<span class="sub">Click a player to bust or move. Drag a player onto a seat or a table name to move (onto a taken seat = swap).</span>'}
-      ${cfg.h4h ? '<span class="pill out">HAND-FOR-HAND</span>' : ''}<span class="sub" style="margin-left:auto">${act.length} playing · ${open.length} tables open</span></div>
+      ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing · ${open.length} tables open</span></div>
     <div class="ppm"><aside class="tlist">${open.map((t) => { const n = map.get(t.name).size, src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
         return `<button class="titem ${t.name === S.selTable ? 'on' : ''} ${src ? 'src' : ''} ${dst ? 'dst' : ''}" data-act="seltable" data-t="${esc(t.name)}" data-drop-t="${esc(t.name)}"><b>${esc(t.name)}</b><span class="num">${n} / ${t.seats}</span><div class="bar"><i style="width:${Math.round(n / t.seats * 100)}%"></i></div></button>`; }).join('')}
       <div class="sub mini" style="margin-top:8px">Open / close tables in Settings. The last open table breaks first.</div></aside>
@@ -439,7 +448,7 @@ function playersView() {
   list.sort((a, b) => (a.place || 1e9) - (b.place || 1e9) || a.tbl.localeCompare(b.tbl) || a.seat - b.seat);
   return `<div class="row" style="margin-bottom:12px"><div class="seg">${[['active', 'Playing'], ['out', 'Out'], ['itm', 'In the money'], ['all', 'All']].map(([k, l]) => `<button data-act="filter" data-k="${k}" class="${f === k ? 'on' : ''}">${l}</button>`).join('')}</div>
     <input id="pq" placeholder="Search name / number" value="${esc(S.q)}" style="max-width:260px"><span class="sub" style="margin-left:auto">${list.length} shown</span></div>
-    <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(d.config.rebuy.label)}s</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
+    <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(plural(d.config.rebuy.label))}</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
     ${list.map((e) => `<tr><td><b>${esc(nick(e))}</b><div class="sub">${esc(e.name)}</div></td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.member_no)}</a>` : '<span class="sub">guest</span>'} <span class="sub">${esc(e.nationality)}</span></td>
       <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${esc(e.tbl)} #${e.seat}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
       <td>${e.place ? `<b>${placeText(e)}</b>` : ''}</td><td class="r num">${e.paid_at ? `<span class="pill run">Paid ${C.peso(e.prize)}</span>` : e.due ? C.peso(e.due) : ''}</td>
@@ -456,7 +465,7 @@ function payoutsView() {
   const pe = S.payEdit;
   const total = (pe || rows).reduce((a, r) => a + (Number(r.amount) || 0), 0);
   return `<div class="split"><div>
-    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
+    <h2>Payouts · ${s.payouts.places} paid ${s.payouts.gtd ? '<span class="pill itm">guaranteed table</span>' : ''}${s.payouts.brokenGtd ? '<span class="pill run">guarantee passed · ITM split, guaranteed amounts kept</span>' : ''}${s.payouts.manual ? `<span class="pill itm">set by hand${cfg.payoutOverrideBy ? ' · approved by ' + esc(cfg.payoutOverrideBy.name) : ''}</span>` : ''}</h2>
     ${pe ? `<div class="card"><div class="sub">Type the amount for each place. A note can name a non-cash prize (e.g. "Main Event ticket"). The list stays fixed even if more players enter.</div>
         <table><tr><th>Place</th><th>Amount ₱</th><th>Note</th><th></th></tr>${pe.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-pe="${i}.amount" value="${r.amount}"></td><td><input data-pe="${i}.note" value="${esc(r.note || '')}"></td><td><button class="link" data-act="pe-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
         <div class="row" style="margin-top:8px"><button data-act="pe-add">+ Place</button><span class="sub">Total <b data-pe-total>${C.peso(total)}</b> · prize pool ${C.peso(s.pool)}</span></div>
@@ -468,7 +477,7 @@ function payoutsView() {
   </div><div>
     <h2>Prize pool</h2><div class="card">
       <div class="row" style="justify-content:space-between"><span>Buy-ins (${s.buyins} × ${C.peso(cfg.buyin.contrib)})</span><b class="num">${C.peso(part('buyin'))}</b></div>
-      <div class="row" style="justify-content:space-between"><span>${esc(cfg.rebuy.label)}s (${s.rebuys})</span><b class="num">${C.peso(part('rebuy'))}</b></div>
+      <div class="row" style="justify-content:space-between"><span>${esc(plural(cfg.rebuy.label))} (${s.rebuys})</span><b class="num">${C.peso(part('rebuy'))}</b></div>
       <div class="row" style="justify-content:space-between"><span>Add-ons (${s.addons})</span><b class="num">${C.peso(part('addon'))}</b></div>
       <div class="row" style="justify-content:space-between;border-top:1px solid var(--line);padding-top:6px"><span>From players</span><b class="num">${C.peso(s.contributions)}</b></div>
       ${s.service ? `<div class="row" style="justify-content:space-between"><span>− Staff / Service fee ${cfg.prize.servicePct}%</span><b class="num">${C.peso(s.service)}</b></div>` : ''}
@@ -480,7 +489,7 @@ function payoutsView() {
       <div class="row" style="justify-content:space-between"><span class="sub">Fees (house income)</span><span class="num">${C.peso(s.fees)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="sub">Paid out so far</span><span class="num">${C.peso(s.paidOut)}</span></div></div>
     <h2>ITM template</h2><div class="card">
-      <div class="sub">Paid places = (buy-ins + ${esc(cfg.rebuy.label.toLowerCase())}s) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
+      <div class="sub">Paid places = (buy-ins + ${esc(plural(cfg.rebuy.label.toLowerCase()))}) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
       <div class="row" style="margin-top:8px">${C.ITM_TEMPLATES.map((t) => `<button data-act="itm" data-k="${t.id}" class="${cfg.itm.template === t.id ? 'pri' : ''}" ${readOnly() ? 'disabled' : ''}>${esc(t.name)}</button>`).join('')}</div>
       ${cfg.itm.template === 'custom' ? `<div class="row" style="margin-top:8px"><span class="sub">Places</span><input id="itmplaces" type="number" value="${cfg.itm.places || 1}" style="width:90px"><button data-act="itm-places">Save</button></div>` : ''}
       <table style="margin-top:10px"><tr><th>Entries</th>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<th class="r">${n}</th>`).join('')}</tr><tr><td class="sub">Paid</td>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<td class="r">${C.paidPlaces(n, cfg.itm)}</td>`).join('')}</tr></table></div>
@@ -488,9 +497,23 @@ function payoutsView() {
 }
 
 /* ---------------- settings ---------------- */
+// Guaranteed tournaments: the payout table can be typed by hand; the system checks it as you type.
+function gtdBox(c) {
+  const rows = c.prize.gtdTable || [], chk = C.gtdCheck(c);
+  const tk = C.ticketPrizes(c.prize, rows.length);
+  return `<div class="card" style="margin:12px 0;background:#0e1d31"><b>Guaranteed payouts (optional)</b>
+    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee. When more money comes in, the pool is split by the ITM % — but no place gets less than here, and new paid places get at least the last place's amount.</div>
+    ${rows.length ? `<table style="margin-top:8px"><tr><th>Place</th><th>Cash ₱</th><th>Note</th><th></th></tr>${rows.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-d="config.prize.gtdTable.${i}.amount" value="${r.amount}" data-live="gtd"></td><td><input data-d="config.prize.gtdTable.${i}.note" value="${esc(r.note)}" placeholder="${tk[i] ? esc(tk[i].note) : ''}"></td><td><button class="link" data-act="gtd-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>` : ''}
+    <div class="row" style="margin-top:8px"><button data-act="gtd-add">+ Place</button><button data-act="gtd-fill">Fill from ITM template</button>${rows.length ? '<button data-act="gtd-clear">Clear</button>' : ''}</div>
+    <div id="gtdcheck">${gtdCheckHtml(chk)}</div></div>`;
+}
+function gtdCheckHtml(chk) {
+  if (!chk) return '';
+  return `<div style="margin-top:10px">${chk.errors.map((t) => `<div class="note bad" style="margin:4px 0">✗ ${esc(t)}</div>`).join('')}${chk.warnings.map((t) => `<div class="note warn" style="margin:4px 0">⚠ ${esc(t)}</div>`).join('')}${chk.ok.map((t) => `<div class="sub" style="margin:2px 0;color:#9fe3bd">✓ ${esc(t)}</div>`).join('')}</div>`;
+}
 function settingsView() {
   const d = S.data;
-  if (!S.draft) S.draft = { name: d.tourney.name, day: d.tourney.day, series_id: d.tourney.series_id || '', config: JSON.parse(JSON.stringify(d.config)) };
+  if (!S.draft) { S.draft = { name: d.tourney.name, day: d.tourney.day, series_id: d.tourney.series_id || '', config: JSON.parse(JSON.stringify(d.config)) }; S.draftBase = JSON.stringify(S.draft); }
   const D = S.draft, c = D.config, L = c.levels;
   const num = (path, v, extra = '') => `<input type="number" data-d="${path}" value="${esc(v)}" ${extra}>`;
   const chk = (path, v, label) => `<label class="chk"><input type="checkbox" data-d="${path}" ${v ? 'checked' : ''}> ${label}</label>`;
@@ -501,12 +524,12 @@ function settingsView() {
     info: `
     <label>Name</label><input data-d="name" value="${esc(D.name)}">
     <div class="f2"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
-    <h2 style="margin-top:18px">Buy-in</h2><div class="f3"><div><label>Prize pool ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Reg. fee ₱ (house)</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
-    <h2 style="margin-top:18px">Rebuy / re-entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
-    <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>Prize pool ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
+    <h2 style="margin-top:18px">Buy-in</h2><div class="sub" style="margin-top:-4px">The Buy-in / ${esc(c.rebuy.label || 'Re-Entry')} / Add-on amount goes to the prize pool; the Registration Fee is house income.</div><div class="f3"><div><label>Buy-in ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
+    <h2 style="margin-top:18px">Re-Entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
+    <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>${esc(c.rebuy.label || 'Re-Entry')} ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
     <div class="f2"><div><label>Max per player (0 = no limit)</label>${num('config.rebuy.max', c.rebuy.max)}</div><div>${chk('config.rebuy.whileActive', c.rebuy.whileActive, 'Also while still playing (top-up)')}${chk('config.rebuy.sameSeat', c.rebuy.sameSeat, 'After busting, keep the same seat if free')}</div></div>
     <h2 style="margin-top:18px">Add-on</h2>${chk('config.addon.enabled', c.addon.enabled, 'Add-on on (turn on at the add-on break)')}
-    <div class="f4"><div><label>Prize pool ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
+    <div class="f4"><div><label>Add-on ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
     <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
@@ -522,16 +545,19 @@ function settingsView() {
     <div class="f3"><div><label>ITM template</label><select data-d="config.itm.template">${C.ITM_TEMPLATES.map((t) => `<option value="${t.id}" ${c.itm.template === t.id ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div><div><label>Fixed places (if fixed)</label>${num('config.itm.places', c.itm.places)}</div><div><label>Round each cash prize to</label><select data-d="config.prize.unit" data-num="1">${[1, 10, 50, 100, 500, 1000].map((u) => `<option value="${u}" ${c.prize.unit === u ? 'selected' : ''}>₱${u}</option>`).join('')}</select></div></div>
     <div class="f2"><div><label>Staff / Service fee % (0–10, off the prize pool)</label>${num('config.prize.servicePct', c.prize.servicePct, 'step="0.5" min="0" max="10"')}</div><div><label>Tournament Leaderboard % (0–3, off the prize pool)</label>${num('config.prize.leaderboardPct', c.prize.leaderboardPct, 'step="0.5" min="0" max="3"')}</div></div>
     <div class="sub" style="margin:8px 0">Paid places with this template — ${[20, 40, 60, 80, 100, 150].map((n) => `${n} entries → <b>${C.paidPlaces(n, c.itm)}</b>`).join(' · ')}</div>
+    ${c.prize.mode === 'guaranteed' ? gtdBox(c) : ''}
     <label>Ticket prizes (taken off the prize pool before the cash split)</label>
     ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
     <button data-act="tk-add">+ Ticket prize</button>
-    <h2 style="margin-top:18px">Registration fee split (report)</h2><div class="f2"><div><label>PAGCOR %</label>${num('config.regFee.pagcorPct', c.regFee.pagcorPct)}</div><div><label>CDC %</label>${num('config.regFee.cdcPct', c.regFee.cdcPct)}</div></div>
+    <h2 style="margin-top:18px">Payout chart</h2><div class="sub">Percent of the cash prize pool, the same for every ITM template (the template only decides how many places are paid). Above 10 places the system continues the curve.</div>
+    <table style="margin-top:6px">${Object.entries(C.PAYOUT_CHART).map(([n, l]) => `<tr><td class="sub" style="width:80px">${n} paid</td><td class="num">${l.map((v) => v + '%').join(' · ')}</td></tr>`).join('')}</table>
+    <div class="sub" style="margin-top:14px">Registration fees: PAGCOR 25% · CDC 5% (fixed, shown in the report).</div>
 `,
     tables: `<h2>Tables</h2><div class="sub">Order = breaking order: the <b>last</b> open table breaks first. Close a table only after its players moved.</div>
       <table><tr><th>Name</th><th>Seats</th><th>Open</th><th></th></tr>${c.tables.map((t, i) => `<tr><td><input data-tb="${i}.name" value="${esc(t.name)}" style="width:110px"></td><td><select data-tb="${i}.seats">${[6, 7, 8, 9, 10].map((n) => `<option ${t.seats === n ? 'selected' : ''}>${n}</option>`).join('')}</select></td><td><input type="checkbox" data-tb="${i}.open" ${t.open ? 'checked' : ''}></td>
         <td class="r"><button class="link" data-act="tb-up" data-i="${i}">↑</button><button class="link" data-act="tb-down" data-i="${i}">↓</button><button class="link" data-act="tb-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <button data-act="tb-add" style="margin-top:8px">+ Table</button>
-      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>`,
+      <div class="f3"><div><label>Balance when tables differ by</label>${num('config.balance.threshold', c.balance.threshold, 'min="2"')}</div><div><label>Final table at (players)</label>${num('config.balance.finalSize', c.balance.finalSize)}</div><div><label>Hand-for-hand: minutes off per hand</label>${num('config.h4hMinutes', c.h4hMinutes, 'step="0.5" min="0.5" max="10"')}</div><div><label>Final table</label><select data-d="config.balance.finalTable"><option value="">first open table</option>${c.tables.map((t) => `<option ${c.balance.finalTable === t.name ? 'selected' : ''}>${esc(t.name)}</option>`).join('')}</select></div></div>`,
     display: `<h2>TV display</h2>    <label>TV subtitle</label><input data-d="config.subtitle" value="${esc(c.subtitle)}" placeholder="e.g. RE-ENTRY ₱100 + ADD-ON ₱200">
     <label>TV footer</label><input data-d="config.display.footer" value="${esc(c.display.footer)}" placeholder="e.g. Boost your chips, contact staff">
 <div class="sub" style="margin-top:10px">Announcements and hand-for-hand are on the Clock tab. TV links: Open TV / Seats TV at the top.</div>`,
@@ -543,8 +569,18 @@ function settingsView() {
     <span class="sub">Upload fills the form; check it, then press Save settings. Changes show on the TV right after saving.</span></div>${S.importNote ? `<div class="note ok">${S.importNote}</div>` : ''}
   <div class="setgrid"><aside class="setnav">${SECTIONS.map(([k, l]) => `<button class="${tab === k ? 'on' : ''}" data-act="settab" data-k="${k}">${l}</button>`).join('')}
     <div class="sub mini" style="margin-top:10px">All sections are saved together with <b>Save settings</b>. ⬆ Upload Excel fills every section found in the file.</div></aside>
-    <div class="card">${body}</div></div>`;
+    <div class="card">${body}</div></div>
+  <div class="savebar" id="savebar">${saveBarHtml()}</div>`;
 }
+// Always-visible save bar at the bottom of Settings: shows whether there are unsaved changes.
+const isDirty = () => !!S.draft && JSON.stringify(S.draft) !== S.draftBase;
+function saveBarHtml() {
+  const dirty = isDirty();
+  return `<span class="state ${dirty ? 'dirty' : ''}">${dirty ? '● Unsaved changes' : '✓ All changes saved'}</span>
+    <span class="sub">${dirty ? 'Nothing is used until you press Save — the TV, Cage and floor still use the saved settings.' : 'The TV, Cage and floor use these settings.'}</span>
+    <button data-act="draft-reset" ${dirty ? '' : 'disabled'}>Undo changes</button><button class="go big" data-act="save" ${readOnly() || !dirty ? 'disabled' : ''}>💾 Save settings</button>`;
+}
+function updateSaveBar() { const b = $('savebar'); if (b) b.innerHTML = saveBarHtml(); }
 
 /* ---------------- report ---------------- */
 function reportHtml(R, forPrint) {
@@ -559,7 +595,7 @@ function reportHtml(R, forPrint) {
       ${kv('— with fee waived', `${R.feeWaived.count} · −${C.peso(R.feeWaived.amount)}`)}
       ${kv('— special price', `${R.special.count} · −${C.peso(R.special.amount)}`)}
       ${kv('— paid with a ticket', `${R.tickets.count} · worth ${C.peso(R.tickets.value)}`)}
-      ${kv(esc(cfg.rebuy.label) + 's', `${R.rebuy.count} · ${C.peso(R.rebuy.collected)}`)}
+      ${kv(esc(plural(cfg.rebuy.label)), `${R.rebuy.count} · ${C.peso(R.rebuy.collected)}`)}
       ${kv('Add-ons', `${R.addon.count} · ${C.peso(R.addon.collected)}`)}
       ${kv('Paid with', methods || '—')}${R.voided ? kv('Cancelled records (not counted)', R.voided) : ''}
     </table></div><div><h2>Money</h2><table>
@@ -598,7 +634,7 @@ function reportCsv() {
   const q = (v) => `"${String(v ?? '').replace(/"/g, '""')}"`;
   rows.push(['Tournament', R.tournament.name], ['Day', R.tournament.day], ['Status', R.tournament.status], [], ['Players', R.players], ['Total entries', R.entries],
     ['Buy-ins', R.buyin.count, R.buyin.collected], ['Fee waived', R.feeWaived.count, R.feeWaived.amount], ['Special price', R.special.count, R.special.amount], ['Tickets', R.tickets.count, R.tickets.value],
-    [cfg.rebuy.label + 's', R.rebuy.count, R.rebuy.collected], ['Add-ons', R.addon.count, R.addon.collected], ['Collected', '', R.collected], ['Registration fees', '', R.regFee.total], ['PAGCOR ' + R.regFee.pagcorPct + '%', '', R.regFee.pagcor], ['CDC ' + R.regFee.cdcPct + '%', '', R.regFee.cdc], ['Everest net fee', '', R.regFee.net],
+    [plural(cfg.rebuy.label), R.rebuy.count, R.rebuy.collected], ['Add-ons', R.addon.count, R.addon.collected], ['Collected', '', R.collected], ['Registration fees', '', R.regFee.total], ['PAGCOR ' + R.regFee.pagcorPct + '%', '', R.regFee.pagcor], ['CDC ' + R.regFee.cdcPct + '%', '', R.regFee.cdc], ['Everest net fee', '', R.regFee.net],
     ['Prize money put in', '', R.contributions], ['Staff / Service fee ' + R.servicePct + '%', '', R.service], ['Leaderboard ' + R.leaderboardPct + '%', '', R.leaderboard], ['Ticket prizes', '', R.ticketPrizes], ['Prize pool', '', R.pool], ['Overlay', '', R.overlay], ['Prizes paid', '', R.paidOut], [],
     ['Place', 'To', 'Name', 'Nickname', 'Member', 'Nationality', 'Prize', 'Paid', 'Method', 'Identity']);
   for (const x of R.itm) rows.push([x.place, x.place_to || '', x.name, x.nick, x.member_no, x.nationality, x.due, x.paid_at ? x.paid : '', x.method, x.card ? 'member card' : x.approved_by]);
@@ -752,7 +788,8 @@ document.addEventListener('input', (e) => {
   if (el.id === 'payamt') { S.payAmt = el.value; return; }
   if (el.id === 'paynote') { S.payNote = el.value; return; }
   if (el.dataset.pe && S.payEdit) { const [i, k] = el.dataset.pe.split('.'); S.payEdit[i][k] = k === 'amount' ? Number(el.value) || 0 : el.value; const t = document.querySelector('[data-pe-total]'); if (t) t.textContent = C.peso(S.payEdit.reduce((a, r) => a + (Number(r.amount) || 0), 0)); return; }
-  draftInput(el);
+  if (S.draft) setTimeout(updateSaveBar, 0);
+  if (draftInput(el) && el.dataset.live === 'gtd') { const box = $('gtdcheck'); if (box) box.innerHTML = gtdCheckHtml(C.gtdCheck(S.draft.config)); }
 });
 document.addEventListener('change', (e) => {
   const el = e.target;
@@ -809,7 +846,8 @@ const H = {
   async settime() { const m = /^(\d{1,3}):([0-5]\d)$/.exec($('settime').value.trim()); if (!m) { toast('Type the time as mm:ss, e.g. 12:30', true); return; } await act('clock', { action: 'set', arg: Number(m[1]) * 60 + Number(m[2]) }); },
   async ann() { await saveCfg({ announcement: $('ann').value }, 'Announcement on the TV'); },
   async 'ann-clear'() { await saveCfg({ announcement: '' }, 'Announcement cleared'); },
-  async h4h() { const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand started' : 'Hand-for-hand ended', on ? 'Hand-for-hand started' : 'Hand-for-hand ended'); },
+  async hand() { await act('clock', { action: 'hand', arg: Math.round(S.data.config.h4hMinutes * 60) }, `Hand finished · −${S.data.config.h4hMinutes} min`); },
+  async h4h() { const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand started · clock stopped' : 'Hand-for-hand ended · clock running'); },
   async 'reg-toggle'() { const closed = !S.data.config.regClosed; if (closed && !confirm('Close registration now? No more buy-ins or rebuys.')) return; await saveCfg({ regClosed: closed }, closed ? 'Registration closed' : 'Registration reopened', closed ? 'Registration closed by hand' : 'Registration reopened'); },
   async finish() {
     const act2 = S.data.entries.filter((e) => e.status === 'active');
@@ -916,6 +954,10 @@ const H = {
   'draft-reset'() { S.draft = null; S.importNote = ''; render(); },
   'report-print'() { reportPrint(); },
   'report-csv'() { reportCsv(); },
+  'gtd-add'() { S.draft.config.prize.gtdTable.push({ amount: 0, note: '' }); render(); },
+  'gtd-del'(b) { S.draft.config.prize.gtdTable.splice(Number(b.dataset.i), 1); render(); },
+  'gtd-clear'() { if (confirm('Clear the guaranteed payout table (use the ITM template)?')) { S.draft.config.prize.gtdTable = []; render(); } },
+  'gtd-fill'() { const c = S.draft.config; if (!c.prize.guarantee) { toast('Type the guarantee first.', true); return; } if (!(c.buyin.contrib > 0)) { toast('Type the buy-in prize pool part first.', true); return; } c.prize.gtdTable = C.gtdFromTemplate(c); render(); },
   'tk-add'() { S.draft.config.prize.tickets.push({ from: 1, to: 3, value: 1200, note: 'Ticket' }); render(); },
   'tk-del'(b) { S.draft.config.prize.tickets.splice(Number(b.dataset.i), 1); render(); },
   'tb-add'() { const T = S.draft.config.tables; let n = T.length + 1; while (T.some((t) => t.name === 'T' + n)) n++; T.push({ name: 'T' + n, seats: 9, open: true }); render(); },
@@ -972,9 +1014,9 @@ function receiptSlip(x, e, copy) {
   return `<div class="slip">${head()}<div class="pt">${esc(KIND(x.kind).toUpperCase())} RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
     <div class="pw">${who}</div><div class="hr"></div>
     ${x.method === 'ticket' ? `${line('Ticket value', C.peso(x.ticket_value))}${line('TOTAL PAID', C.peso(0), true)}`
-      : x.promo === 'feewaived' ? `${line('Prize pool', C.peso(x.contrib))}${line('Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
+      : x.promo === 'feewaived' ? `${line(esc(KIND(x.kind)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
       : x.promo === 'special' ? `${line('List price', C.peso(x.list_price))}${line('Special price', '−' + C.peso(x.discount))}${line('TOTAL', C.peso(x.amount), true)}`
-      : `${line('Prize pool' + (x.fee ? ' + fee' : ''), C.peso(x.contrib) + (x.fee ? ' + ' + C.peso(x.fee) : ''))}${line('TOTAL', C.peso(x.amount), true)}`}
+      : `${line(esc(KIND(x.kind)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${x.fee ? line('Registration Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}`}
     ${x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(x.note)} · approved by ${esc(x.approved_by)}</div>` : ''}${line(x.method === 'ticket' ? 'Chips' : 'Paid in · chips', (x.method === 'ticket' ? '' : paidIn + ' · ') + C.fmt(x.chips))}
     ${e && e.tbl ? line('Seat', `${esc(e.tbl)} · ${e.seat}`) : ''}<div class="pf">Cashier ${esc(x.actor || S.user)} · No refunds after the start · Good luck!</div></div>`;
 }

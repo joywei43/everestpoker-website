@@ -5,6 +5,7 @@
 // The paid-places base is Buy-ins + Rebuys (add-ons do not count). Example: 15% of (50 buy-ins + 50 rebuys) = 15 places.
 export const ITM_TEMPLATES = [
   { id: 'p7', name: '7% · round up', pct: 7, round: 'up' },
+  { id: 'p8', name: '8% · round up', pct: 8, round: 'up' },
   { id: 'p10', name: '10% · round up', pct: 10, round: 'up' },
   { id: 'p12', name: '12% · round up', pct: 12, round: 'up' },
   { id: 'p15', name: '15% · round down', pct: 15, round: 'down' },
@@ -22,11 +23,18 @@ export function paidPlaces(entries, itm = {}) {
   return Math.min(n, Math.max(min, p));
 }
 
-// Percent of the prize pool per place: weight 1/place, places 10+ in groups of three that share one amount,
-// one decimal, and whatever the rounding leaves goes to first place. Always adds up to 100.
+// Fixed payout chart (percent of the cash prize pool) for 1–10 paid places, used by every ITM template.
+export const PAYOUT_CHART = {
+  1: [100], 2: [65, 35], 3: [50, 30, 20], 4: [45, 27, 17, 11], 5: [40, 25, 16, 11, 8], 6: [37, 23, 15, 11, 8, 6],
+  7: [35, 22, 14, 10, 8, 6, 5], 8: [33, 20, 13.5, 10, 8, 6.5, 5, 4], 9: [31, 19, 13, 10, 8, 6.5, 5, 4, 3.5],
+  10: [30, 18, 12, 9.5, 7.5, 6, 5, 4.5, 4, 3.5],
+};
+// Percent of the prize pool per place: the fixed chart up to 10 places; above that weight 1/place, places 10+ in groups
+// of three that share one amount, one decimal, whatever the rounding leaves goes to first place. Always adds up to 100.
 export function payoutPercents(places) {
   const P = Math.max(0, Math.floor(Number(places) || 0));
   if (!P) return [];
+  if (PAYOUT_CHART[P]) return PAYOUT_CHART[P].slice();
   const w = Array.from({ length: P }, (_, i) => 1 / (i + 1));
   for (let i = 9; i < P; i += 3) {
     const g = [];
@@ -49,6 +57,19 @@ export function payoutAmounts(pool, places, unit = 100) {
   const amounts = payoutPercents(P).map((p) => Math.floor(total * p / 100 / u) * u);
   amounts[0] += total - amounts.reduce((s, v) => s + v, 0);
   return amounts;
+}
+
+// Raise every place to at least its floor; the money needed comes from what the places above their floor get
+// on top of it, in proportion. Rounded down to the unit, the rest to 1st place. The total stays the same.
+export function keepFloors(amounts, floors, unit = 100) {
+  const total = amounts.reduce((a, v) => a + v, 0);
+  const need = amounts.reduce((a, v, i) => a + Math.max(0, floors[i] - v), 0);
+  if (!need) return amounts.slice();
+  const surplus = amounts.reduce((a, v, i) => a + Math.max(0, v - floors[i]), 0);
+  const k = surplus > need ? 1 - need / surplus : 0, u = Math.max(1, Math.floor(Number(unit) || 1));
+  const out = amounts.map((v, i) => (v > floors[i] ? floors[i] + Math.floor((v - floors[i]) * k / u) * u : floors[i]));
+  out[0] += total - out.reduce((a, v) => a + v, 0);
+  return out;
 }
 
 // Players who bust in the same hand share the places they cover: each gets the average, the best of them any leftover peso.
@@ -133,6 +154,13 @@ export function clockAction(levels, clock, action, now, arg) {
     case 'reset': return keep(at.idx, dur(at.idx), at.running);
     case 'add': return keep(at.idx, Math.max(1000, at.remaining + Math.round(Number(arg) || 0) * 1000), at.running);
     case 'set': return keep(at.idx, Math.max(1000, Math.round(Number(arg) || 0) * 1000), at.running);
+    // Hand-for-hand: the clock stays stopped and every finished hand takes time off (2 minutes by default);
+    // when the level runs out it moves on to the next one.
+    case 'hand': {
+      let i = at.idx, rem = at.remaining - Math.max(1, Math.round(Number(arg) || 120)) * 1000;
+      while (rem <= 0 && i < last) { i++; rem += dur(i); }
+      return keep(i, Math.max(rem, 1000), false);
+    }
     case 'restart': return { idx: 0, running: false, startedAt: null, remaining: dur(0), endsAt: null };
     default: throw new Error('Unknown clock action');
   }
@@ -256,10 +284,10 @@ export function defaultConfig() {
   return {
     subtitle: '',
     buyin: { contrib: 0, fee: 0, stack: 20000 },
-    rebuy: { enabled: true, label: 'Rebuy', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
     lateRegIdx: 8, regClosed: false,
-    prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [] },
+    prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [], gtdTable: [] },
     regFee: { pagcorPct: 25, cdcPct: 5 },
     bounty: { amount: 0 },
     itm: { template: 'p10', places: 0, min: 1 },
@@ -268,7 +296,7 @@ export function defaultConfig() {
     tables: ['T1', 'T2', 'T3', 'T4'].map((name) => ({ name, seats: 9, open: true })),
     balance: { threshold: 2, finalSize: 9, finalTable: '' },
     display: { footer: '' },
-    announcement: '', h4h: false,
+    announcement: '', h4h: false, h4hMinutes: 2,
   };
 }
 
@@ -302,7 +330,7 @@ export function cleanConfig(input) {
   const lateRegIdx = Number.isInteger(c.lateRegIdx) ? Math.min(Math.max(-1, c.lateRegIdx), levels.length - 1) : d.lateRegIdx;
   let override = null;
   if (Array.isArray(c.payoutOverride) && c.payoutOverride.length) override = c.payoutOverride.slice(0, 300).map((x) => ({ amount: int(x && x.amount), note: txt(x && x.note, 60) }));
-  return {
+  const out = {
     subtitle: txt(c.subtitle, 120),
     buyin: money(c.buyin, d.buyin),
     rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: txt(r.label, 20) || 'Rebuy', ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat },
@@ -310,8 +338,9 @@ export function cleanConfig(input) {
     lateRegIdx, regClosed: !!c.regClosed,
     prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
+      gtdTable: (Array.isArray(p.gtdTable) ? p.gtdTable : []).slice(0, 300).map((r) => ({ amount: int(r && r.amount), note: txt(r && r.note, 60) })),
       tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 5).map((t) => ({ from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 40) })).filter((t) => t.value > 0) },
-    regFee: { pagcorPct: pct((c.regFee || {}).pagcorPct ?? 25, 100, 'PAGCOR'), cdcPct: pct((c.regFee || {}).cdcPct ?? 5, 100, 'CDC') },
+    regFee: { pagcorPct: 25, cdcPct: 5 }, // fixed: PAGCOR 25% and CDC 5% of the registration fees
     // Bounty: a fixed amount in every buy-in / rebuy, outside the prize pool; whoever knocks the player out collects it.
     bounty: { amount: int((c.bounty || {}).amount) },
     itm: { template: ITM_TEMPLATES.some((t) => t.id === i.template) ? i.template : 'p10', places: int(i.places, 0, 500), min: int(i.min ?? 1, 1, 50) },
@@ -320,19 +349,77 @@ export function cleanConfig(input) {
     balance: { threshold: int(b.threshold ?? 2, 2, 5), finalSize: int(b.finalSize ?? 9, 2, 10), finalTable: txt(b.finalTable, 12) },
     display: { footer: txt(c.display && c.display.footer, 140) },
     announcement: txt(c.announcement, 200), h4h: !!c.h4h,
+    h4hMinutes: Math.min(10, Math.max(0.5, Math.round((Number(c.h4hMinutes) || 2) * 2) / 2)),
   };
+  const chk = gtdCheck(out);
+  if (chk && chk.errors.length) throw new Error('Guaranteed payouts: ' + chk.errors.join(' '));
+  return out;
+}
+
+// The guaranteed payout table typed by hand (paid while the prize pool is at the guarantee) and the checks on it.
+// Errors stop the save; warnings are shown. Cash + ticket prizes in the table must add up to the guarantee.
+export function gtdCheck(cfg) {
+  const p = cfg.prize || {}, rows = p.gtdTable || [];
+  if (p.mode !== 'guaranteed' || !rows.length) return null;
+  const errors = [], warnings = [], ok = [];
+  const tk = ticketPrizes(p, rows.length), tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
+  const cash = rows.reduce((a, r) => a + r.amount, 0), total = cash + tickets, gtd = p.guarantee;
+  if (!gtd) errors.push('Type the guarantee amount first.');
+  else if (total !== gtd) errors.push(`The places add up to ${peso(total)}${tickets ? ` (cash ${peso(cash)} + tickets ${peso(tickets)})` : ''}, not the guarantee ${peso(gtd)} — ${total > gtd ? 'over by ' + peso(total - gtd) : 'short by ' + peso(gtd - total)}.`);
+  else ok.push(`Adds up to the guarantee ${peso(gtd)}${tickets ? ` (cash ${peso(cash)} + tickets ${peso(tickets)})` : ''}.`);
+  if (rows.some((r) => !r.amount && !(tk[rows.indexOf(r)]))) errors.push('A place has no amount: remove empty places.');
+  const up = rows.findIndex((r, i) => i && r.amount + (tk[i] ? tk[i].value : 0) > rows[i - 1].amount + (tk[i - 1] ? tk[i - 1].value : 0));
+  if (up > 0) warnings.push(`${ordinal(up + 1)} place gets more than ${ordinal(up)}.`); else if (rows.length > 1) ok.push('Each place gets less than or the same as the place above.');
+  const price = (cfg.buyin || {}).contrib + (cfg.buyin || {}).fee + ((cfg.bounty || {}).amount || 0), last = rows[rows.length - 1].amount + (tk[rows.length - 1] ? tk[rows.length - 1].value : 0);
+  if (price && last < price) warnings.push(`The last paid place (${peso(last)}) is less than one buy-in (${peso(price)}).`); else if (price) ok.push(`Last paid place ${peso(last)} = ${(last / price).toFixed(1)} buy-ins.`);
+  const first = (rows[0].amount + (tk[0] ? tk[0].value : 0)) / (gtd || 1) * 100;
+  if (first > 50) warnings.push(`1st place is ${first.toFixed(0)}% of the guarantee (usually 20–50%).`); else if (first < 15 && rows.length > 1) warnings.push(`1st place is only ${first.toFixed(0)}% of the guarantee (usually 20–50%).`); else ok.push(`1st place is ${first.toFixed(0)}% of the guarantee.`);
+  // Entries needed to reach the guarantee, and the places the ITM template would pay for that field.
+  const per = (cfg.buyin || {}).contrib * (1 - ((p.servicePct || 0) + (p.leaderboardPct || 0)) / 100);
+  if (per > 0) {
+    const need = Math.ceil(gtd / per), tplPlaces = paidPlaces(need, cfg.itm);
+    if (tplPlaces !== rows.length) warnings.push(`The guarantee is reached at about ${need} entries; the ITM template would pay ${tplPlaces} place${tplPlaces === 1 ? '' : 's'} there, this table pays ${rows.length}.`);
+    else ok.push(`Reached at about ${need} entries; the ITM template also pays ${tplPlaces} place${tplPlaces === 1 ? '' : 's'} there.`);
+  }
+  const unit = p.unit || 1;
+  if (rows.some((r) => r.amount % unit)) warnings.push(`Some amounts are not multiples of ${peso(unit)}.`);
+  return { errors, warnings, ok, cash, tickets, total };
+}
+
+// Fills the guaranteed table from the ITM template for the field size that reaches the guarantee.
+export function gtdFromTemplate(cfg) {
+  const p = cfg.prize, per = cfg.buyin.contrib * (1 - ((p.servicePct || 0) + (p.leaderboardPct || 0)) / 100);
+  const need = per > 0 ? Math.ceil(p.guarantee / per) : 0;
+  const list = payoutList({ ...cfg, payoutOverride: null, prize: { ...p, gtdTable: [] } }, need, p.guarantee);
+  return list.rows.map((r) => ({ amount: r.amount, note: '' }));
 }
 
 // The payout list shown everywhere: the director's own list when set, otherwise the ITM template.
 export function payoutList(cfg, entries, pool) {
   if (Array.isArray(cfg.payoutOverride) && cfg.payoutOverride.length) return { places: cfg.payoutOverride.length, rows: cfg.payoutOverride.map((r) => ({ ...r })), manual: true, tickets: 0, cash: cfg.payoutOverride.reduce((a, r) => a + r.amount, 0) };
-  const places = paidPlaces(entries, cfg.itm);
-  const tk = ticketPrizes(cfg.prize, places);
-  const tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
+  const g = cfg.prize || {};
+  if (g.mode === 'guaranteed' && Array.isArray(g.gtdTable) && g.gtdTable.length && pool <= g.guarantee) {
+    const tg = ticketPrizes(g, g.gtdTable.length), tt = tg.reduce((a, t) => a + (t ? t.value : 0), 0);
+    return { places: g.gtdTable.length, rows: g.gtdTable.map((r, i) => ({ amount: r.amount, note: [r.note, tg[i] ? tg[i].note : ''].filter(Boolean).join(' + '), ticket: tg[i] ? tg[i].value : 0 })), manual: false, gtd: true, tickets: tt, cash: g.gtdTable.reduce((a, r) => a + r.amount, 0) };
+  }
+  let places = paidPlaces(entries, cfg.itm);
+  // Guarantee broken (more money than guaranteed): split by the ITM template, but no place gets less than in the
+  // guaranteed table and every new paid place gets at least the guaranteed minimum cash.
+  const broken = g.mode === 'guaranteed' && Array.isArray(g.gtdTable) && g.gtdTable.length && pool > g.guarantee;
+  if (broken) places = Math.max(places, g.gtdTable.length);
+  let tk = ticketPrizes(cfg.prize, places);
+  let tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
   const cash = Math.max(0, pool - tickets);
-  const amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit);
+  let amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit);
+  if (broken) {
+    const minCash = g.gtdTable[g.gtdTable.length - 1].amount;
+    const floorOf = (i) => (i < g.gtdTable.length ? g.gtdTable[i].amount : minCash);
+    while (places > g.gtdTable.length && Array.from({ length: places }, (_, i) => floorOf(i)).reduce((a, v) => a + v, 0) > cash) places--;
+    if (places !== amounts.length) { tk = ticketPrizes(cfg.prize, places); amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit); }
+    amounts = keepFloors(amounts, amounts.map((_, i) => floorOf(i)), cfg.prize && cfg.prize.unit);
+  }
   const pct = payoutPercents(places);
-  return { places, rows: amounts.map((amount, i) => ({ amount, pct: pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].value : 0 })), manual: false, tickets, cash };
+  return { places, rows: amounts.map((amount, i) => ({ amount, pct: broken ? Math.round(amount / Math.max(1, cash) * 1000) / 10 : pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].value : 0 })), manual: false, tickets, cash, brokenGtd: !!broken };
 }
 
 // Blind structure from a spreadsheet: Level, SB, BB, Ante, Duration, Type (header optional).
@@ -426,16 +513,17 @@ export function buildReport(view) {
 // Blind Structure, Ticket Prizes and Tables. Any sheet that is missing keeps the current settings.
 export const TEMPLATE_FIELDS = [
   ['Tournament name', 'name', 'text'], ['Day', 'day', 'day'], ['TV subtitle', 'subtitle', 'text'], ['TV footer', 'display.footer', 'text'],
-  ['Buy-in prize pool', 'buyin.contrib', 'money'], ['Buy-in reg. fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
-  ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Rebuy name', 'rebuy.label', 'text'], ['Rebuy prize pool', 'rebuy.contrib', 'money'], ['Rebuy reg. fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
+  ['Buy-in', 'buyin.contrib', 'money'], ['Buy-in Registration Fee', 'buyin.fee', 'money'], ['Buy-in chips', 'buyin.stack', 'int'],
+  ['Rebuy allowed', 'rebuy.enabled', 'yesno'], ['Re-Entry name', 'rebuy.label', 'text'], ['Re-Entry', 'rebuy.contrib', 'money'], ['Re-Entry Registration Fee', 'rebuy.fee', 'money'], ['Rebuy chips', 'rebuy.stack', 'int'],
   ['Rebuy max per player', 'rebuy.max', 'int'], ['Rebuy while still playing', 'rebuy.whileActive', 'yesno'], ['Rebuy keeps the same seat', 'rebuy.sameSeat', 'yesno'],
   ['Bounty per entry', 'bounty.amount', 'money'],
-  ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on prize pool', 'addon.contrib', 'money'], ['Add-on reg. fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
+  ['Add-on allowed', 'addon.enabled', 'yesno'], ['Add-on', 'addon.contrib', 'money'], ['Add-on Registration Fee', 'addon.fee', 'money'], ['Add-on chips', 'addon.stack', 'int'], ['Add-on max per entry', 'addon.max', 'int'],
   ['Late registration until', 'lateRegIdx', 'latereg'],
   ['Prize pool type', 'prize.mode', 'mode'], ['Guaranteed prize pool', 'prize.guarantee', 'money'], ['Fixed prize pool', 'prize.manual', 'money'],
   ['Staff / Service fee %', 'prize.servicePct', 'pct'], ['Tournament Leaderboard %', 'prize.leaderboardPct', 'pct'],
   ['ITM template', 'itm.template', 'itm'], ['Fixed paid places', 'itm.places', 'int'], ['Minimum paid places', 'itm.min', 'int'], ['Round each cash prize to', 'prize.unit', 'money'],
   ['PAGCOR % of reg. fee', 'regFee.pagcorPct', 'pct'], ['CDC % of reg. fee', 'regFee.cdcPct', 'pct'],
+  ['Hand-for-hand minutes per hand', 'h4hMinutes', 'pct'],
   ['Balance tables when they differ by', 'balance.threshold', 'int'], ['Final table at (players)', 'balance.finalSize', 'int'], ['Final table name', 'balance.finalTable', 'text'],
 ];
 export const MODE_NAMES = { normal: 'From players', guaranteed: 'Guaranteed', manual: 'Fixed amount' };
@@ -457,9 +545,90 @@ export function lateRegIndex(levels, v) {
 }
 export function lateRegText(levels, idx) { return idx < 0 || !levels[idx] ? 'None' : itemLabel(levels, idx); }
 
+// The simple template (3 sheets): Tournament Info, Structure, Prize Pool.
+function importSimple(sheets, cfg, out) {
+  const info = findSheet(sheets, 'Tournament Info');
+  if (info) {
+    let n = 0, hdr = -1;
+    info.forEach((r, i) => {
+      const k = norm(r[0]); let v = r[1] ?? '';
+      if (k === 'entry' || k === 'type') { hdr = i; return; }
+      if (hdr >= 0 && ['buyin', 'reentry', 'rebuy', 'addon'].includes(k)) return;
+      if (String(v).trim() === '') return;
+      if (k === 'tournamentname' || k === 'name') { out.name = String(v).trim(); n++; }
+      else if (k === 'day' || k === 'date') { const d = String(v).trim(); out.day = /^\d{5}(\.\d+)?$/.test(d) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+d) * 864e5).toISOString().slice(0, 10) : d.slice(0, 10).replace(/\//g, '-'); if (!/^\d{4}-\d{2}-\d{2}$/.test(out.day)) throw new Error(`Day "${v}": write it as YYYY-MM-DD.`); n++; }
+      else if (k.startsWith('lateregistration')) { out.lateRaw = v; n++; }
+      else if (k.startsWith('itm')) { const nv = numOf(v); if (nv > 0 && nv < 1) v = Math.round(nv * 100) + '%'; const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(v) || norm(x.id) === norm(v) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(v).trim()))); if (!t) throw new Error(`ITM "${v}": use 7%, 8%, 10%, 12% or 15%.`); cfg.itm.template = t.id; n++; }
+      else if (k.startsWith('balance')) { cfg.balance.threshold = numOf(v); n++; }
+      else if (k.startsWith('handforhand')) { cfg.h4hMinutes = numOf(v); n++; }
+    });
+    // Entry table: Entry | Pool | Fee | Bounty | Max per player | Chips
+    if (hdr >= 0) {
+      const H = info[hdr].map(norm), col = (...names) => H.findIndex((h) => names.some((x) => h.startsWith(x)));
+      const cP = col('pool', 'buyin'), cF = col('fee', 'regfee', 'registrationfee'), cB = col('bounty'), cM = col('max'), cC = col('chips', 'stack');
+      const get = (r, c) => (c >= 0 ? numOf(r[c]) || 0 : 0);
+      let buyBounty = null;
+      for (const r of info.slice(hdr + 1)) {
+        const k = norm(r[0]);
+        if (k === 'buyin') { cfg.buyin = { contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC) || cfg.buyin.stack }; buyBounty = get(r, cB); n++; }
+        else if (k === 'reentry' || k === 'rebuy') {
+          const on = get(r, cC) > 0 || get(r, cP) > 0 || get(r, cF) > 0;
+          cfg.rebuy = { ...cfg.rebuy, enabled: on, label: 'Re-Entry', contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC) || cfg.buyin.stack, max: get(r, cM) };
+          if (on && cB >= 0 && String(r[cB] ?? '').trim() !== '' && buyBounty != null && get(r, cB) !== buyBounty) throw new Error('Re-Entry Bounty must be the same as the Buy-in Bounty.');
+          n++;
+        } else if (k === 'addon') { const on = get(r, cC) > 0; cfg.addon = { enabled: on, contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC), max: get(r, cM) || 1 }; n++; }
+      }
+      if (buyBounty != null) cfg.bounty = { amount: buyBounty };
+    }
+    if (n) out.changed.push(`Tournament info: ${n} items`);
+  }
+  const st = findSheet(sheets, 'Structure');
+  if (st) {
+    // Columns are found by their header, so BB Ante (or Remove chip) can be left out.
+    const H = (st[0] || []).map(norm), at = (names, d) => { const i = H.findIndex((h) => names.some((x) => h.startsWith(x))); return i >= 0 ? i : d; };
+    const c = { lv: at(['level'], 0), sb: at(['sb', 'smallblind'], 1), bb: at(['bb', 'bigblind'], 2), ante: at(['bbante', 'ante'], -1), min: at(['minutes', 'min', 'duration'], 4), race: at(['remove', 'chiprace', 'colorup', 'colourup'], -1) };
+    if (c.ante === c.bb) c.ante = -1;
+    const mins = (v) => parseFloat(String(v ?? '').replace(/[^0-9.]/g, ''));
+    const rows = st.slice(1).filter((r) => String(r[c.lv] ?? '').trim() !== '' || String(r[c.min] ?? '').trim() !== '');
+    const levels = rows.map((r, i) => {
+      const lv = String(r[c.lv] ?? '').trim(), isBreak = /^b/i.test(lv), minutes = mins(r[c.min]);
+      if (!(minutes > 0)) throw new Error(`Structure row ${i + 2} (${lv || '?'}): Minutes is missing.`);
+      const race = c.race >= 0 ? String(r[c.race] ?? '').trim() : '';
+      if (isBreak) return { type: 'break', sb: 0, bb: 0, ante: 0, minutes, ...(race ? { chipRace: race } : {}) };
+      const sb = numOf(r[c.sb]), bb = numOf(r[c.bb]);
+      if (!(bb > 0) || !(sb >= 0)) throw new Error(`Structure row ${i + 2} (Level ${lv}): SB / BB are not numbers.`);
+      return { type: 'level', sb, bb, ante: c.ante >= 0 ? numOf(r[c.ante]) || 0 : 0, minutes };
+    });
+    if (!levels.length) throw new Error('The Structure sheet is empty.');
+    cfg.levels = levels; out.changed.push(`Structure: ${levels.filter((l) => l.type !== 'break').length} levels, ${levels.filter((l) => l.type === 'break').length} breaks`);
+  }
+  const pp = findSheet(sheets, 'Prize Pool');
+  if (pp) {
+    // Place | Cash | Prize (non-cash) | Prize value → the guaranteed table; the guarantee is the total of cash + prize values.
+    const rows = pp.slice(1).filter((r) => /^\d+$/.test(String(r[0] ?? '').trim()) && (numOf(r[1]) > 0 || numOf(r[3]) > 0));
+    if (rows.length) {
+      rows.forEach((r, i) => { if (Number(r[0]) !== i + 1) throw new Error(`Prize Pool: places must be 1, 2, 3 … in order (row ${i + 2}).`); if (String(r[2] ?? '').trim() && !(numOf(r[3]) > 0)) throw new Error(`Prize Pool place ${r[0]}: write the value of "${r[2]}".`); });
+      cfg.prize.gtdTable = rows.map((r) => ({ amount: numOf(r[1]) || 0, note: '' }));
+      cfg.prize.tickets = rows.filter((r) => numOf(r[3]) > 0).map((r) => ({ from: Number(r[0]), to: Number(r[0]), value: numOf(r[3]), note: String(r[2] ?? '').trim() || 'Prize' }));
+      cfg.prize.mode = 'guaranteed';
+      cfg.prize.guarantee = rows.reduce((a, r) => a + (numOf(r[1]) || 0) + (numOf(r[3]) || 0), 0);
+      out.changed.push(`Prize pool: ${rows.length} places, guaranteed ${peso(cfg.prize.guarantee)}`);
+    } else { cfg.prize.gtdTable = []; cfg.prize.tickets = []; if (cfg.prize.mode === 'guaranteed') cfg.prize.mode = 'normal'; out.changed.push('Prize pool: no guarantee (from players, ITM template)'); }
+  }
+}
+
 // sheets: { name: rows } → { config, name, day, changed: [what was read] }. Throws a readable Error.
 export function importWorkbook(sheets, base) {
   const cfg = JSON.parse(JSON.stringify(base || defaultConfig())), out = { name: null, day: null, changed: [] };
+  if (findSheet(sheets, 'Tournament Info') || findSheet(sheets, 'Structure') || findSheet(sheets, 'Prize Pool')) {
+    importSimple(sheets, cfg, out);
+    if (out.lateRaw != null) cfg.lateRegIdx = lateRegIndex(cfg.levels, out.lateRaw);
+    delete out.lateRaw;
+    if (!out.changed.length) throw new Error('The file has no data. Use the Everest template.');
+    cfg.regFee = { pagcorPct: 25, cdcPct: 5 };
+    out.config = cleanConfig(cfg);
+    return out;
+  }
   const blinds = findSheet(sheets, 'Blind Structure', 'Blinds', 'Structure', 'Levels');
   if (blinds) {
     const rows = blinds.filter((r) => r.some((x) => String(x).trim()));
@@ -483,6 +652,8 @@ export function importWorkbook(sheets, base) {
   let lateRaw = null;
   if (info) {
     const byLabel = new Map(TEMPLATE_FIELDS.map((f) => [norm(f[0]), f]));
+    // Labels of the first template version still work.
+    for (const [a, b] of [['Buy-in prize pool', 'Buy-in'], ['Buy-in reg. fee', 'Buy-in Registration Fee'], ['Rebuy prize pool', 'Re-Entry'], ['Rebuy reg. fee', 'Re-Entry Registration Fee'], ['Add-on prize pool', 'Add-on'], ['Add-on reg. fee', 'Add-on Registration Fee'], ['Rebuy name', 'Re-Entry name']]) byLabel.set(norm(a), byLabel.get(norm(b)));
     let n = 0;
     info.forEach((r, i) => {
       const f = byLabel.get(norm(r[0])); if (!f) return;
@@ -513,12 +684,18 @@ export function importWorkbook(sheets, base) {
     });
     out.changed.push(`Ticket prizes: ${cfg.prize.tickets.length} row${cfg.prize.tickets.length === 1 ? "" : "s"}`);
   }
+  const gp = findSheet(sheets, 'Guaranteed Payouts', 'GTD Payouts');
+  if (gp) {
+    const rows = gp.slice(1).filter((r) => String(r[1] ?? '').trim() !== '' && !Number.isNaN(numOf(r[1])));
+    cfg.prize.gtdTable = rows.map((r) => ({ amount: numOf(r[1]), note: String(r[2] ?? '').trim() }));
+    if (rows.length) out.changed.push(`Guaranteed payouts: ${rows.length} places`);
+  }
   const tb = findSheet(sheets, 'Tables');
   if (tb) {
     const rows = tb.slice(1).filter((r) => String(r[0] ?? '').trim() && String(r[0]).trim().length <= 12);
     if (rows.length) { cfg.tables = rows.map((r) => ({ name: String(r[0]).trim(), seats: numOf(r[1]) || 9, open: String(r[2] ?? '').trim() === '' ? true : yes(r[2]) })); out.changed.push(`Tables: ${cfg.tables.length}`); }
   }
-  if (!out.changed.length) throw new Error('No Tournament / Blind Structure / Ticket Prizes / Tables sheet found. Use the Everest template.');
+  if (!out.changed.length) throw new Error('No Tournament / Blind Structure / Guaranteed Payouts / Ticket Prizes / Tables sheet found. Use the Everest template.');
   out.config = cleanConfig(cfg);
   return out;
 }
