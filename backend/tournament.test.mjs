@@ -311,6 +311,22 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   const al = C.floorAlerts({ cfg: { ...C.defaultConfig(), startTime: '14:00', minPlayers: 8 }, status: 'setup', remaining: 5, paid: 1, day: '2026-12-09', now: Date.UTC(2026, 11, 9, 6, 5) }, C.clockAt(C.DEFAULT_LEVELS, {}, 0));
   assert.match(al[0].title, /Start time 14:00 · only 5 of 8 players/);
 }
+// Seat order and the split: 9 on T5 (seats 5 7 3 9 1 4 6 8 2), the 10th starts T3 seat 5, the floor moves 4 from the next big blind.
+{
+  const sp = (await call('/tournament/create', 'POST', { name: 'Split test', day: C.manilaDay(Date.now()), config: C.defaultConfig() }, maria)).body.id;
+  const seats = [];
+  for (let i = 1; i <= 10; i++) { const r = await call(`/tournament/${sp}/register`, 'POST', { action: 'buyin', member_no: String(i), method: 'cash' }, maria); seats.push(r.body.seat.table + '#' + r.body.seat.seat); }
+  assert.deepEqual(seats, ['T5#5', 'T5#7', 'T5#3', 'T5#9', 'T5#1', 'T5#4', 'T5#6', 'T5#8', 'T5#2', 'T3#5']);
+  let sv = (await call(`/tournament/${sp}`, 'GET', null, maria)).body;
+  const adv = sv.advice[0]; assert.equal(adv.kind, 'balance'); assert.equal(adv.count, 4); assert.deepEqual(adv.after, [5, 5]);
+  const on = sv.entries.filter((e) => e.tbl === 'T5').map((e) => ({ id: e.id, seat: e.seat }));
+  const mv = C.nextFromBB(on, 8, adv.count).map((p, i) => ({ id: p.id, table: 'T3', seat: adv.seats[i] }));
+  assert.equal((await call(`/tournament/${sp}/move`, 'POST', { moves: mv, why: 'balance' }, maria)).status, 200);
+  sv = (await call(`/tournament/${sp}`, 'GET', null, maria)).body;
+  assert.deepEqual(C.tableCounts(sv.config.tables, sv.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }))).map((t) => t.n), [5, 5, 0, 0]);
+  assert.deepEqual(sv.entries.filter((e) => e.tbl === 'T3').map((e) => e.seat).sort((a, b) => a - b), [1, 3, 5, 7, 9]);
+  assert.equal(sv.advice.length, 0, 'balanced');
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;

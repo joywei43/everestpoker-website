@@ -163,4 +163,17 @@ assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [450
   assert.throws(() => bad([{ type: 'level', sb: 100, bb: 200, ante: 50, minutes: 15 }]), /BB ante 50/);
   assert.equal(bad([{ type: 'level', sb: 0, bb: 100, ante: 0, minutes: 15 }]).levels[0].bb, 100);
   assert.doesNotThrow(() => C.cleanConfig(C.defaultConfig())); }
+// Seat order 5 7 3 9 1 4 6 8 2; the 10th buy-in starts T3 → split 4 players from the next big blind → 5 / 5.
+{ const dt = C.defaultConfig().tables, ps = [];
+  for (let i = 0; i < 10; i++) { const s = C.assignSeat(dt, ps); ps.push({ id: i, ...s }); }
+  assert.deepEqual(ps.slice(0, 9).map((p) => p.seat), [5, 7, 3, 9, 1, 4, 6, 8, 2]);
+  assert.deepEqual([ps[9].table, ps[9].seat], ['T3', 5]);
+  const adv = C.floorAdvice(dt, ps, { threshold: 2, regOpen: true })[0];
+  assert.equal(adv.kind, 'balance'); assert.equal(adv.from, 'T5'); assert.equal(adv.to, 'T3'); assert.equal(adv.count, 4); assert.deepEqual(adv.seats, [7, 3, 9, 1]); assert.deepEqual(adv.after, [5, 5]);
+  const al = C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 10, paid: 1, advice: [adv], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((a) => a.kind === 'balance');
+  assert.match(al.title, /Split T5 → T3 · 5 \/ 5/);
+  assert.deepEqual(C.nextFromBB(ps.filter((p) => p.table === 'T5'), 8, 4).map((p) => p.seat), [8, 9, 1, 2]);
+  // Two more buy-ins before the split (9 / 3): move 3 → 6 / 6.
+  for (let i = 10; i < 12; i++) { const s = C.assignSeat(dt, ps); ps.push({ id: i, ...s }); }
+  const a2 = C.floorAdvice(dt, ps, { threshold: 2, regOpen: true })[0]; assert.equal(a2.count, 3); assert.deepEqual(a2.after, [6, 6]); }
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');

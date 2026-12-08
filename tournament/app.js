@@ -289,6 +289,13 @@ function dealBox() {
     <div class="row" style="margin-top:8px"><button class="gold" data-act="deal-go">Finish in this order</button><button data-act="deal-cancel">Cancel</button></div></div>`;
 }
 
+/* ---------------- balance / split ---------------- */
+// The player who is big blind next on the full table, and the players to their left, go to the free seats in seat order.
+function balanceMoves(bal, e) {
+  const on = S.data.entries.filter((x) => x.status === 'active' && x.tbl === bal.from).map((x) => ({ id: x.id, seat: x.seat }));
+  return C.nextFromBB(on, e.seat, bal.count || 1).map((p, i) => ({ id: p.id, from: p.seat, table: bal.to, seat: bal.seats ? bal.seats[i] : bal.seat }));
+}
+
 /* ---------------- waiting list ---------------- */
 // Players who bought in while every seat was taken, in the order they paid; the next free seat is theirs.
 const waitList = () => S.data.entries.filter((e) => e.status === 'waiting').sort((a, b) => a.id - b.id);
@@ -310,8 +317,8 @@ function adviceBox() {
   if (a.kind === 'close') return `<div class="advice"><b class="t">${esc(a.table)} is empty.</b> <button class="gold" data-act="close-table" data-t="${esc(a.table)}">Close ${esc(a.table)}</button></div>`;
   if (a.kind === 'final') return `<div class="advice"><b class="t">Final table:</b> ${a.players} players left. Everyone draws a new seat at <b>${esc(a.table)}</b>. <button class="gold" data-act="plan" data-k="final" data-t="${esc(a.table)}">Draw final table seats</button></div>`;
   if (a.kind === 'break') return `<div class="advice"><b class="t">Break ${esc(a.table)}:</b> its ${a.players} players fit at the other tables. <button class="gold" data-act="plan" data-k="break" data-t="${esc(a.table)}">Draw new seats for ${esc(a.table)}</button></div>`;
-  if (a.kind === 'balance') return `<div class="advice"><b class="t">Balance tables:</b> ${esc(a.from)} has ${a.diff} more players than ${esc(a.to)}. Move one player from <b>${esc(a.from)}</b> to <b>${esc(a.to)} seat ${a.seat}</b> — the player who will be big blind next.
-    ${S.route.view === 'tables' ? `<button class="gold" data-act="balance-pick" data-from="${esc(a.from)}" data-to="${esc(a.to)}" data-seat="${a.seat}">${S.moveTo && S.moveTo.balance ? 'Now tap the player on ' + esc(a.from) : 'Choose the player'}</button>` : `<a href="#/t/${S.tid}/tables"><button class="gold">Go to Tables</button></a>`}</div>`;
+  if (a.kind === 'balance') return `<div class="advice">${(a.count || 1) > 1 ? `<b class="t">Split ${esc(a.from)} → ${esc(a.to)} · ${a.after[0]} / ${a.after[1]}:</b> after this hand, the player who is big blind next on <b>${esc(a.from)}</b> and the next ${a.count - 1} to their left (${a.count} players) move to <b>${esc(a.to)}</b> seats ${a.seats.join(', ')}. More buy-ins coming at the same time? Wait, and split once they are seated.` : `<b class="t">Balance tables:</b> ${esc(a.from)} has ${a.diff} more players than ${esc(a.to)}. Move one player from <b>${esc(a.from)}</b> to <b>${esc(a.to)} seat ${a.seat}</b> — the player who will be big blind next.`}
+    ${S.route.view === 'tables' ? `<button class="gold" data-act="balance-pick" data-from="${esc(a.from)}" data-to="${esc(a.to)}" data-seat="${a.seat}" data-seats="${(a.seats || [a.seat]).join(',')}" data-count="${a.count || 1}">${S.moveTo && S.moveTo.balance ? 'Now tap the player on ' + esc(a.from) + ' who is big blind next' : (a.count || 1) > 1 ? 'Choose the big blind' : 'Choose the player'}</button>` : `<a href="#/t/${S.tid}/tables"><button class="gold">Go to Tables</button></a>`}</div>`;
   return '';
 }
 function planBox() {
@@ -485,8 +492,10 @@ function tileSheet() {
   const e = S.data.entries.find((x) => x.id === S.tile && x.status === 'active');
   if (!e) return '';
   const mt = S.moveTo;
-  if (mt && mt.balance) return `<div class="sheet"><b>Balance:</b> move <b>${esc(nick(e))}</b> ${esc(e.tbl)} #${e.seat} → <b style="color:var(--gold)">${esc(mt.to)} seat ${mt.seat}</b>?
-    <div class="row" style="margin-top:10px"><button class="gold" data-act="move-go" data-id="${e.id}" data-t="${esc(mt.to)}" data-s="${mt.seat}" data-why="balance">Move</button><button data-act="tile-close">Cancel</button></div></div>`;
+  if (mt && mt.balance) { const mv = balanceMoves(mt, e), ents = new Map(S.data.entries.map((x) => [x.id, x]));
+    return `<div class="sheet"><b>${mv.length > 1 ? `Split: ${esc(nick(e))} is big blind next — these ${mv.length} players move` : 'Balance: move'}</b>
+    ${mv.map((m) => `<div style="padding:3px 0"><b>${esc(nick(ents.get(m.id)))}</b> <span class="sub">${esc(mt.from)} #${m.from}</span> → <b style="color:var(--gold)">${esc(m.table)} seat ${m.seat}</b></div>`).join('')}
+    <div class="row" style="margin-top:10px"><button class="gold" data-act="balance-go" data-id="${e.id}">Move ${mv.length > 1 ? mv.length + ' players' : ''}</button><button data-act="tile-close">Cancel</button></div></div>`; }
   return `<div class="sheet"><div class="row" style="justify-content:space-between"><span><b style="font-size:18px">${esc(nick(e))}</b> <span class="sub">${esc(e.name)} ${esc(e.member_no)} · ${esc(e.tbl)} seat ${e.seat}${e.rebuys ? ` · ${e.rebuys} ${esc(S.data.config.rebuy.label.toLowerCase())}` : ''}</span></span><button class="link" data-act="tile-close">✕</button></div>
     <div class="row" style="margin-top:10px"><button class="bad big" data-act="bust" data-id="${e.id}">Out (busted)</button><span class="sub">or tap a free seat above to move ${esc(nick(e))} there.</span></div></div>`;
 }
@@ -1064,7 +1073,9 @@ const H = {
   'plan-cancel'() { S.plan = null; render(); },
   async 'plan-go'() { const p = S.plan; S.plan = null; await act('move', { moves: p.moves.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: p.why, table: p.table }, p.why === 'final' ? 'Final table seats drawn' : `${p.table} broken`); },
   seltable(b) { S.selTable = b.dataset.t; render(); },
-  'balance-pick'(b) { S.moveTo = { balance: true, from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat) }; S.tile = null; render(); },
+  'balance-pick'(b) { S.moveTo = { balance: true, from: b.dataset.from, to: b.dataset.to, seat: Number(b.dataset.seat), seats: (b.dataset.seats || '').split(',').map(Number).filter(Boolean), count: Number(b.dataset.count) || 1 }; S.tile = null; render(); },
+  async 'balance-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), mv = balanceMoves(S.moveTo, e); S.tile = null; S.moveTo = null;
+    await act('move', { moves: mv.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: 'balance' }, mv.length > 1 ? `${mv.length} players moved` : 'Moved'); },
   tile(b) {
     const id = Number(b.dataset.id);
     if (S.multi) { S.picked = S.picked.includes(id) ? S.picked.filter((x) => x !== id) : [...S.picked, id]; render(); return; }
