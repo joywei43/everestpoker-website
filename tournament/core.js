@@ -183,6 +183,45 @@ export function regOpen(levels, cfg, at) {
   if (at.idx < L) return true;
   return at.idx === L && at.remaining > 0 && !at.ended;
 }
+
+/* ---------------- Schedule: start time and registration window ---------------- */
+// Times are Manila time (UTC+8). startTime is 'HH:MM' (24 h) or '' when not set.
+export const manilaDay = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(0, 10);
+export const manilaHM = (ms) => new Date(ms + 8 * 3600e3).toISOString().slice(11, 16);
+// '14:00', '2:00 PM', '2pm', '1400' or an Excel time (0.5833…) → '14:00'. Throws when it is not a time.
+export function parseTime(v) {
+  if (v == null || String(v).trim() === '') return '';
+  const n = Number(v);
+  if (typeof v === 'number' || (/^0?\.\d+$/.test(String(v).trim()) && n < 1)) { const m = Math.round((n % 1) * 1440); return `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`; }
+  const t = String(v).trim().toLowerCase().replace(/\s+/g, '');
+  const m = t.match(/^(\d{1,2})(?::?(\d{2}))?(?::\d{2})?(am|pm)?$/);
+  if (!m) throw new Error(`Start time "${v}": write it like 14:00 or 2:00 PM.`);
+  let h = Number(m[1]); const mi = Number(m[2] || 0);
+  if (m[3]) { if (h < 1 || h > 12) throw new Error(`Start time "${v}": the hour must be 1–12 with AM / PM.`); h = (h % 12) + (m[3] === 'pm' ? 12 : 0); }
+  if (h > 23 || mi > 59) throw new Error(`Start time "${v}" is not a time of day.`);
+  return `${String(h).padStart(2, '0')}:${String(mi).padStart(2, '0')}`;
+}
+// Planned start and planned end of late registration (epoch ms), from the day, the start time and the structure.
+export function schedule(cfg, day) {
+  if (!cfg.startTime || !/^\d{4}-\d{2}-\d{2}$/.test(day || '')) return null;
+  const [y, mo, d] = day.split('-').map(Number), [h, mi] = cfg.startTime.split(':').map(Number);
+  const start = Date.UTC(y, mo - 1, d, h, mi) - 8 * 3600e3;
+  let regEnd = start;
+  const L = Number.isInteger(cfg.lateRegIdx) ? cfg.lateRegIdx : -1;
+  for (let i = 0; i <= L && i < cfg.levels.length; i++) regEnd += itemMs(cfg.levels[i]);
+  return { start, regEnd };
+}
+// Before the clock is started, buy-ins only on the tournament day and not after the planned end of late registration,
+// so the Cage cannot sell into yesterday's (or tomorrow's) tournament by mistake. Returns why it is closed, or ''.
+export function regBlock(cfg, day, at, nowMs) {
+  if (at.started) return '';
+  const today = manilaDay(nowMs);
+  if (day && day < today) return `This tournament was on ${day} and was never started. Cancel it, or change its day in Settings.`;
+  if (day && day > today) return `This tournament is on ${day}. Registration opens on that day.`;
+  const sc = schedule(cfg, day);
+  if (sc && nowMs > sc.regEnd) return `Registration was planned to close at ${manilaHM(sc.regEnd)} and the clock was never started. Start the clock or change the start time in Settings.`;
+  return '';
+}
 export function lateRegLeft(levels, cfg, at) {
   if (!regOpen(levels, cfg, at)) return 0;
   const L = cfg.lateRegIdx;
@@ -282,7 +321,7 @@ export const DEFAULT_LEVELS = [
 
 export function defaultConfig() {
   return {
-    subtitle: '',
+    subtitle: '', startTime: '',
     buyin: { contrib: 0, fee: 0, stack: 20000 },
     rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
@@ -332,6 +371,7 @@ export function cleanConfig(input) {
   if (Array.isArray(c.payoutOverride) && c.payoutOverride.length) override = c.payoutOverride.slice(0, 300).map((x) => ({ amount: int(x && x.amount), note: txt(x && x.note, 60) }));
   const out = {
     subtitle: txt(c.subtitle, 120),
+    startTime: (() => { try { return parseTime(c.startTime); } catch { return ''; } })(),
     buyin: money(c.buyin, d.buyin),
     rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: txt(r.label, 20) || 'Rebuy', ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat },
     addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9) },
@@ -561,6 +601,7 @@ function importSimple(sheets, cfg, out) {
       if (k === 'tournamentname' || k === 'name') { out.name = String(v).trim(); n++; }
       else if (k === 'day' || k === 'date') { const d = String(v).trim(); out.day = /^\d{5}(\.\d+)?$/.test(d) ? new Date(Date.UTC(1899, 11, 30) + Math.floor(+d) * 864e5).toISOString().slice(0, 10) : d.slice(0, 10).replace(/\//g, '-'); if (!/^\d{4}-\d{2}-\d{2}$/.test(out.day)) throw new Error(`Day "${v}": write it as YYYY-MM-DD.`); n++; }
       else if (k.startsWith('lateregistration')) { out.lateRaw = v; n++; }
+      else if (k.startsWith('starttime') || k === 'start') { cfg.startTime = parseTime(v); n++; }
       else if (k.startsWith('itm')) { const nv = numOf(v); if (nv > 0 && nv < 1) v = Math.round(nv * 100) + '%'; const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(v) || norm(x.id) === norm(v) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(v).trim()))); if (!t) throw new Error(`ITM "${v}": use 7%, 8%, 10%, 12% or 15%.`); cfg.itm.template = t.id; n++; }
       else if (k.startsWith('balance')) { cfg.balance.threshold = numOf(v); n++; }
       else if (k.startsWith('handforhand')) { cfg.h4hMinutes = numOf(v); n++; }

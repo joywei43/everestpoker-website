@@ -73,7 +73,8 @@ export function summarize(s, nowMs) {
     buyins, rebuys, addons, entries: entriesN, players: new Set(s.entries.filter((e) => e.status !== 'void').map((e) => e.member_id ? 'm' + e.member_id : 'g' + e.id)).size,
     remaining: active.length, seated: active.length - waiting, waiting, chips, avg: active.length ? Math.round(chips / active.length) : 0,
     contributions, fees, pool: pool.pool, overlay: pool.overlay, service: pool.service, leaderboard: pool.leaderboard, net: pool.net, paidOut, payouts, bountyIn, bountyPaid,
-    at, regOpen: s.t.status !== 'finished' && C.regOpen(s.cfg.levels, s.cfg, at),
+    at, regBlock: s.t.status === 'setup' ? C.regBlock(s.cfg, s.t.day, at, nowMs) : '',
+    regOpen: s.t.status !== 'finished' && C.regOpen(s.cfg.levels, s.cfg, at) && !(s.t.status === 'setup' && C.regBlock(s.cfg, s.t.day, at, nowMs)),
   };
 }
 
@@ -220,12 +221,14 @@ async function register(env, id, now, user, b) {
     let entryId = null, seat = null, newEntry = false, waitPos = 0;
 
     if (action === 'buyin') {
+      if (sum.regBlock) throw err(sum.regBlock);
       if (!sum.regOpen) throw err('Registration is closed.');
       if (waitE) throw err(`${who} is already on the waiting list (#${queue.indexOf(waitE) + 1}).`, 409);
       if (mine.length) throw err(`${who} already has an entry${activeE ? ` (${activeE.tbl} seat ${activeE.seat})` : ''}. Use ${cfg.rebuy.label}.`, 409);
       newEntry = true;
     } else if (action === 'rebuy') {
       if (!cfg.rebuy.enabled) throw err(cfg.rebuy.label + ' is off for this tournament.');
+      if (sum.regBlock) throw err(sum.regBlock);
       if (!sum.regOpen) throw err('Registration is closed: no more ' + cfg.rebuy.label.toLowerCase() + 's.');
       if (!mine.length) throw err(`${who} has no buy-in yet. Use Buy-in.`);
       if (waitE) throw err(`${who} is on the waiting list (#${queue.indexOf(waitE) + 1}) and has not played yet.`, 409);
@@ -510,7 +513,7 @@ async function publicView(env, idParam, now) {
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
-    subtitle: s.cfg.subtitle, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
+    subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
     levels: s.cfg.levels, clock: s.clock, lateRegIdx: s.cfg.lateRegIdx, regClosed: s.cfg.regClosed,
     rebuyLabel: s.cfg.rebuy.label, rebuyOn: s.cfg.rebuy.enabled, addonOn: s.cfg.addon.enabled,
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
@@ -629,7 +632,7 @@ async function route(req, env, path, now, reply, user, role) {
       const live = tx.filter((x) => !x.voided);
       const active = await env.DB.prepare("SELECT COUNT(*) n FROM tourney_entries WHERE tourney_id=? AND status IN ('active','waiting')").bind(t.id).first();
       const cfg = JSON.parse(t.config);
-      list.push({ id: t.id, name: t.name, day: t.day, status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
+      list.push({ id: t.id, name: t.name, day: t.day, start: cfg.startTime || '', status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
         pool: C.prizePool(cfg.prize || {}, live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0)).pool });
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });

@@ -124,7 +124,7 @@ function drawClock(at) {
 function clockBits(at) {
   const L = D.levels, it = L[at.idx] || {}, nx = L[at.idx + 1];
   const set = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { if (el.innerHTML !== v) el.innerHTML = v; });
-  set('lv', esc(C.itemLabel(L, at.idx).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : ''));
+  set('lv', esc(C.itemLabel(L, at.idx).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : !at.started && D.startTime ? ' · STARTS ' + esc(D.startTime) : ''));
   set('bl', it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}`);
   set('ante', it.type === 'break' ? (it.chipRace ? `CHIP RACE · ${esc(it.chipRace)} CHIPS` : nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
   if (D.status === 'finished') {

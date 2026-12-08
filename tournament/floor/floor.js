@@ -180,8 +180,8 @@ function loginView() {
 function pickView() {
   const L = S.list;
   if (!L) return '<div class="login sub">Loading…</div>';
-  const list = L.tournaments.filter((t) => t.status === 'running' || t.status === 'setup');
-  return `<div class="login"><div class="cond" style="font-size:28px;color:var(--gold);font-weight:700">Which tournament?</div><div class="stack">${list.map((t) => `<button class="btn wide" data-act="pick" data-id="${t.id}" style="text-align:left"><b>${esc(t.name)}</b><br><small class="sub">${esc(t.day)} · ${t.status} · ${t.remaining} playing</small></button>`).join('') || '<div class="sub">No tournament running.</div>'}
+  const list = L.tournaments.filter((t) => t.status === 'running' || (t.status === 'setup' && t.day === L.today));
+  return `<div class="login"><div class="cond" style="font-size:28px;color:var(--gold);font-weight:700">Which tournament?</div><div class="stack">${list.map((t) => `<button class="btn wide" data-act="pick" data-id="${t.id}" style="text-align:left"><b>${esc(t.name)}</b><br><small class="sub">${esc(t.day)}${t.start ? ' · ' + esc(t.start) : ''} · ${t.status} · ${t.remaining} playing</small></button>`).join('') || '<div class="sub">No tournament running.</div>'}
     <button class="btn wide" data-act="logout">Sign out</button></div></div>`;
 }
 async function login(e) {

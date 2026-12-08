@@ -34,7 +34,7 @@ assert.deepEqual((await call('/tournament/public')).body.none, true);
 const cfg = { ...C.defaultConfig(), buyin: { contrib: 900, fee: 100, stack: 20000 }, rebuy: { enabled: true, label: 'Rebuy', contrib: 900, fee: 100, stack: 20000, max: 2 },
   addon: { enabled: true, contrib: 500, fee: 0, stack: 10000, max: 1 }, lateRegIdx: 1, itm: { template: 'p15' }, prize: { mode: 'guaranteed', guarantee: 10000, unit: 100 },
   tables: [{ name: 'T1', seats: 6, open: true }, { name: 'T2', seats: 6, open: true }] };
-let r = await call('/tournament/create', 'POST', { name: 'Daily 1K', day: '2026-12-07', config: cfg }, maria);
+let r = await call('/tournament/create', 'POST', { name: 'Daily 1K', day: C.manilaDay(Date.now()), config: cfg }, maria);
 assert.equal(r.status, 200); const id = r.body.id;
 assert.equal((await call(`/tournament/${id}/register`, 'POST', { action: 'buyin', member_no: '1', method: 'cash' }, sen)).status, 403, 'senior dealer read only');
 
@@ -256,6 +256,28 @@ v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body; assert.equal(v.c
 // Version guard: a stale write is retried, not lost.
 const tv = sql.prepare('SELECT version FROM tourneys WHERE id=?').get(id).version;
 assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourneys WHERE id=?)=? THEN 1 ELSE json('conflict') END").all(id, tv - 1); });
+// Schedule: before the clock starts, buy-ins only on the tournament day and before the planned end of late registration.
+{
+  const today = C.manilaDay(Date.now()), y = C.manilaDay(Date.now() - 864e5), tm = C.manilaDay(Date.now() + 864e5);
+  const mk = async (day, extra = {}) => (await call('/tournament/create', 'POST', { name: 'Sched ' + day, day, config: { ...C.defaultConfig(), ...extra } }, maria)).body.id;
+  const buy = (tid) => call(`/tournament/${tid}/register`, 'POST', { action: 'buyin', member_no: '1', method: 'cash' }, maria);
+  const old = await mk(y);
+  let rr = await buy(old); assert.equal(rr.status, 400); assert.match(rr.body.error, /never started/);
+  assert.match((await buy(await mk(tm))).body.error, /opens on that day/);
+  // Late reg 1 level of 1 minute, start 2 minutes ago → planned close passed.
+  const hm = C.manilaHM(Date.now() - 2 * 60000 - 60000);
+  const late = await mk(today, { startTime: hm, lateRegIdx: 0, levels: [{ type: 'level', sb: 100, bb: 200, ante: 0, minutes: 1 }, { type: 'level', sb: 200, bb: 400, ante: 0, minutes: 20 }] });
+  rr = await buy(late); assert.match(rr.body.error, /planned to close at/);
+  let lv = (await call(`/tournament/${late}`, 'GET', null, maria)).body; assert.equal(lv.summary.regOpen, false); assert.ok(lv.summary.regBlock);
+  // Starting the clock lifts the time check (late reg then follows the clock).
+  await call(`/tournament/${late}/clock`, 'POST', { action: 'start' }, maria);
+  rr = await buy(late); assert.equal(rr.status, 200, JSON.stringify(rr.body));
+  // Start later today: buy-in allowed.
+  const ok = await mk(today, { startTime: C.manilaHM(Date.now() - 60000) });
+  rr = await buy(ok); assert.equal(rr.status, 200, JSON.stringify(rr.body));
+  assert.equal(C.parseTime('2:30 PM'), '14:30'); assert.equal(C.parseTime(0.5), '12:00'); assert.equal(C.parseTime('1400'), '14:00'); assert.throws(() => C.parseTime('25:00'));
+  assert.equal((await call('/tournament', 'GET', null, maria)).body.tournaments.find((t) => t.id === ok).start, C.manilaHM(Date.now() - 60000));
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;

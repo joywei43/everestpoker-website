@@ -59,9 +59,12 @@ function parseRoute() {
 }
 window.addEventListener('hashchange', route);
 window.addEventListener('beforeunload', (e) => { if (isDirty()) { e.preventDefault(); e.returnValue = ''; } });
+// The Cage only offers tournaments it can sell into: running ones, and today's that have not started yet (earliest start first).
+const cageList = () => (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || (t.status === 'setup' && t.day === S.list.today))
+  .sort((a, b) => (a.status === 'running' ? 0 : 1) - (b.status === 'running' ? 0 : 1) || (a.start || '99').localeCompare(b.start || '99') || a.id - b.id);
 async function embedRoute() {
   await loadList().catch(() => {});
-  const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+  const live = cageList();
   let id = Number(localStorage.getItem('cage-tourney')) || 0;
   if (!live.some((t) => t.id === id)) id = live[0] ? live[0].id : 0;
   S.route = { page: 't', id, view: 'cage' };
@@ -108,12 +111,12 @@ function render() {
   const tabs = [['clock', 'Clock'], ['cage', 'Cage · Register'], ['tables', 'Tables'], ['players', 'Players'], ['payouts', 'Payouts'], ['settings', 'Settings'], ['report', 'Report'], ['log', 'Log']];
   const st = d && d.tourney.status;
   if (EMBED) {
-    const live = (S.list ? S.list.tournaments : []).filter((t) => t.status === 'running' || t.status === 'setup');
+    const live = cageList();
     root.innerHTML = `<div class="row" style="padding:10px 18px;border-bottom:1px solid var(--line);background:#0d1b2e"><b class="cond" style="font-size:20px;color:var(--gold)">TOURNAMENT</b>
-      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)}</option>`).join('')}</select>` : ''}
+      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${t.start ? esc(t.start) + ' · ' : ''}${esc(t.name)}${t.status === 'running' ? ' · running' : ''}</option>`).join('')}</select>` : ''}
       ${d ? statusPill(st) : ''}<span class="sub">Buy-in · Rebuy · Add-on · Prizes · Bounties — tap the member card</span>
       <a href="/tournament/${S.tid ? '#/t/' + S.tid + '/clock' : ''}" target="_blank" rel="noopener" style="margin-left:auto"><button>Tournament Director ↗</button></a></div>
-      <main id="view">${!S.tid ? '<div class="note warn">No tournament is open today. Create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
+      <main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
     tick(); return;
   }
   root.innerHTML = `<header class="top"><a href="#/" class="brand" style="text-decoration:none">EVEREST<small>TOURNAMENT DIRECTOR</small></a>
@@ -159,7 +162,7 @@ function lobbyView() {
   return `<div class="split"><div>
     <h2>Tournaments</h2>
     <div class="card" style="padding:0"><table><tr><th>Day</th><th>Tournament</th><th>Status</th><th class="r">Entries</th><th class="r">Left</th><th class="r">Prize pool</th><th></th></tr>
-    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${statusPill(t.status)}</td>
+    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${t.status === 'setup' && t.day < L.today ? '<span class="pill out">Past · never started</span>' : statusPill(t.status)}${t.start && t.status === 'setup' ? ` <span class="sub">${esc(t.start)}</span>` : ''}</td>
       <td class="r num">${t.entries}</td><td class="r num">${t.status === 'finished' ? '—' : t.remaining}</td><td class="r num">${C.peso(t.pool)}</td><td class="r"><a href="#/t/${t.id}/clock"><button>Open</button></a></td></tr>`).join('') || '<tr><td colspan="7" class="sub">No tournaments yet.</td></tr>'}
     </table></div></div>
     <div><h2>New tournament</h2><form class="card" id="newf">
@@ -196,8 +199,14 @@ const levels = () => S.data.config.levels;
 const clockNow = () => C.clockAt(levels(), S.data.clock, now());
 function regInfo(at) {
   const cfg = S.data.config, fin = S.data.tourney.status === 'finished';
-  const open = !fin && C.regOpen(cfg.levels, cfg, at);
-  return { open, left: open ? C.lateRegLeft(cfg.levels, cfg, at) : 0 };
+  const block = S.data.tourney.status === 'setup' ? C.regBlock(cfg, S.data.tourney.day, at, now()) : '';
+  const open = !fin && !block && C.regOpen(cfg.levels, cfg, at);
+  return { open, block, left: open ? C.lateRegLeft(cfg.levels, cfg, at) : 0 };
+}
+// ' · starts 14:00 · late reg until ~16:15' from the start time and the structure (before the clock runs).
+function schedText() {
+  const sc = C.schedule(S.data.config, S.data.tourney.day);
+  return sc ? ` · starts <b>${C.manilaHM(sc.start)}</b> · late registration until about <b>${C.manilaHM(sc.regEnd)}</b>` : '';
 }
 function stats() {
   const s = S.data.summary, cfg = S.data.config;
@@ -294,7 +303,7 @@ function cageView() {
   const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
   const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`;
   return `<div class="split"><div>
-    <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : ''}` : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
+    <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? ' · Add-on on' : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
     ${S.ticket ? ticketBox() : ''}
     ${reg.open && seatsLeft() === 0 ? `<div class="note warn">All seats are taken${waitList().length ? ` · ${waitList().length} on the waiting list` : ''}. A new buy-in goes on the waiting list and is seated when a player busts or a table is opened.</div>` : ''}
@@ -536,7 +545,7 @@ function settingsView() {
   const body = {
     info: `
     <label>Name</label><input data-d="name" value="${esc(D.name)}">
-    <div class="f2"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
+    <div class="f3"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Start time (Manila)</label><input type="time" data-d="config.startTime" value="${esc(c.startTime || '')}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
     <h2 style="margin-top:18px">Buy-in</h2><div class="sub" style="margin-top:-4px">The Buy-in / ${esc(c.rebuy.label || 'Re-Entry')} / Add-on amount goes to the prize pool; the Registration Fee is house income.</div><div class="f3"><div><label>Buy-in ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
     <h2 style="margin-top:18px">Re-Entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
     <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>${esc(c.rebuy.label || 'Re-Entry')} ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
@@ -545,6 +554,7 @@ function settingsView() {
     <div class="f4"><div><label>Add-on ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
     <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
+    ${(() => { const sc = C.schedule(c, D.day); return sc ? `<div class="note">Planned: starts <b>${C.manilaHM(sc.start)}</b> · late registration closes at about <b>${C.manilaHM(sc.regEnd)}</b>. Before the clock starts, the Cage can only sell on ${esc(D.day)} and until that time.</div>` : `<div class="note warn">No start time: the Cage can sell all day on ${esc(D.day)}. Set the start time so registration stops after the planned late registration.</div>`; })()}
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
 `,
     blinds: `    <h2>Blind structure</h2>
@@ -814,7 +824,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
-  if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox')) render();
+  if (draftInput(el) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
 });
 function draftInput(el) {
   if (!S.draft) return false;

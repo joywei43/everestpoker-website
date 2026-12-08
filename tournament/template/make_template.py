@@ -35,7 +35,8 @@ def build(out, info, entries, levels, prizes, ante=True):
         ws.cell(row=i, column=1, value=f).font = Font(bold=True)
         edit(ws, i, 2, v)
         ws.cell(row=i, column=3, value=n).font = note_font
-    d = DataValidation(type='list', formula1='"7%,8%,10%,12%,15%"', allow_blank=False); ws.add_data_validation(d); d.add('B5')
+    d = DataValidation(type='list', formula1='"7%,8%,10%,12%,15%"', allow_blank=False); ws.add_data_validation(d)
+    d.add('B%d' % (2 + [f for f, _, _ in info].index('ITM')))
 
     r0 = len(info) + 3
     header(ws, r0, ['Entry', 'Pool (₱)', 'Fee (₱)', 'Bounty (₱)', 'Max per player', 'Chips'])
@@ -103,6 +104,7 @@ if __name__ == '__main__':
     levels_default = [dict(l, chipRace=25 if l['type'] == 'break' and i == 8 else None) for i, l in enumerate(levels)]
     build(os.path.join(ROOT, 'everest-tournament-template.xlsx'),
           info=[('Tournament name', 'Christmas Series Freeroll 10K', 'Shown on the TV.'), ('Day', '2026-12-08', 'YYYY-MM-DD'),
+                ('Start time', '14:00', 'Manila time, e.g. 14:00 or 2:00 PM. Before the clock starts, the Cage sells only on this day and until late registration should close.'),
                 ('Late registration until', 'Break 1', 'e.g. Level 8, Break 1, or None'), ('ITM', '10%', '7% / 8% / 10% / 12% (round up) · 15% (round down)'),
                 ('Balance tables when they differ by', 2, 'players'), ('Hand-for-hand minutes per hand', 2, 'minutes taken off the clock per hand')],
           entries=[('Buy-in', 0, 0, 0, None, 5000), ('Re-Entry', 300, 50, 0, 0, 10000), ('Add-on', 300, 0, None, 1, 20000)],
