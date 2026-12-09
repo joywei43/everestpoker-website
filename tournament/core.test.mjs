@@ -99,7 +99,8 @@ assert.equal(C.floorAdvice(tables, players, { threshold: 2, regOpen: true })[0].
   const mk = (a, b) => [...Array.from({ length: a }, (_, i) => ({ id: i, table: 'T5', seat: i + 1 })), ...Array.from({ length: b }, (_, i) => ({ id: 100 + i, table: 'T3', seat: i + 1 }))];
   const c = C.floorAdvice(two, mk(4, 4), { threshold: 2, regOpen: true })[0];
   assert.equal(c.kind, 'break'); assert.equal(c.table, 'T3'); assert.deepEqual(c.into, ['T5']); assert.equal(c.left, 8);
-  assert.match(C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 8, paid: 1, advice: [c], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((x) => x.kind === 'break').title, /8 players left · combine T3 into T5/);
+  assert.ok(!C.floorAlerts({ cfg: C.defaultConfig(), status: 'running', remaining: 8, paid: 1, advice: [c], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).some((x) => x.kind === 'break'), 'no combine pop-up: the Floor decides');
+  assert.match(C.floorAlerts({ cfg: { ...C.defaultConfig(), balance: { ...C.defaultConfig().balance, combinePrompts: true } }, status: 'running', remaining: 8, paid: 1, advice: [c], events: [] }, C.clockAt(C.DEFAULT_LEVELS, {}, 0)).find((x) => x.kind === 'break').title, /8 players left · combine T3 into T5/);
   assert.ok(!C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: true }).some((x) => x.kind === 'break'));
   assert.equal(C.floorAdvice(two, mk(5, 4), { threshold: 2, regOpen: false })[0].kind, 'final', 'registration closed: 9 players = final table');
   const mv = C.breakPlan(two, mk(4, 4), 'T3'); assert.ok(mv.every((m) => m.table === 'T5')); assert.deepEqual(mv.map((m) => m.seat).sort((a, b) => a - b), [5, 6, 7, 9]); }
