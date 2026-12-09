@@ -272,10 +272,13 @@ async function register(env, id, now, user, b) {
       const shut = C.addonClosed(cfg, sum.at);
       if (shut && lateBy && cfg.addon.enabled && sum.at.started && sum.at.idx >= C.addonBreak(cfg)) late = true;
       else if (shut) throw err(shut, 409);
-      if (!activeE) throw err(waitE ? `${who} is on the waiting list: add-on after they are seated.` : `${who} is not playing right now.`);
-      const used = s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === activeE.id).length;
+      // Late (supervisor), for a player already out: the add-on they bought at the break goes on their last entry
+      // (it was in play, so the chip count and the paper sheet stay right). Places do not change.
+      const target = activeE || (late && mine.filter((e) => e.status === 'busted').sort((a, b2) => b2.id - a.id)[0]);
+      if (!target) throw err(waitE ? `${who} is on the waiting list: add-on after they are seated.` : `${who} is not playing right now.`);
+      const used = s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === target.id).length;
       if (used >= cfg.addon.max) throw err(`${who} already took ${used} add-on${used > 1 ? 's' : ''}.`);
-      entryId = activeE.id;
+      entryId = target.id;
     }
 
     if (revive) {
