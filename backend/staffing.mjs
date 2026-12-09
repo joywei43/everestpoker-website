@@ -92,7 +92,13 @@ async function stats(env, from, to, weeks) {
   for (let d = from; d <= to; d = addDays(d, 1)) {
     const a = dayStart(d) + BIZ_START * HOUR, b = a + 24 * HOUR;
     const secs = runs.reduce((s, r) => s + Math.max(0, Math.min(end(r), b) - Math.max(r.opened_at, a)), 0);
-    tableHours[d] = Math.round(secs / 360) / 10;
+    // Tournament tables from the tournament log, unless a supervisor typed that day's tournament tables by hand.
+    let tsecs = 0;
+    const plan = await getDoc(env, 'day', d);
+    if (!(plan && Array.isArray(plan.extraTables) && plan.extraTables.length)) {
+      try { for (const r of await tourneyRuns(env, d, nowS)) tsecs += Math.max(0, Math.min(r.closed_at == null ? nowS : r.closed_at, b) - Math.max(r.opened_at, a)); } catch (e) {}
+    }
+    tableHours[d] = Math.round((secs + tsecs) / 360) / 10;
   }
   const sum = Array.from({ length: 7 }, () => Array(24).fill(0)), n = Array(7).fill(0);
   for (let d = histFrom; d <= to; d = addDays(d, 1)) {
@@ -102,6 +108,45 @@ async function stats(env, from, to, weeks) {
   }
   const byWeekday = sum.map((row, wd) => row.map((v) => (n[wd] ? Math.round((v / n[wd]) * 10) / 10 : 0)));
   return { from, to, weeks, histFrom, startHour: BIZ_START, tableHours, byWeekday, samples: n };
+}
+
+// Tournament tables of a business day, rebuilt from the tournament's own log: a table is open from the moment
+// someone sits at it until its last player leaves (bust, move, table break, final table) or the tournament ends.
+// Tables empty for under 10 minutes (bust then re-entry) stay open. Tournaments typed in afterwards from paper are skipped.
+const keyOf = (n) => String(n || '').replace(/\s#\S+$/, '').trim().toLowerCase();
+export async function tourneyRuns(env, day, now) {
+  const ts = await all(env.DB.prepare("SELECT id,status,finished_at FROM tourneys WHERE day=? AND status!='cancelled'").bind(day));
+  const out = [];
+  for (const t of ts) {
+    const evs = await all(env.DB.prepare('SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? ORDER BY at,id').bind(t.id));
+    if (evs.some((e) => e.kind === 'setup' && /^Typed in from the paper sheet/.test(e.detail))) continue;
+    const where = new Map(), openSince = new Map(), runs = [];
+    const count = (tbl) => [...where.values()].filter((x) => x === tbl).length;
+    const settle = (at) => {
+      const tables = new Set([...where.values(), ...openSince.keys()]);
+      for (const tb of tables) {
+        const n = count(tb);
+        if (n > 0 && !openSince.has(tb)) { const last = runs.filter((r) => r.table_name === tb).pop(); if (last && at - last.closed_at < 600) { runs.splice(runs.indexOf(last), 1); openSince.set(tb, last.opened_at); } else openSince.set(tb, at); }
+        if (n === 0 && openSince.has(tb)) { runs.push({ table_name: tb, opened_at: openSince.get(tb), closed_at: at }); openSince.delete(tb); }
+      }
+    };
+    let ended = null;
+    for (const e of evs) {
+      const d = String(e.detail || ''); let m;
+      if (e.kind === 'seat' && (m = d.match(/^(.+?) · .*→ (\S+) seat \d+/))) where.set(keyOf(m[1]), m[2]);
+      else if (e.kind === 'move') { for (const part of d.slice(d.indexOf(': ') + 2).split(' · ')) if ((m = part.match(/^(.+) \S*#\d+ → (\S+)#\d+$/))) where.set(keyOf(m[1]), m[2]); }
+      else if (e.kind === 'bust') { for (const n of d.split(' out · ')[0].split(', ')) where.delete(keyOf(n)); }
+      else if (e.kind === 'undo' && (m = d.match(/^(.+) back in \((\S+) seat/))) where.set(keyOf(m[1]), m[2]);
+      else if (e.kind === 'void' && /^Buy-in /.test(d) && (m = d.match(/cancelled · (.+?) · /))) where.delete(keyOf(m[1]));
+      else if (e.kind === 'setup' && (m = d.match(/^\S+ not opened yet · (.+) wait/))) { for (const n of m[1].split(', ')) where.delete(keyOf(n)); }
+      else if (e.kind === 'finish') { where.clear(); ended = e.at; }
+      settle(e.at);
+    }
+    const end = t.status === 'finished' ? (ended || t.finished_at || now) : null;
+    for (const [tb, since] of openSince) runs.push({ table_name: tb, opened_at: since, closed_at: end });
+    out.push(...runs.map((r) => ({ ...r, tourney: t.id })));
+  }
+  return out;
 }
 
 export async function handleStaffing(req, env, path, now, reply, user, role) {
@@ -125,7 +170,8 @@ export async function handleStaffing(req, env, path, now, reply, user, role) {
     if (!DAY.test(day || '')) return reply({ error: 'Give a day.' }, 400);
     const a = dayStart(day) + BIZ_START * HOUR, b = a + 24 * HOUR;
     const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?) ORDER BY table_name,opened_at').bind(b, a));
-    return reply({ day, start: a, end: b, now, runs });
+    let tourney = []; try { tourney = await tourneyRuns(env, day, now); } catch (e) { tourney = []; }
+    return reply({ day, start: a, end: b, now, runs, tourney });
   }
   if (path === '/staffing/stats' && req.method === 'GET') {
     const q = new URL(req.url).searchParams, from = q.get('from'), to = q.get('to'), weeks = Math.min(12, Math.max(1, Math.floor(Number(q.get('weeks')) || 6)));

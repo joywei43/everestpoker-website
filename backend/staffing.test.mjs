@@ -100,4 +100,22 @@ assert.equal(tue[8], 1, '18:30 one table'); assert.equal(tue[10], 2, '20:30 two 
 r = await call('/staffing/runs?day=2026-12-01', 'GET', null, maria);
 assert.equal(r.status, 200); assert.deepEqual(r.body.runs.map((x) => x.table_name), ['T1', 'T2']); assert.equal(r.body.start, t('2026-12-01T10:00:00+08:00'));
 assert.equal((await call('/staffing/runs?day=2026-12-02', 'GET', null, maria)).body.runs.length, 0, 'the 02:00 close belongs to the 1st');
+// Tournament tables rebuilt from the tournament log (12/9-style wording).
+{
+  sql.prepare("INSERT INTO tourneys(id,name,day,status,config,created_at,updated_at) VALUES(50,'Freeroll','2026-12-01','running','{}',0,0)").run();
+  const at = (hm) => t('2026-12-01T' + hm + ':00+08:00');
+  const evs = [['13:01', 'seat', 'JONIE SENAPILO · Buy-in → T5 seat 1'], ['13:05', 'seat', 'Hee #EV-888888 · Buy-in → T5 seat 2'],
+    ['14:23', 'bust', 'JONIE SENAPILO out · Level 3 (registration open)'], ['14:24', 'seat', 'JONIE SENAPILO · Re-Entry → T3 seat 5'],
+    ['14:30', 'move', 'Moved: JONIE SENAPILO T3#5 → T5#1'], ['14:34', 'seat', 'Hee #EV-888888 · Re-Entry → T3 seat 5'],
+    ['15:00', 'move', 'Table break T3: Hee T3#5 → T5#3'], ['16:00', 'bust', 'Hee out · 2nd · Level 9'], ['16:05', 'finish', 'Finished']];
+  for (const [hm, k, d] of evs) sql.prepare('INSERT INTO tourney_events(tourney_id,at,kind,detail) VALUES(50,?,?,?)').run(at(hm), k, d);
+  r = await call('/staffing/runs?day=2026-12-01', 'GET', null, maria);
+  const tr = r.body.tourney.map((x) => `${x.table_name} ${new Date((x.opened_at + 8 * 3600) * 1000).toISOString().slice(11, 16)}-${new Date((x.closed_at + 8 * 3600) * 1000).toISOString().slice(11, 16)}`);
+  assert.deepEqual(tr.sort(), ['T3 14:24-15:00', 'T5 13:01-16:05'].sort(), tr.join(', '));
+  // A tournament typed in from paper is skipped.
+  sql.prepare("INSERT INTO tourneys(id,name,day,status,config,created_at,updated_at) VALUES(51,'Paper','2026-12-01','finished','{}',0,0)").run();
+  sql.prepare("INSERT INTO tourney_events(tourney_id,at,kind,detail) VALUES(51,?,'setup','Typed in from the paper sheet: 20 players')").run(at('23:00'));
+  sql.prepare("INSERT INTO tourney_events(tourney_id,at,kind,detail) VALUES(51,?,'seat','X · Buy-in → T1 seat 1')").run(at('23:01'));
+  assert.equal((await call('/staffing/runs?day=2026-12-01', 'GET', null, maria)).body.tourney.length, 2, 'T3 empty 4 min stays one run; paper tournament skipped');
+}
 console.log('PASS staffing: permissions, versions, day plan → tip schedule, attendance absent → off, closed day, leave flow, range read, stats');

@@ -135,8 +135,11 @@ function usageSummary(U) {
 async function vToday(view) {
   const day = hashParts().q.get('d') || bizToday();
   await load(C.addDays(day, -1), C.addDays(day, 1));
-  let runs = null; try { const r = await api('/staffing/runs?' + new URLSearchParams({ day })); runs = C.runsToMinutes(r.runs, r.start, r.now); } catch (e) {}
-  const extra = C.extraRuns(D.days[day]); if (extra.length) runs = [...(runs || []), ...extra];
+  let runs = null, tourneyRaw = null; try { const r = await api('/staffing/runs?' + new URLSearchParams({ day })); runs = C.runsToMinutes(r.runs, r.start, r.now); tourneyRaw = { runs: r.tourney || [], start: r.start, now: r.now }; } catch (e) {}
+  // Tournament tables: typed in by a supervisor if any, otherwise read from the tournament system.
+  const extra = C.extraRuns(D.days[day]);
+  if (extra.length) runs = [...(runs || []), ...extra];
+  else if (tourneyRaw && tourneyRaw.runs.length) runs = [...(runs || []), ...C.runsToMinutes(tourneyRaw.runs, tourneyRaw.start, tourneyRaw.now).map((x) => ({ ...x, extra: true }))];
   const saved = !!D.days[day], plan = planOf(day), att = (D.attend[day] && D.attend[day].marks) || {}, issues = C.checkDay(day, plan, ctx());
   const wm = C.workMap(plan, D.templates, D.settings);
   const onLeave = D.leaves.filter((l) => l.status === 'approved' && l.from <= day && l.to >= day);
@@ -155,8 +158,8 @@ async function vToday(view) {
       <div class="tile"><div class="k">On leave</div><div class="v">${onLeave.length}</div></div>
       ${(() => { const list = Object.entries(att).filter(([, m]) => m && m.ot), tot = list.reduce((a, [n, m]) => a + ((C.overtimeOf(plan, ctx(), n, m.ot.until) || { minutes: 0 }).minutes), 0), notOk = list.filter(([, m]) => !m.ot.approvedBy).length; return `<div class="tile"><div class="k">Overtime</div><div class="v" style="color:${notOk ? 'var(--red)' : 'inherit'}">${hm(tot)}</div><div class="small ${notOk ? '' : 'muted'}" style="${notOk ? 'color:var(--red)' : ''}">${list.length ? `${list.length} person(s)${notOk ? ` · ${notOk} not approved` : ' · all approved'}` : 'none recorded'}</div></div>`; })()}
     </div>
-    ${plan.type === 'closed' ? '' : extraTablesCard(day)}
-    ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Tables and staff, hour by hour</h2><span class="small muted">Business day from 10:00. Gold = tables open in PPM; hatched = idle; red line = now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att, runs)}</div></section>`}
+    ${plan.type === 'closed' ? '' : (tourneyAuto = runs ? runs.filter((r) => r.extra && !C.extraRuns(D.days[day]).length) : [], extraTablesCard(day))}
+    ${plan.type === 'closed' ? '' : `<section class="card"><div class="row between"><h2>Tables and staff, hour by hour</h2><span class="small muted">Business day from 10:00. Gold = PPM tables; blue = tournament tables; hatched = idle; red line = now.</span></div><div style="margin-top:10px">${ganttHtml(day, plan, att, runs)}</div></section>`}
     ${plan.type === 'closed' ? '<div class="card"><h2>Closed</h2><p class="sub">No shifts today.</p></div>' : plan.shifts.map((s, i) => {
       const info = C.shiftInfo(s, D.templates, D.settings, plan.type);
       return `<section class="card today-shift"><div class="row between"><h2>${esc(info.name)} · ${info.start}–${info.end}</h2><span class="muted">${info.open ? '' : `${info.tables} table${info.tables === 1 ? '' : 's'} · `}${info.hours} h${info.tbc ? ' · times TBC' : ''}</span></div>
@@ -191,6 +194,7 @@ async function vToday(view) {
   });
 }
 
+let tourneyAuto = [];
 // Tournament (or other) tables PPM does not record: typed in so they count in the staff comparison.
 // Tournament tables are T5, T3, T2, T1 (the order they open in the tournament system).
 const TOURNEY_TABLES = ['T5', 'T3', 'T2', 'T1'];
@@ -198,8 +202,9 @@ const xtSelect = (val, edit) => `<select name="name" style="width:110px" ${edit 
 function extraTablesCard(day) {
   const list = (D.days[day] && D.days[day].extraTables) || [], edit = isManager();
   if (!list.length && !edit) return '';
-  return `<section class="card"><div class="row between"><h2>Tournament tables</h2><span class="small muted">Tables PPM does not record. They count like PPM tables for dealers and idle time.</span></div>
-    <div id="xt" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${list.map((t, i) => `<div class="row" data-xt="${i}">${xtSelect(t.name || '', edit)}<label class="small">Opened <input type="time" name="start" value="${esc(t.start || '')}" ${edit ? '' : 'disabled'}></label><label class="small">Closed <input type="time" name="end" value="${esc(t.end || '')}" ${edit ? '' : 'disabled'}></label>${edit ? '<button class="btn sm" type="button" data-xtdel>Remove</button>' : ''}</div>`).join('') || '<p class="muted small">None for this day.</p>'}</div>
+  const auto = !list.length && tourneyAuto.length ? `<p class="small" style="margin:6px 0 0">From the tournament system: ${tourneyAuto.map((r) => `<b>${esc(r.table)}</b> ${C.hourLabel(Math.round(r.from))}–${r.live ? 'now' : C.hourLabel(Math.round(r.to))}`).join(' · ')}. Add tables here only to correct these.</p>` : '';
+  return `<section class="card"><div class="row between"><h2>Tournament tables</h2><span class="small muted">Read from the tournament system; type tables here only to correct it. They count like PPM tables for dealers and idle time.</span></div>
+    ${auto}<div id="xt" style="margin-top:8px;display:flex;flex-direction:column;gap:6px">${list.map((t, i) => `<div class="row" data-xt="${i}">${xtSelect(t.name || '', edit)}<label class="small">Opened <input type="time" name="start" value="${esc(t.start || '')}" ${edit ? '' : 'disabled'}></label><label class="small">Closed <input type="time" name="end" value="${esc(t.end || '')}" ${edit ? '' : 'disabled'}></label>${edit ? '<button class="btn sm" type="button" data-xtdel>Remove</button>' : ''}</div>`).join('') || (auto ? '' : '<p class="muted small">None for this day.</p>')}</div>
     ${edit ? '<div class="row" style="margin-top:8px"><button class="btn sm" type="button" id="xtadd">+ Add a table</button><button class="btn sm primary" type="button" id="xtsave">Save tables</button><span id="xtm" class="small muted"></span></div>' : ''}</section>`;
 }
 function wireExtraTables(view, day) {
