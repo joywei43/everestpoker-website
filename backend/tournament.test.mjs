@@ -380,6 +380,40 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   // Re-entry by card now counts the earlier guest entries.
   assert.equal(C.entryTag(3), ' (3rd Entry)');
 }
+// Freeroll Re-Buy: 300 + 50 → 10K; Double Re-Buy 300 + 50 + 300 → 20K; the same entry comes back to its seat; Double Add-on.
+{
+  const base = C.defaultConfig();
+  const rt = (await call('/tournament/create', 'POST', { name: 'Rebuy test', day: C.manilaDay(Date.now()), config: { ...base, buyin: { contrib: 0, fee: 0, stack: 5000 },
+    rebuy: { ...base.rebuy, enabled: true, mode: 'rebuy', double: true, contrib: 300, fee: 50, stack: 10000 }, addon: { ...base.addon, enabled: true, double: true, contrib: 300, fee: 0, stack: 20000, max: 1 } } }, maria)).body.id;
+  const rr = (b) => call(`/tournament/${rt}/register`, 'POST', { method: 'cash', ...b }, maria);
+  for (const no of ['1', '2', '3']) await rr({ action: 'buyin', member_no: no });
+  let rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
+  assert.equal(rv.config.rebuy.label, 'Re-Buy');
+  const p1 = rv.entries.find((e) => e.member_no === 'EV-000001');
+  await call(`/tournament/${rt}/bust`, 'POST', { entry_ids: [p1.id] }, maria);
+  let x = await rr({ action: 'rebuy', member_no: '1' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+  assert.equal(x.body.amount, 350); assert.equal(x.body.label, 'Re-Buy'); assert.deepEqual(x.body.seat, { table: p1.tbl, seat: p1.seat }, 'same seat');
+  rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
+  assert.equal(rv.entries.filter((e) => e.member_no === 'EV-000001').length, 1, 'no new entry'); assert.equal(rv.entries.find((e) => e.id === p1.id).status, 'active');
+  await call(`/tournament/${rt}/bust`, 'POST', { entry_ids: [p1.id] }, maria);
+  x = await rr({ action: 'rebuy', member_no: '1', double: true }); assert.equal(x.status, 200); assert.equal(x.body.amount, 650); assert.equal(x.body.label, 'Double Re-Buy');
+  rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
+  const dtx = rv.tx.find((t) => t.kind === 'rebuy' && t.amount === 650); assert.equal(dtx.chips, 20000); assert.equal(dtx.contrib, 600); assert.equal(dtx.fee, 50); assert.equal(dtx.note, 'Double');
+  assert.equal(rv.summary.pool, 900); assert.equal(rv.summary.fees, 100);
+  // Double Add-on at the add-on break: 600, 40K chips, counts as the one add-on.
+  await call(`/tournament/${rt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${rt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(rv.config) }, maria);
+  x = await rr({ action: 'addon', member_no: '2', double: true }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 600);
+  assert.match((await rr({ action: 'addon', member_no: '2' })).body.error, /already took 1 add-on/);
+  // Re-Entry tournaments refuse a double unless it is on; a Re-Entry is a new entry with the fee again.
+  const et = (await call('/tournament/create', 'POST', { name: 'Reentry test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 300, fee: 50, stack: 10000 } } }, maria)).body.id;
+  const er = (b) => call(`/tournament/${et}/register`, 'POST', { method: 'cash', ...b }, maria);
+  await er({ action: 'buyin', member_no: '1' }); await er({ action: 'buyin', member_no: '2' });
+  let ev = (await call(`/tournament/${et}`, 'GET', null, maria)).body;
+  await call(`/tournament/${et}/bust`, 'POST', { entry_ids: [ev.entries[0].id] }, maria);
+  assert.match((await er({ action: 'rebuy', member_no: '1', double: true })).body.error, /not on/);
+  x = await er({ action: 'rebuy', member_no: '1' }); assert.equal(x.body.amount, 350);
+  ev = (await call(`/tournament/${et}`, 'GET', null, maria)).body; assert.equal(ev.entries.filter((e) => e.member_no === 'EV-000001').length, 2, 'Re-Entry = new entry');
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;

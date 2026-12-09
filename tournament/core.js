@@ -375,8 +375,8 @@ export function defaultConfig() {
   return {
     subtitle: '', startTime: '', minPlayers: 0,
     buyin: { contrib: 0, fee: 0, stack: 20000 },
-    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false },
-    addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1 },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false },
+    addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1, double: false },
     lateRegIdx: 8, regClosed: false,
     prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [], gtdTable: [] },
     regFee: { pagcorPct: 25, cdcPct: 5 },
@@ -436,8 +436,10 @@ export function cleanConfig(input) {
     startTime: (() => { try { return parseTime(c.startTime); } catch { return ''; } })(),
     minPlayers: int(c.minPlayers, 0, 500),
     buyin: money(c.buyin, d.buyin),
-    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: txt(r.label, 20) || 'Rebuy', ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat },
-    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9) },
+    // mode 'reentry': a busted player buys a new entry (new seat, fee every time). mode 'rebuy': the same entry comes back
+    // (same seat if free). double: Double Re-Buy = 2 × amount + one fee, 2 × chips.
+    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double },
+    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double },
     lateRegIdx, regClosed: !!c.regClosed,
     prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
@@ -676,6 +678,9 @@ function importSimple(sheets, cfg, out) {
       else if (k.startsWith('lateregistration')) { out.lateRaw = v; n++; }
       else if (k.startsWith('starttime') || k === 'start') { cfg.startTime = parseTime(v); n++; }
       else if (k.startsWith('minimumplayers') || k.startsWith('minplayers')) { cfg.minPlayers = numOf(v) || 0; n++; }
+      else if (k.startsWith('rebuytype') || k.startsWith('reentrytype') || k === 'rebuyorreentry') { cfg.rebuy.mode = /buy/i.test(String(v)) ? 'rebuy' : 'reentry'; cfg.rebuy.label = cfg.rebuy.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; n++; }
+      else if (k.startsWith('doublerebuy')) { cfg.rebuy.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
+      else if (k.startsWith('doubleaddon')) { cfg.addon.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
       else if (k.startsWith('itm')) { const nv = numOf(v); if (nv > 0 && nv < 1) v = Math.round(nv * 100) + '%'; const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(v) || norm(x.id) === norm(v) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(v).trim()))); if (!t) throw new Error(`ITM "${v}": use 7%, 8%, 10%, 12% or 15%.`); cfg.itm.template = t.id; n++; }
       else if (k.startsWith('balance')) { cfg.balance.threshold = numOf(v); n++; }
       else if (k.startsWith('handforhand')) { cfg.h4hMinutes = numOf(v); n++; }
@@ -691,10 +696,10 @@ function importSimple(sheets, cfg, out) {
         if (k === 'buyin') { cfg.buyin = { contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC) || cfg.buyin.stack }; buyBounty = get(r, cB); n++; }
         else if (k === 'reentry' || k === 'rebuy') {
           const on = get(r, cC) > 0 || get(r, cP) > 0 || get(r, cF) > 0;
-          cfg.rebuy = { ...cfg.rebuy, enabled: on, label: 'Re-Entry', contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC) || cfg.buyin.stack, max: get(r, cM) };
+          cfg.rebuy = { ...cfg.rebuy, enabled: on, label: cfg.rebuy.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry', contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC) || cfg.buyin.stack, max: get(r, cM) };
           if (on && cB >= 0 && String(r[cB] ?? '').trim() !== '' && buyBounty != null && get(r, cB) !== buyBounty) throw new Error('Re-Entry Bounty must be the same as the Buy-in Bounty.');
           n++;
-        } else if (k === 'addon') { const on = get(r, cC) > 0; cfg.addon = { enabled: on, contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC), max: get(r, cM) || 1 }; n++; }
+        } else if (k === 'addon') { const on = get(r, cC) > 0; cfg.addon = { ...cfg.addon, enabled: on, contrib: get(r, cP), fee: get(r, cF), stack: get(r, cC), max: get(r, cM) || 1 }; n++; }
       }
       if (buyBounty != null) cfg.bounty = { amount: buyBounty };
     }
