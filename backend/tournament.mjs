@@ -461,8 +461,16 @@ async function pay(env, id, now, user, b) {
     const who = `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`;
     // The winner proves who they are with their own member card; a guest (no card) needs a supervisor.
     let approvedBy = '';
-    if (e.member_id) {
-      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to confirm it is the winner.`);
+    let viaRequest = null;
+    if (e.member_id && !uid && b.request_id) {
+      // No card: a supervisor approved this exact payment from their own login (Request approval).
+      viaRequest = await env.DB.prepare("SELECT * FROM tourney_requests WHERE id=? AND tourney_id=?").bind(Number(b.request_id), id).first();
+      if (!viaRequest || viaRequest.entry_id !== e.id || viaRequest.kind !== 'pay') throw err('Approval not found for this player.', 404);
+      if (viaRequest.status !== 'approved') throw err(viaRequest.status === 'pending' ? 'Still waiting for the supervisor to approve.' : 'This approval was ' + viaRequest.status + '.', 409);
+      if (viaRequest.amount !== amount || viaRequest.method !== method) throw err(`The supervisor approved ${C.peso(viaRequest.amount)} in ${viaRequest.method}. Pay exactly that, or ask again.`, 409);
+      approvedBy = viaRequest.decided_by;
+    } else if (e.member_id) {
+      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to confirm it is the winner, or request approval.`);
       if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Prizes are paid only to the member.`, 403);
     } else {
       approvedBy = okApprover(approvers, b.approved_by);
@@ -478,7 +486,8 @@ async function pay(env, id, now, user, b) {
     stmts.push(env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,?,?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
       .bind(id, e.id, e.member_id, 'payout', method, amount, now, str(user || '', 60), cid, due, amount !== due ? str(b.note, 200) : '', approvedBy, e.member_id ? uid : ''));
     stmts.push(env.DB.prepare('UPDATE tourney_entries SET prize=?,paid_at=?,paid_by=? WHERE id=?').bind(amount, now, str(user || '', 60), e.id));
-    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${b.note ? ' · ' + str(b.note, 120) : ''}`));
+    if (viaRequest) stmts.push(env.DB.prepare("UPDATE tourney_requests SET status='used' WHERE id=? AND status='approved'").bind(viaRequest.id));
+    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${b.note ? ' · ' + str(b.note, 120) : ''}${viaRequest ? ` · no card, approved by ${viaRequest.decided_by} (request #${viaRequest.id}: ${viaRequest.reason})` : ''}`));
     return { stmts, result: { ok: true, amount, due } };
   });
 }
@@ -620,6 +629,7 @@ async function fullView(env, id, now) {
     advice: C.floorAdvice(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat })), { ...s.cfg.balance, regOpen: sum.regOpen }),
     entries: s.entries.map((e) => ({ ...e, rebuys: counts(e.id, 'rebuy'), addons: counts(e.id, 'addon'), due: prizeOf(e, s.entries, sum.payouts.rows), due_note: noteOf(e, sum.payouts.rows) })),
     tx: s.tx.slice(-3000).reverse(), events, approvers: await approversOf(env),
+    requests: await all(env.DB.prepare("SELECT * FROM tourney_requests WHERE tourney_id=? AND status IN ('pending','approved') ORDER BY id DESC LIMIT 50").bind(id)).catch(() => []),
   };
 }
 
@@ -929,6 +939,39 @@ async function route(req, env, path, now, reply, user, role) {
       stmts.push(event(env, id, now, user, 'setup', 'Player changed: ' + text), auditStmt(env, now, user || 'staff', 'tournament.linkmember', `${s.t.name}: ${text}`));
       return { stmts, result: { ok: true, entries: group.length } };
     }));
+  }
+  // Request approval: pay a member's prize without their card. Any staff asks; an admin / master approves from their own login.
+  if (act === 'payrequest') {
+    const s = await load(env, id), sum = summarize(s, now * 1000);
+    const e = s.entries.find((x) => x.id === Number(b.entry_id) && x.status !== 'void');
+    if (!e || !e.place) throw err('This player has no finishing place yet.');
+    if (e.paid_at) throw err('Already paid.');
+    if (!e.member_id) throw err('A guest is paid with the supervisor chosen on the pay form.');
+    const amount = Math.floor(Number(b.amount)), method = b.method === 'chips' ? 'chips' : 'cash', reason = str(b.reason, 200);
+    if (!(amount > 0)) throw err('Amount is not a number.');
+    if (!reason) throw err('Write why the member card is not here.');
+    const due = prizeOf(e, s.entries, sum.payouts.rows);
+    if (amount !== due && !str(b.note, 200)) throw err(`The prize for this place is ${C.peso(due)}. Write why the amount is different (e.g. deal).`);
+    await env.DB.batch([
+      env.DB.prepare("UPDATE tourney_requests SET status='replaced' WHERE tourney_id=? AND entry_id=? AND status IN ('pending','approved')").bind(id, e.id),
+      env.DB.prepare('INSERT INTO tourney_requests(tourney_id,entry_id,kind,amount,method,reason,requested_by,requested_at,status) VALUES(?,?,?,?,?,?,?,?,?)').bind(id, e.id, 'pay', amount, method, reason + (b.note ? ' · ' + str(b.note, 120) : ''), str(user || 'staff', 60), now, 'pending'),
+      event(env, id, now, user, 'request', `Approval requested: pay ${e.nick || e.name} #${e.member_no} ${C.peso(amount)} ${method} without the member card · ${reason}`),
+    ]);
+    return reply({ ok: true });
+  }
+  if (act === 'decide') {
+    if (!isManager(role)) throw err('Only an admin or the master can approve.', 403);
+    const r = await env.DB.prepare('SELECT * FROM tourney_requests WHERE id=? AND tourney_id=?').bind(Number(b.request_id), id).first();
+    if (!r) throw err('Request not found.', 404);
+    if (r.status !== 'pending') throw err('This request is already ' + r.status + '.', 409);
+    if (r.requested_by === user && role !== 'master') throw err('Someone else must approve your own request.', 403);
+    const ok = !!b.approve, e = await env.DB.prepare('SELECT nick,name,member_no FROM tourney_entries WHERE id=?').bind(r.entry_id).first();
+    await env.DB.batch([
+      env.DB.prepare('UPDATE tourney_requests SET status=?,decided_by=?,decided_at=? WHERE id=? AND status=?').bind(ok ? 'approved' : 'rejected', str(user || '', 60), now, r.id, 'pending'),
+      event(env, id, now, user, 'request', `${ok ? 'Approved' : 'Rejected'}: pay ${e ? (e.nick || e.name) + ' #' + e.member_no : 'entry ' + r.entry_id} ${C.peso(r.amount)} ${r.method} without the member card (asked by ${r.requested_by})`),
+      auditStmt(env, now, user || 'staff', 'tournament.payapproval', `${ok ? 'Approved' : 'Rejected'} request #${r.id}: ${C.peso(r.amount)} ${r.method} to ${e ? e.member_no : r.entry_id} without card · ${r.reason}`),
+    ]);
+    return reply({ ok: true });
   }
   if (act === 'holdtable') {
     return reply(await mutate(env, id, now, user, async (s) => {
