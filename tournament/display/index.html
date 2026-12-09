@@ -36,7 +36,7 @@ html,body{margin:0;height:100%;background:radial-gradient(ellipse at top,#10294a
 .prow .note{font-size:2.6vh;color:var(--gold2);margin-left:.6vw}
 .pool{display:flex;justify-content:space-between;align-items:baseline;gap:1vw;border-top:2px solid var(--line);margin-top:1vh;padding-top:1vh}.pool span{color:var(--sub);font-size:2.4vh;letter-spacing:.1em;font-weight:600}.pool b{color:var(--gold);font-size:5.8vh;white-space:nowrap}
 .foot{text-align:center;color:var(--sub);font-size:2.4vh;letter-spacing:.14em;font-weight:600;min-height:3vh}
-.tb .s .nm{flex:1;min-width:0;display:flex;align-items:baseline;gap:.4em;white-space:nowrap}.tb .s .nn{min-width:0;overflow:hidden;text-overflow:ellipsis}.tb .s .nm small{flex:none;font-size:.62em;color:var(--gold2)}.tb .s .no{white-space:nowrap;padding-left:8px;font-size:.62em;opacity:.6;letter-spacing:.02em;align-self:center}.ticker.wl b{color:var(--gold)}.tb.wl{border-color:var(--gold2)}.tb.wl h3{color:var(--gold)}
+.tb .s .nm{flex:1;min-width:0;display:flex;flex-direction:column;white-space:nowrap}.tb .s .nn{overflow:hidden;text-overflow:ellipsis}.tb .s .tg{font-size:.58em;line-height:1.15;color:#5f7da3;overflow:hidden;text-overflow:ellipsis;margin-bottom:.25em}.tb .s .tg small{font-size:1em;color:var(--gold2)}.tb .s .tg small.x{color:#8fb8e8}.tb .s .no{white-space:nowrap;padding-left:8px;font-size:.62em;opacity:.6;letter-spacing:.02em;align-self:center}.ticker.wl b{color:var(--gold)}.tb.wl{border-color:var(--gold2)}.tb.wl h3{color:var(--gold)}
 .banner{position:fixed;left:0;right:0;top:40%;text-align:center;font-size:7vh;font-weight:700;background:rgba(194,55,47,.92);padding:1.4vh 0;letter-spacing:.06em}
 .ann{background:rgba(217,171,85,.18);border:1px solid var(--gold2);color:var(--gold);border-radius:1vh;padding:.6vh 1vw;font-size:3.2vh;font-weight:600;text-align:center}
 .ticker{color:var(--ink);font-size:2.6vh;letter-spacing:.04em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -58,7 +58,8 @@ html,body{margin:0;height:100%;background:radial-gradient(ellipse at top,#10294a
 // Seats board: 'Jonie (2nd Entry)' with the entry part smaller, member number on the right.
 function seatName(p) {
   const n = typeof p === 'string' ? p : p.n, m = n.match(/^(.*) \((\d+\w+ Entry)\)$/);
-  return `<span class="nm"><span class="nn">${esc(m ? m[1] : n)}</span>${m ? `<small>${esc(m[2])}</small>` : ''}</span>${p.no ? `<span class="no">${esc(p.no)}</span>` : ''}`;
+  const tags = [m ? `<small>${esc(m[2])}</small>` : '', p.x ? `<small class="x">${esc(p.x)}</small>` : ''].filter(Boolean).join(' · ');
+  return `<span class="nm"><span class="nn">${esc(m ? m[1] : n)}</span>${tags ? `<span class="tg">${tags}</span>` : ''}</span>${p.no ? `<span class="no">${esc(p.no)}</span>` : ''}`;
 }
 
 import * as C from '../core.js';

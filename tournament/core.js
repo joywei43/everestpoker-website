@@ -233,6 +233,23 @@ export function entryNumbers(entries) {
   }
   return out;
 }
+// Re-Buys / Re-Entries and Add-ons per player (all their entries in this tournament), a Double counting as 2 — like the
+// ticks on the paper sheet. Returns entry id → { rb, ao } for every entry of that player.
+export function extrasByEntry(tx, entries) {
+  const key = (e) => (e.member_id ? 'm' + e.member_id : e.member_no ? 'n' + e.member_no : 'g' + String(e.name || '').trim().toLowerCase());
+  const keyOf = new Map((entries || []).map((e) => [e.id, key(e)])), per = new Map();
+  for (const x of tx || []) {
+    if (x.voided || (x.kind !== 'rebuy' && x.kind !== 'addon')) continue;
+    const k = keyOf.get(x.entry_id) || 'e' + x.entry_id, o = per.get(k) || { rb: 0, ao: 0 }, n = /^Double\b/.test(x.note || '') ? 2 : 1;
+    if (x.kind === 'rebuy') o.rb += n; else o.ao += n;
+    per.set(k, o);
+  }
+  const out = new Map();
+  for (const [id, k] of keyOf) if (per.has(k)) out.set(id, per.get(k));
+  return out;
+}
+// 'Re-Buy ×2 · Add-on ×2' (empty when none).
+export const extrasText = (o, label = 'Re-Buy') => [o && o.rb ? `${label} ×${o.rb}` : '', o && o.ao ? `Add-on ×${o.ao}` : ''].filter(Boolean).join(' · ');
 export const entryTag = (n) => (n > 1 ? ` (${ordinal(n)} Entry)` : '');
 /* ---------------- Add-on: only at the break when late registration ends ---------------- */
 // The first break at or after the late-registration item (Late reg to Level 9 → Break 1 right after it).

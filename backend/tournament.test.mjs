@@ -400,6 +400,8 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
   const dtx = rv.tx.find((t) => t.kind === 'rebuy' && t.amount === 650); assert.equal(dtx.chips, 20000); assert.equal(dtx.contrib, 600); assert.equal(dtx.fee, 50); assert.equal(dtx.note, 'Double');
   assert.equal(rv.summary.pool, 900); assert.equal(rv.summary.fees, 100);
+  let pv3 = (await call(`/tournament/public?id=${rt}`)).body;
+  assert.ok(pv3.tables.flatMap((t) => t.seats).some((p) => p && p.x === 'Re-Buy ×3'), 'Re-Buy + Double Re-Buy = ×3');
   // Double Add-on at the add-on break: 600, 40K chips, counts as the one add-on.
   await call(`/tournament/${rt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${rt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(rv.config) }, maria);
   x = await rr({ action: 'addon', member_no: '2', double: true }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 600);
