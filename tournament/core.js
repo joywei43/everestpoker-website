@@ -222,6 +222,24 @@ export function regBlock(cfg, day, at, nowMs) {
   if (sc && nowMs > sc.regEnd) return `Registration was planned to close at ${manilaHM(sc.regEnd)} and the clock was never started. Start the clock or change the start time in Settings.`;
   return '';
 }
+/* ---------------- Add-on: only at the break when late registration ends ---------------- */
+// The first break at or after the late-registration item (Late reg to Level 9 → Break 1 right after it).
+// No late registration set → the first break.
+export function addonBreak(cfg) {
+  const L = cfg.levels || [], from = Number.isInteger(cfg.lateRegIdx) && cfg.lateRegIdx >= 0 ? cfg.lateRegIdx : 0;
+  for (let i = from; i < L.length; i++) if (L[i].type === 'break') return i;
+  return -1;
+}
+// '' when an add-on can be sold now, else why not.
+export function addonClosed(cfg, at) {
+  if (!cfg.addon.enabled) return 'Add-on is off for this tournament.';
+  const i = addonBreak(cfg);
+  if (i < 0) return 'Add-on needs a break after late registration in the structure.';
+  const where = `${itemLabel(cfg.levels, i)}${i > 0 ? ` (after ${itemLabel(cfg.levels, i - 1)})` : ''}`;
+  if (!at.started || at.idx < i) return `Add-on is only during ${where}.`;
+  if (at.idx > i) return `Add-on is over: it was during ${where}.`;
+  return '';
+}
 export function lateRegLeft(levels, cfg, at) {
   if (!regOpen(levels, cfg, at)) return 0;
   const L = cfg.lateRegIdx;
@@ -536,7 +554,7 @@ export function floorAlerts(d, at) {
   }
   if (at.started && it && it.type === 'break' && it.chipRace) out.push({ id: `cr:${at.idx}`, kind: 'chiprace', level: 'act', title: `Chip race now: ${it.chipRace}`, text: `Colour up / race off the ${it.chipRace} chips at every table during this break.` });
   else if (at.started && nx && nx.chipRace && at.remaining <= 5 * 60000) out.push({ id: `crs:${at.idx + 1}`, kind: 'chiprace', level: 'info', title: `Chip race at the next break: ${nx.chipRace}`, text: `Prepare the higher chips for the ${nx.chipRace} race.` });
-  if (at.started && it && it.type === 'break' && d.cfg.addon.enabled) out.push({ id: `addon:${at.idx}`, kind: 'addon', level: 'info', title: 'Add-on break', text: 'Players who want the add-on go to the Cage with their member card.' });
+  if (at.started && d.cfg.addon.enabled && at.idx === addonBreak(d.cfg)) out.push({ id: `addon:${at.idx}`, kind: 'addon', level: 'info', title: 'Add-on break', text: 'Add-on is open only during this break. Players who want it go to the Cage with their member card.' });
   if (regOpen(L, d.cfg, at) && at.started) {
     const left = lateRegLeft(L, d.cfg, at);
     if (left != null && left <= 5 * 60000) out.push({ id: `reg:${d.cfg.lateRegIdx}`, kind: 'reg', level: 'info', title: 'Late registration closes soon', text: `Registration closes in ${mmss(left)}. Announce the last call.` });
