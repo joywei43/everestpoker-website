@@ -438,8 +438,9 @@ export function cleanConfig(input) {
     buyin: money(c.buyin, d.buyin),
     // mode 'reentry': a busted player buys a new entry (new seat, fee every time). mode 'rebuy': the same entry comes back
     // (same seat if free). double: Double Re-Buy = 2 × amount + one fee, 2 × chips.
-    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double },
-    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double },
+    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double, doubleFee: r.doubleFee == null || r.doubleFee === '' ? int(r.fee ?? d.rebuy.fee) : int(r.doubleFee) },
+    // doubleFee: the registration fee taken once on a Double (Double Add-on 300 + 50 + 300 = ₱650 with no fee on a single add-on).
+    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double, doubleFee: a.doubleFee == null || a.doubleFee === '' ? int(a.fee ?? d.addon.fee) : int(a.doubleFee) },
     lateRegIdx, regClosed: !!c.regClosed,
     prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
@@ -680,6 +681,8 @@ function importSimple(sheets, cfg, out) {
       else if (k.startsWith('minimumplayers') || k.startsWith('minplayers')) { cfg.minPlayers = numOf(v) || 0; n++; }
       else if (k.startsWith('rebuytype') || k.startsWith('reentrytype') || k === 'rebuyorreentry') { cfg.rebuy.mode = /buy/i.test(String(v)) ? 'rebuy' : 'reentry'; cfg.rebuy.label = cfg.rebuy.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; n++; }
       else if (k.startsWith('doublerebuy')) { cfg.rebuy.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
+      else if (k.startsWith('doubleaddonfee')) { cfg.addon.doubleFee = numOf(v) || 0; n++; }
+      else if (k.startsWith('doublerebuyfee')) { cfg.rebuy.doubleFee = numOf(v) || 0; n++; }
       else if (k.startsWith('doubleaddon')) { cfg.addon.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
       else if (k.startsWith('itm')) { const nv = numOf(v); if (nv > 0 && nv < 1) v = Math.round(nv * 100) + '%'; const t = ITM_TEMPLATES.find((x) => norm(x.name) === norm(v) || norm(x.id) === norm(v) || (x.pct && new RegExp('^' + x.pct + '(%|\\b)').test(String(v).trim()))); if (!t) throw new Error(`ITM "${v}": use 7%, 8%, 10%, 12% or 15%.`); cfg.itm.template = t.id; n++; }
       else if (k.startsWith('balance')) { cfg.balance.threshold = numOf(v); n++; }

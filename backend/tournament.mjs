@@ -210,7 +210,7 @@ async function register(env, id, now, user, b) {
     const double = !!b.double;
     if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
     const base0 = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
-    const part = double ? { ...base0, contrib: base0.contrib * 2, stack: base0.stack * 2 } : base0;
+    const part = double ? { ...base0, contrib: base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
     const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
     const amount = part.contrib + part.fee + bountyPart; // list price
     let method = METHODS.includes(b.method) ? b.method : 'cash';
@@ -245,14 +245,18 @@ async function register(env, id, now, user, b) {
       newEntry = true;
     } else if (action === 'rebuy') {
       if (!cfg.rebuy.enabled) throw err(cfg.rebuy.label + ' is off for this tournament.');
-      if (sum.regBlock) throw err(sum.regBlock);
-      if (!sum.regOpen) throw err('Registration is closed: no more ' + cfg.rebuy.label.toLowerCase() + 's.');
+      // Late (supervisor): a re-buy written on the paper sheet but not entered in time; recorded on the player's seat.
+      if ((sum.regBlock || !sum.regOpen) && lateBy && sum.at.started) late = true;
+      else {
+        if (sum.regBlock) throw err(sum.regBlock);
+        if (!sum.regOpen) throw err('Registration is closed: no more ' + cfg.rebuy.label.toLowerCase() + 's.');
+      }
       if (!mine.length) throw err(`${who} has no buy-in yet. Use Buy-in.`);
       if (waitE) throw err(`${who} is on the waiting list (#${queue.indexOf(waitE) + 1}) and has not played yet.`, 409);
       const used = s.tx.filter((x) => !x.voided && x.kind === 'rebuy' && mine.some((e) => e.id === x.entry_id)).length;
       if (cfg.rebuy.max && used >= cfg.rebuy.max) throw err(`${who} already used ${used} of ${cfg.rebuy.max} ${cfg.rebuy.label.toLowerCase()}s.`);
       if (activeE) {
-        if (!cfg.rebuy.whileActive) throw err(`${who} is still playing (${activeE.tbl} seat ${activeE.seat}). ${cfg.rebuy.label} is only after busting.`, 409);
+        if (!cfg.rebuy.whileActive && !late) throw err(`${who} is still playing (${activeE.tbl} seat ${activeE.seat}). ${cfg.rebuy.label} is only after busting.`, 409);
         entryId = activeE.id;
       } else if (cfg.rebuy.mode === 'rebuy') {
         // Re-Buy: the busted entry comes back (no new entry): same seat if it is still free.
