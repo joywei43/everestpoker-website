@@ -460,9 +460,9 @@ function tablesView() {
     <h2 style="margin-top:22px">All tables</h2>
     <div class="tables">${open.map((t) => { const src = mt && mt.balance && mt.from === t.name, dst = mt && mt.to === t.name;
       return `<div class="tbl ${src ? 'src' : ''} ${dst ? 'dst' : ''}"><h3 data-drop-t="${esc(t.name)}">${esc(t.name)} <span class="sub" style="font-family:'IBM Plex Sans';font-size:13px">${map.get(t.name).size} / ${t.seats}</span></h3><div class="seats">${Array.from({ length: t.seats }, (_, i) => seat(t, i + 1)).join('')}</div></div>`; }).join('')}</div>
-    <h2 style="margin-top:22px">Out</h2><div class="card" style="padding:0;max-height:360px;overflow:auto"><table><tr><th>Place</th><th>Player</th><th>Seat</th><th>Level</th><th>Time</th><th></th></tr>
-      ${busted.map((e, i) => `<tr><td>${e.place ? placeText(e) : '<span class="sub">during reg</span>'}</td><td>${esc(nick(e))} <span class="sub">${esc(e.member_no)}</span></td><td class="sub">${esc(e.tbl)} #${e.seat}</td><td class="sub">${esc(e.busted_level)}</td><td class="sub num">${e.busted_at ? tm(e.busted_at) : ''}</td>
-        <td class="r">${i < 6 && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo (back in)</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="6" class="sub">Nobody is out yet.</td></tr>'}</table></div>
+    <h2 style="margin-top:22px">Out</h2><div class="card" style="padding:0;max-height:360px;overflow:auto"><table><tr><th>Place</th><th>Player</th><th>Level</th><th>Time</th><th></th></tr>
+      ${busted.map((e, i) => `<tr><td>${e.place ? placeText(e) : '<span class="sub">during reg</span>'}</td><td>${esc(nick(e))} <span class="sub">${esc(e.member_no)}</span></td><td class="sub">${esc(e.busted_level)}</td><td class="sub num">${e.busted_at ? tm(e.busted_at) : ''}</td>
+        <td class="r">${i < 6 && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo (back in)</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="5" class="sub">Nobody is out yet.</td></tr>'}</table></div>
     ${tileSheet()}`;
 }
 // Floor alerts that are not table moves (chip race, add-on break, late reg, bubble, ITM).
@@ -529,7 +529,7 @@ function playersView() {
     <input id="pq" placeholder="Search name / number" value="${esc(S.q)}" style="max-width:260px"><span class="sub" style="margin-left:auto">${list.length} shown</span></div>
     <div class="card" style="padding:0"><table><tr><th>Player</th><th>Member</th><th>Status</th><th>Seat</th><th class="r">${esc(plural(d.config.rebuy.label))}</th><th class="r">Add-ons</th><th>Place</th><th class="r">Prize</th><th></th></tr>
     ${list.map((e) => `<tr><td><b>${esc(nick(e))}</b><div class="sub">${esc(e.name)}</div></td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.member_no)}</a>` : '<span class="sub">guest</span>'} <span class="sub">${esc(e.nationality)}</span></td>
-      <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : e.status === 'waiting' ? `<span class="pill setup">Waiting #${waitNo(e)}</span>` : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${e.status === 'waiting' ? '<span class="sub">—</span>' : `${esc(e.tbl)} #${e.seat}`}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
+      <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : e.status === 'waiting' ? `<span class="pill setup">Waiting #${waitNo(e)}</span>` : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${e.status === 'active' ? `${esc(e.tbl)} #${e.seat}` : '<span class="sub">—</span>'}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
       <td>${e.place ? `<b>${placeText(e)}</b>` : ''}</td><td class="r num">${e.paid_at ? `<span class="pill run">Paid ${C.peso(e.prize)}</span>` : e.due ? C.peso(e.due) : ''}</td>
       <td class="r">${e.status === 'busted' && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo out</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="sub">Nobody here.</td></tr>'}</table></div>`;
 }
