@@ -320,7 +320,8 @@ function waitBox() {
 function adviceBox() {
   const d = S.data;
   if (S.plan) return planBox();
-  const a = (d.advice || [])[0];
+  // Combining tables is up to the Floor (move players by hand), so only balance / close advice shows here.
+  const a = (d.advice || []).filter((x) => (x.kind !== 'break' && x.kind !== 'final') || (d.config.balance && d.config.balance.combinePrompts))[0];
   if (!a || d.tourney.status === 'finished') return '';
   if (a.kind === 'close') return `<div class="advice"><b class="t">${esc(a.table)} is empty.</b> <button class="gold" data-act="close-table" data-t="${esc(a.table)}">Close ${esc(a.table)}</button></div>`;
   if (a.kind === 'final') return `<div class="advice"><b class="t">Final table:</b> ${a.players} players left. Everyone draws a new seat at <b>${esc(a.table)}</b>. <button class="gold" data-act="plan" data-k="final" data-t="${esc(a.table)}">Draw final table seats</button></div>`;
