@@ -351,14 +351,15 @@ function cageView() {
       <div style="flex:1;min-width:240px;position:relative"><input id="mq" placeholder="Member number or name" autocomplete="off" value="${esc(S.q)}"><div class="sugg" id="msugg">${S.search.map((x, i) => `<button data-act="pick" data-i="${i}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.nationality || '')}</span></button>`).join('')}</div></div></div>
     ${S.selErr ? `<div class="note bad">${esc(S.selErr)}</div>` : ''}
     ${m ? `<div class="mcard" style="margin-top:12px">${m.member_no ? `<div class="photo" id="mphoto">${esc((m.nickname || m.name || '?').slice(0, 2).toUpperCase())}</div>` : ''}<div style="flex:1">
-      <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : '· guest'} ${m.nationality ? '· ' + esc(m.nationality) : ''} ${m.card_uid ? '<span class="pill run">card ✓</span>' : m.member_no ? '<span class="pill setup">typed, no card</span>' : ''}</div>
+      <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : `· guest${m.entry_id ? ' <b>G-' + m.entry_id + '</b>' : ''}`} ${m.nationality ? '· ' + esc(m.nationality) : ''} ${m.card_uid ? '<span class="pill run">card ✓</span>' : m.member_no ? '<span class="pill setup">typed, no card</span>' : ''}</div>
       <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : waitE ? ` · <b style="color:var(--gold)">waiting list #${waitNo(waitE)}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo ? `<div class="row" style="margin-top:6px">${S.promo === 'special' ? `<input id="pprice" type="number" placeholder="Price ₱" value="${esc(S.pprice)}" style="width:120px">` : ''}<input id="preason" placeholder="Reason (printed on the receipt)" value="${esc(S.preason)}" style="flex:1;min-width:160px"><select id="pappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option ${S.pappr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>` : ''}` : ''}
       <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}</div>
     </div></div>` : ''}
-    <div class="row" style="margin-top:12px"><input id="guest" placeholder="Guest name (no member card)" value="${esc(S.guest)}" style="max-width:300px"><button data-act="guest">Use guest</button></div>
+    <div class="row" style="margin-top:12px"><input id="guest" placeholder="New guest: name (no member card)" value="${esc(S.guest)}" style="max-width:300px"><button data-act="guest">Use guest</button></div>
+    ${guestChips()}
     ${bountyBox()}
     <h2 style="margin-top:22px">Prizes to pay</h2>
     <div class="card" style="padding:0"><table><tr><th>Place</th><th>Player</th><th class="r">Prize</th><th></th></tr>
@@ -396,6 +397,20 @@ function bountyBox() {
       <td class="r"><button data-act="payfor" data-k="bounty" data-id="${w.entry.id}" ${readOnly() ? 'disabled' : ''}>Pay…</button></td></tr>${S.payFor === w.entry.id && S.payKind === 'bounty' ? `<tr><td colspan="4">${payForm(w.entry, w.amount)}</td></tr>` : ''}`).join('') || '<tr><td colspan="4" class="sub">No bounty to pay right now.</td></tr>'}</table></div>`;
 }
 const placeText = (e) => e.place_to && e.place_to !== e.place ? `${C.ordinal(e.place)}–${C.ordinal(e.place_to)}` : C.ordinal(e.place);
+// Guests already in this tournament, one tap each (no typing for a re-entry / add-on). Out first, newest out on top.
+// The guest code (G-12) is printed on their seat card and receipt, so the Cage matches the slip to the button.
+const gcode = (e) => 'G-' + e.id;
+function guestChips() {
+  // One button per guest: their latest entry (a re-entry starts a new one).
+  const last = new Map();
+  for (const e of S.data.entries) if (!e.member_no && e.status !== 'void') { const k = e.name.trim().toLowerCase(); if (!last.has(k) || last.get(k).id < e.id) last.set(k, e); }
+  const G = [...last.values()];
+  if (!G.length) return '';
+  const rank = { busted: 0, waiting: 1, active: 2 };
+  G.sort((a, b) => (rank[a.status] ?? 3) - (rank[b.status] ?? 3) || (b.busted_at || 0) - (a.busted_at || 0) || a.id - b.id);
+  return `<div style="margin-top:10px"><div class="sub" style="margin-bottom:6px">Guests in this tournament — tap one for ${esc(S.data.config.rebuy.label)} / Add-on:</div><div class="row" style="gap:6px">${G.map((e) => `<button data-act="guest-pick" data-id="${e.id}" class="${S.sel && S.sel.entry_id === e.id ? 'gold' : e.status === 'busted' ? 'pri' : ''}" style="text-align:left;line-height:1.25"><b>${esc(e.name)}</b> <span class="sub">${gcode(e)}</span><div class="sub" style="font-size:12px">${e.status === 'busted' ? `Out${e.busted_level ? ' · ' + esc(e.busted_level) : ''}` : e.status === 'waiting' ? 'Waiting list' : `${esc(e.tbl)} seat ${e.seat}`}${e.rebuys ? ` · R${e.rebuys}` : ''}</div></button>`).join('')}</div></div>`;
+}
+
 // Paying a prize: the winner taps their own member card first (a guest: a supervisor checks the ID).
 function payForm(e, bountyAmount) {
   const isB = bountyAmount != null;
@@ -1112,6 +1127,7 @@ const H = {
   'pp-save'() { paperSave(); },
   mlpick(b) { const m = S.search[Number(b.dataset.i)]; S.search = []; S.q = ''; S.member = null; location.hash = '#/member/' + encodeURIComponent(m.member_no); },
   'sel-clear'() { S.sel = null; S.selErr = ''; render(); },
+  'guest-pick'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return; S.sel = { member_no: '', name: e.name, nickname: e.nick || e.name, guest: true, entry_id: e.id }; S.guest = ''; S.selErr = ''; render(); },
   guest() { const n = S.guest.trim(); if (!n) { toast('Type the guest name.', true); return; } const e = S.data.entries.find((x) => !x.member_no && x.name.toLowerCase() === n.toLowerCase() && x.status !== 'void'); S.sel = { member_no: '', name: n, nickname: n, guest: true, entry_id: e ? e.id : null }; S.selErr = ''; render(); },
   method(b) { S.method = b.dataset.k; render(); },
   promo(b) { S.promo = b.dataset.k; render(); },
@@ -1222,7 +1238,7 @@ const line = (l, r, b) => `<div class="pl${b ? ' b' : ''}"><span>${l}</span><spa
 const head = () => `<div class="ph">EVEREST POKER ROOM</div><div class="pc">${esc(S.data.tourney.name)}</div>`;
 function receiptSlip(x, e, copy) {
   const cfg = S.data.config, paidIn = { cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)', free: 'Free' }[x.method] || x.method;
-  const who = e ? `${esc(e.name)}${e.member_no ? ' · #' + esc(e.member_no) : ' (guest)'}` : '';
+  const who = e ? `${esc(e.name)}${e.member_no ? ' · #' + esc(e.member_no) : e.id ? ` (guest ${gcode(e)})` : ' (guest)'}` : '';
   if (x.kind === 'bounty') {
     return `<div class="slip">${head()}<div class="pt">BOUNTY RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
       <div class="pw">${who}</div><div class="pf">Knocked out: ${esc(x.note)}</div>${line('Paid in', paidIn)}${line('Identity', x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '')}
@@ -1248,7 +1264,7 @@ function seatSlip(e, x) {
   if (e.status === 'waiting') return `<div class="slip">${head()}<div class="pt">WAITING LIST</div><div class="seatrow"><div class="ps">#${waitNo(e)}</div></div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">All seats are taken. Please wait near the tables — the Floor will call you to the next free seat.</div><div class="pf">${when(Math.floor(now() / 1000))}</div></div>`;
   return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="seatrow"><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT<br>${e.seat}</div></div>
-    <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
+    <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : e.id ? 'Guest ' + gcode(e) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
     <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(Math.floor(now() / 1000))}</div></div>`;
 }
 function printSlips(html) {
