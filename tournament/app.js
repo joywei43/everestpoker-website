@@ -340,7 +340,10 @@ function cageView() {
   const pay = d.entries.filter((e) => e.place && !e.paid_at && (e.due > 0 || e.due_note) && e.status !== 'void').sort((a, b) => a.place - b.place);
   let mine = [], activeE = null, waitE = null, rebuysUsed = 0;
   if (m) { mine = d.entries.filter((e) => e.status !== 'void' && (m.member_no ? e.member_no === m.member_no : e.id === m.entry_id)); activeE = mine.find((e) => e.status === 'active'); waitE = mine.find((e) => e.status === 'waiting'); rebuysUsed = mine.reduce((a, e) => a + e.rebuys, 0); }
-  const can = { buyin: m && !mine.length && reg.open, rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && !waitE && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && !C.addonClosed(cfg, at) && activeE && activeE.addons < cfg.addon.max };
+  // Late entry (supervisor): after registration / the add-on break closed, for a player who was already sitting in.
+  const addShut = C.addonClosed(cfg, at), lateOk = at.started && d.tourney.status === 'running' && (!reg.open || (cfg.addon.enabled && addShut && at.idx >= C.addonBreak(cfg)));
+  const late = lateOk && S.lateBy;
+  const can = { buyin: m && !mine.length && (reg.open || late), rebuy: m && cfg.rebuy.enabled && reg.open && mine.length && !waitE && (!activeE || cfg.rebuy.whileActive) && (!cfg.rebuy.max || rebuysUsed < cfg.rebuy.max), addon: m && (!addShut || (late && cfg.addon.enabled && at.idx >= C.addonBreak(cfg))) && activeE && activeE.addons < cfg.addon.max };
   const promo = S.method === 'ticket' ? '' : S.promo;
   const bPart = (p) => (p === cfg.addon ? 0 : bty);
   const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
@@ -349,6 +352,7 @@ function cageView() {
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? (C.addonClosed(cfg, at) ? ` · <span class="sub">${esc(C.addonClosed(cfg, at))}</span>` : ' · <b>Add-on open now</b>') : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
     ${S.ticket ? ticketBox() : ''}
+    ${lateOk ? `<div class="row" style="margin:6px 0 10px"><span class="sub">Player already sitting in but not entered in time?</span><select id="lateby" style="width:auto"><option value="">Late entry approved by…</option>${(d.approvers || []).map((a) => `<option ${S.lateBy === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select>${S.lateBy ? `<span class="pill itm">Late entry on · ${esc(S.lateBy)}</span>` : ''}</div>` : ''}
     ${reg.open && seatsLeft() === 0 ? `<div class="note warn">All seats are taken${waitList().length ? ` · ${waitList().length} on the waiting list` : ''}. A new buy-in goes on the waiting list and is seated when a player busts or a table is opened.</div>` : ''}
     <div class="tap"><div style="flex:1;min-width:240px"><b>Tap the member card</b> on the reader, or type a member number / name.<div class="sub">Guests without a card: use the guest box below.</div></div>
       <div style="flex:1;min-width:240px;position:relative"><input id="mq" placeholder="Member number or name" autocomplete="off" value="${esc(S.q)}"><div class="sugg" id="msugg">${S.search.map((x, i) => `<button data-act="pick" data-i="${i}"><b>#${esc(x.member_no)}</b> ${esc(x.nickname || x.name)} <span class="sub">${esc(x.nationality || '')}</span></button>`).join('')}</div></div></div>
@@ -988,6 +992,7 @@ document.addEventListener('input', (e) => {
   if (el.id === 'mlq') { S.q = el.value; memberSearch(el.value, (l) => { S.search = l; drawSugg('mlsugg', 'mlpick'); }); return; }
   if (el.id === 'pq') { S.q = el.value; const pos = el.selectionStart; render(); const n = $('pq'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } return; }
   if (el.id === 'guest') { S.guest = el.value; return; }
+  if (el.id === 'lateby') { S.lateBy = el.value; render(); return; }
   if (el.id === 'pprice') { S.pprice = el.value; return; }
   if (el.id === 'preason') { S.preason = el.value; return; }
   if (el.id === 'payamt') { S.payAmt = el.value; return; }
@@ -1150,7 +1155,7 @@ const H = {
   async register(b) {
     const m = S.sel; if (!m) return;
     const promo = S.method === 'ticket' ? '' : S.promo;
-    const r = await act('register', { action: b.dataset.k, double: b.dataset.double === '1' || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
+    const r = await act('register', { action: b.dataset.k, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo ? S.preason : undefined, approved_by: promo ? S.pappr : undefined });
     if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }

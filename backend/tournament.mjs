@@ -188,6 +188,10 @@ async function register(env, id, now, user, b) {
     const card = await env.DB.prepare('SELECT member_id,active FROM member_cards WHERE uid=?').bind(cardUid).first();
     if (!card || !card.active || !member || card.member_id !== member.id) throw err('The tapped card does not belong to this member.', 403);
   }
+  // Late entry: a supervisor lets a buy-in / add-on through after registration or the add-on break closed
+  // (a player who was already sitting in but was not entered in time). Logged and audited.
+  const lateBy = b.late_approved_by ? okApprover(await approversOf(env), b.late_approved_by) : '';
+  if (b.late_approved_by && !lateBy) throw err('Choose the supervisor who approved the late entry.', 403);
   const promo = ['feewaived', 'special'].includes(b.promo) ? b.promo : '';
   const reason = str(b.reason, 120), approvedBy = promo ? okApprover(await approversOf(env), b.approved_by) : '';
   if (promo) {
@@ -227,9 +231,15 @@ async function register(env, id, now, user, b) {
     const stmts = [];
     let entryId = null, seat = null, newEntry = false, waitPos = 0, revive = null;
 
+    let late = false;
     if (action === 'buyin') {
-      if (sum.regBlock) throw err(sum.regBlock);
-      if (!sum.regOpen) throw err('Registration is closed.');
+      if ((sum.regBlock || !sum.regOpen) && lateBy && sum.at.started) {
+        if (s.entries.some((e) => e.place)) throw err('Finishing places are already given: a late entry would change them.');
+        late = true;
+      } else {
+        if (sum.regBlock) throw err(sum.regBlock);
+        if (!sum.regOpen) throw err('Registration is closed.');
+      }
       if (waitE) throw err(`${who} is already on the waiting list (#${queue.indexOf(waitE) + 1}).`, 409);
       if (mine.length) throw err(`${who} already has an entry${activeE ? ` (${activeE.tbl} seat ${activeE.seat})` : ''}. Use ${cfg.rebuy.label}.`, 409);
       newEntry = true;
@@ -253,7 +263,8 @@ async function register(env, id, now, user, b) {
       } else newEntry = true;
     } else {
       const shut = C.addonClosed(cfg, sum.at);
-      if (shut) throw err(shut, 409);
+      if (shut && lateBy && cfg.addon.enabled && sum.at.started && sum.at.idx >= C.addonBreak(cfg)) late = true;
+      else if (shut) throw err(shut, 409);
       if (!activeE) throw err(waitE ? `${who} is on the waiting list: add-on after they are seated.` : `${who} is not playing right now.`);
       const used = s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === activeE.id).length;
       if (used >= cfg.addon.max) throw err(`${who} already took ${used} add-on${used > 1 ? 's' : ''}.`);
@@ -281,7 +292,8 @@ async function register(env, id, now, user, b) {
     }
     const label = (double ? 'Double ' : '') + (action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action]);
     const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
-    const special = promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '';
+    const lateTxt = late ? ` · LATE (approved by ${lateBy})` : '';
+    const special = lateTxt + (promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '');
     const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
       summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${method === 'ticket' ? ` · paid with a ticket worth ${C.peso(ticketValue)}` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
     const cid = c ? c.cid : '';
@@ -292,6 +304,7 @@ async function register(env, id, now, user, b) {
     if ((newEntry || revive) && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
     else if (newEntry || revive) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
+    if (late) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.late', `${s.t.name}: ${who} ${label} after the deadline · approved by ${lateBy}`, member ? member.id : null));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
     return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, seat, waiting: waitPos, entry_id: entryId } };
