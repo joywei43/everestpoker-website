@@ -242,7 +242,8 @@ async function register(env, id, now, user, b) {
         entryId = activeE.id;
       } else newEntry = true;
     } else {
-      if (!cfg.addon.enabled) throw err('Add-on is off for this tournament.');
+      const shut = C.addonClosed(cfg, sum.at);
+      if (shut) throw err(shut, 409);
       if (!activeE) throw err(waitE ? `${who} is on the waiting list: add-on after they are seated.` : `${who} is not playing right now.`);
       const used = s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === activeE.id).length;
       if (used >= cfg.addon.max) throw err(`${who} already took ${used} add-on${used > 1 ? 's' : ''}.`);
