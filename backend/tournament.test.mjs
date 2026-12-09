@@ -57,7 +57,14 @@ const e3 = v.entries.find((e) => e.member_no === 'EV-000003');
 r = await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [e3.id] }, maria); assert.equal(r.body.placed, false);
 r = await reg('3', 'rebuy', 'chips'); assert.equal(r.status, 200); assert.equal(r.body.label, 'Rebuy');
 assert.deepEqual(cageEntries().pop().legs, [{ a: 'chip', m: 'chips', v: 1000 }], 'paid in chips goes to the chip float');
-r = await reg('4', 'addon'); assert.equal(r.status, 200); assert.equal((await reg('4', 'addon')).status, 400, 'one add-on only');
+// Add-on only during the break when late registration ends (late reg to item 1 → the first break after it).
+assert.match((await reg('4', 'addon')).body.error, /Add-on is only during Break/);
+const abi = C.addonBreak(cfg); assert.ok(abi > 1);
+await call(`/tournament/${id}/clock`, 'POST', { action: 'goto', arg: abi }, maria);
+r = await reg('4', 'addon'); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal((await reg('4', 'addon')).status, 400, 'one add-on only');
+await call(`/tournament/${id}/clock`, 'POST', { action: 'goto', arg: abi + 1 }, maria);
+assert.match((await reg('5', 'addon')).body.error, /Add-on is over/);
+await call(`/tournament/${id}/clock`, 'POST', { action: 'goto', arg: 0 }, maria);
 v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
 assert.equal(v.summary.entries, 11, 'buy-ins + rebuys'); assert.equal(v.summary.addons, 1); assert.equal(v.summary.chips, 11 * 20000 + 10000);
 
@@ -181,7 +188,9 @@ assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament discounts', v: -400 
 r = await preg({ action: 'buyin', member_no: '3', method: 'ticket' }); assert.equal(r.status, 200);
 assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament tickets (comp)', v: -900 });
 assert.equal((await preg({ action: 'buyin', member_no: '4', method: 'ticket', promo: 'feewaived', reason: 'x', approved_by: 'Joy' })).status, 400);
-await preg({ action: 'buyin', member_no: '4' }); await preg({ action: 'addon', member_no: '4' });
+await preg({ action: 'buyin', member_no: '4' });
+await call(`/tournament/${pt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${pt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(C.defaultConfig()) }, maria);
+assert.equal((await preg({ action: 'addon', member_no: '4' })).status, 200);
 v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body;
 assert.equal(v.summary.contributions, 4 * 900 + 500, 'prize pool stays full with promos and tickets'); assert.equal(v.summary.fees, 100);
 const e4 = v.entries.find((e) => e.member_no === 'EV-000004');

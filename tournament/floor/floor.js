@@ -158,7 +158,7 @@ function tablesView(act, live) {
 }
 function outView() {
   const out = S.data.entries.filter((e) => e.status === 'busted').sort((a, b) => (b.busted_at || 0) - (a.busted_at || 0));
-  return out.map((e, i) => `<div class="out"><div style="flex:1"><b>${esc(nick(e))}</b> <span class="sub">${e.place ? (e.place_to && e.place_to !== e.place ? C.ordinal(e.place) + '–' + C.ordinal(e.place_to) : C.ordinal(e.place)) : 'during reg'} · ${esc(e.tbl)}#${e.seat} · ${esc(e.busted_level)}</span></div>${i < 5 && !e.paid_at ? `<button class="btn" data-act="unbust" data-id="${e.id}">Undo</button>` : ''}</div>`).join('') || '<div class="sub" style="padding:20px;text-align:center">Nobody is out yet.</div>';
+  return out.map((e, i) => `<div class="out"><div style="flex:1"><b>${esc(nick(e))}</b> <span class="sub">${e.place ? (e.place_to && e.place_to !== e.place ? C.ordinal(e.place) + '–' + C.ordinal(e.place_to) : C.ordinal(e.place)) : 'during reg'} · ${esc(e.busted_level)}</span></div>${i < 5 && !e.paid_at ? `<button class="btn" data-act="unbust" data-id="${e.id}">Undo</button>` : ''}</div>`).join('') || '<div class="sub" style="padding:20px;text-align:center">Nobody is out yet.</div>';
 }
 function playersView() {
   const q = S.q.trim().toLowerCase();
