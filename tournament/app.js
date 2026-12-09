@@ -344,7 +344,7 @@ function cageView() {
   const promo = S.method === 'ticket' ? '' : S.promo;
   const bPart = (p) => (p === cfg.addon ? 0 : bty);
   const priceText = (p) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
-  const btn = (k, label, p, cls) => `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`;
+  const btn = (k, label, p, cls, dbl) => { if (dbl) p = { ...p, contrib: p.contrib * 2, stack: p.stack * 2 }; return `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${dbl ? 'data-double="1"' : ''} ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${dbl ? 'Double ' : ''}${label}<br><small>${priceText(p)} · ${C.fmt(p.stack)} chips</small></button>`; };
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? (C.addonClosed(cfg, at) ? ` · <span class="sub">${esc(C.addonClosed(cfg, at))}</span>` : ' · <b>Add-on open now</b>') : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
@@ -359,7 +359,7 @@ function cageView() {
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket (comp)' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo ? `<div class="row" style="margin-top:6px">${S.promo === 'special' ? `<input id="pprice" type="number" placeholder="Price ₱" value="${esc(S.pprice)}" style="width:120px">` : ''}<input id="preason" placeholder="Reason (printed on the receipt)" value="${esc(S.preason)}" style="flex:1;min-width:160px"><select id="pappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option ${S.pappr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>` : ''}` : ''}
-      <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}</div>
+      <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.rebuy.enabled && cfg.rebuy.double ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri', true) : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}${cfg.addon.enabled && cfg.addon.double ? btn('addon', 'Add-on', cfg.addon, 'gold', true) : ''}</div>
     </div></div>` : ''}
     <div class="row" style="margin-top:12px"><input id="guest" placeholder="New guest: name (no member card)" value="${esc(S.guest)}" style="max-width:300px"><button data-act="guest">Use guest</button></div>
     ${guestChips()}
@@ -371,7 +371,7 @@ function cageView() {
   </div><div>
     ${stats()}
     <h2 style="margin-top:18px">Money records</h2><div class="card" style="padding:0;max-height:620px;overflow:auto"><table><tr><th>Time</th><th>What</th><th>Player</th><th class="r">₱</th><th></th></tr>
-      ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}</span>` : ''}${x.kind === 'payout' || x.kind === 'bounty' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' || x.kind === 'bounty' ? '−' : ''}${C.fmt(x.amount)}</td>
+      ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${isDouble(x) ? 'Double ' : ''}${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}</span>` : ''}${x.kind === 'payout' || x.kind === 'bounty' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' || x.kind === 'bounty' ? '−' : ''}${C.fmt(x.amount)}</td>
         <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="Print the receipt again">🧾</button>${x.kind !== 'payout' && e && (e.status === 'active' || e.status === 'waiting') ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Print the seat card again">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
   </div></div>`;
 }
@@ -609,11 +609,14 @@ function settingsView() {
     <div class="f3"><div><label>Day</label><input type="date" data-d="day" value="${esc(D.day)}"></div><div><label>Start time (Manila)</label><input type="time" data-d="config.startTime" value="${esc(c.startTime || '')}"></div><div><label>Series</label><select data-d="series_id"><option value="">— none —</option>${seriesOpts}</select></div></div>
     <div class="f2"><div><label>Minimum players to start (0 = no minimum)</label>${num('config.minPlayers', c.minPlayers || 0)}</div><div class="sub" style="padding-top:26px">Players can buy in before the start. The tournament starts only when someone presses <b>Start</b> on the Clock — with fewer players a supervisor must approve, or the tournament is cancelled and every buy-in refunded (Cancel / Delete).</div></div>
     <h2 style="margin-top:18px">Buy-in</h2><div class="sub" style="margin-top:-4px">The Buy-in / ${esc(c.rebuy.label || 'Re-Entry')} / Add-on amount goes to the prize pool; the Registration Fee is house income.</div><div class="f3"><div><label>Buy-in ₱</label>${num('config.buyin.contrib', c.buyin.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.buyin.fee', c.buyin.fee)}</div><div><label>Chips</label>${num('config.buyin.stack', c.buyin.stack)}</div></div>
-    <h2 style="margin-top:18px">Re-Entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
+    <h2 style="margin-top:18px">Re-Buy / Re-Entry</h2>${chk('config.rebuy.enabled', c.rebuy.enabled, 'Allowed')}
+    <div class="f2"><div><label>Type</label><select data-d="config.rebuy.mode"><option value="rebuy" ${c.rebuy.mode === 'rebuy' ? 'selected' : ''}>Re-Buy — the same entry comes back (same seat if free)</option><option value="reentry" ${c.rebuy.mode !== 'rebuy' ? 'selected' : ''}>Re-Entry — a new entry (2nd Entry …), new seat</option></select></div>
+      <div>${chk('config.rebuy.double', c.rebuy.double, `Double ${esc(c.rebuy.label || 'Re-Buy')} allowed (2 × amount + one fee, 2 × chips)`)}</div></div>
     <div class="f4"><div><label>Called</label><input data-d="config.rebuy.label" value="${esc(c.rebuy.label)}"></div><div><label>${esc(c.rebuy.label || 'Re-Entry')} ₱</label>${num('config.rebuy.contrib', c.rebuy.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.rebuy.fee', c.rebuy.fee)}</div><div><label>Chips</label>${num('config.rebuy.stack', c.rebuy.stack)}</div></div>
     <div class="f2"><div><label>Max per player (0 = no limit)</label>${num('config.rebuy.max', c.rebuy.max)}</div><div>${chk('config.rebuy.whileActive', c.rebuy.whileActive, 'Also while still playing (top-up)')}${chk('config.rebuy.sameSeat', c.rebuy.sameSeat, 'After busting, keep the same seat if free')}</div></div>
     <h2 style="margin-top:18px">Add-on</h2>${chk('config.addon.enabled', c.addon.enabled, 'Add-on allowed')}<div class="sub">${(() => { const i = C.addonBreak(c); return i < 0 ? 'No break after late registration: add a break, the add-on is sold only then.' : `Sold only during <b>${esc(C.itemLabel(c.levels, i))}</b>${i > 0 ? ` (after ${esc(C.itemLabel(c.levels, i - 1))})` : ''} — the break when late registration ends.`; })()}</div>
     <div class="f4"><div><label>Add-on ₱</label>${num('config.addon.contrib', c.addon.contrib)}</div><div><label>Registration Fee ₱</label>${num('config.addon.fee', c.addon.fee)}</div><div><label>Chips</label>${num('config.addon.stack', c.addon.stack)}</div><div><label>Max per entry</label>${num('config.addon.max', c.addon.max)}</div></div>
+    ${chk('config.addon.double', c.addon.double, 'Double Add-on allowed (2 × amount + one fee, 2 × chips; counts as one add-on)')}
     <h2 style="margin-top:18px">Bounty</h2><div class="f2"><div><label>Bounty per entry ₱ (0 = no bounty)</label>${num('config.bounty.amount', (c.bounty || {}).amount || 0)}</div><div class="sub" style="padding-top:30px">Paid with every buy-in / rebuy, kept out of the prize pool. The player who knocks someone out collects it at the Cage with their card.</div></div>
     <h2 style="margin-top:18px">Late registration</h2><select data-d="config.lateRegIdx" data-num="1"><option value="-1" ${c.lateRegIdx === -1 ? 'selected' : ''}>No late registration (closes when the clock starts)</option>${L.map((l, i) => `<option value="${i}" ${c.lateRegIdx === i ? 'selected' : ''}>Until the end of ${esc(C.itemLabel(L, i))}${l.type === 'break' ? '' : ' · ' + esc(C.blindsText(l))}</option>`).join('')}</select>
     ${(() => { const sc = C.schedule(c, D.day); return sc ? `<div class="note">Planned: starts <b>${C.manilaHM(sc.start)}</b> · late registration closes at about <b>${C.manilaHM(sc.regEnd)}</b>. Before the clock starts, the Cage can only sell on ${esc(D.day)} and until that time.</div>` : `<div class="note warn">No start time: the Cage can sell all day on ${esc(D.day)}. Set the start time so registration stops after the planned late registration.</div>`; })()}
@@ -700,7 +703,7 @@ function rosterHtml() {
       — ${cnt(p.buyins, 'buy-in')}${p.rebuys ? ' + ' + cnt(p.rebuys, lbl) : ''}${p.addons ? ' + ' + cnt(p.addons, 'add-on') : ''} · paid ${C.peso(p.spent)}${p.place ? ` · <b>${p.place_to && p.place_to !== p.place ? C.ordinal(p.place) + '–' + C.ordinal(p.place_to) : C.ordinal(p.place)}</b>${p.prize ? ' ' + C.peso(p.prize) : ''}` : ''}
       <ul style="margin:2px 0 0;padding-left:20px">${p.tx.map((x) => {
         const k = x.kind === 'rebuy' ? p.tx.filter((y) => y.kind === 'rebuy' && !y.voided && y.id <= x.id).length : 0;
-        return `<li${x.voided ? ' style="text-decoration:line-through;opacity:.6"' : ''}>${R.paper ? '' : tm(x.at) + ' · '}${esc(KIND(x.kind))}${k ? ' ' + k : ''} · ${how(x)}${x.voided ? ' · cancelled' + (x.void_reason ? ': ' + esc(x.void_reason) : '') : ''}</li>`; }).join('')}</ul></li>`).join('') || '<li class="sub">Nobody yet.</li>'}</ol>`;
+        return `<li${x.voided ? ' style="text-decoration:line-through;opacity:.6"' : ''}>${R.paper ? '' : tm(x.at) + ' · '}${esc(KINDX(x))}${k ? ' ' + k : ''} · ${how(x)}${x.voided ? ' · cancelled' + (x.void_reason ? ': ' + esc(x.void_reason) : '') : ''}</li>`; }).join('')}</ul></li>`).join('') || '<li class="sub">Nobody yet.</li>'}</ol>`;
 }
 function reportHtml(R, forPrint) {
   const t = R.tournament, cfg = S.data.config;
@@ -730,7 +733,7 @@ function reportHtml(R, forPrint) {
       ${R.itm.map((x) => `<tr><td><b>${x.place_to && x.place_to !== x.place ? C.ordinal(x.place) + '–' + C.ordinal(x.place_to) : C.ordinal(x.place)}</b></td><td>${esc(x.nick || x.name)}<div class="sub">${esc(x.name)}</div></td><td>${esc(x.member_no || 'guest')}</td><td>${esc(x.nationality)}</td>
         <td class="r num">${C.peso(x.due)}${x.note ? ' + ' + esc(x.note) : ''}</td><td class="r num">${x.paid_at ? C.peso(x.paid) : '<b>NOT PAID</b>'}</td><td>${x.paid_at ? esc(x.method) + ' · ' + tm(x.paid_at) : ''}${x.deal ? '<div class="sub">' + esc(x.deal) + '</div>' : ''}</td><td>${x.paid_at ? (x.card ? 'Member card ✓' : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '') : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">Nobody in the money yet.</td></tr>'}</table>
     <h2>Fee waived, special prices and tickets</h2><table><tr><th>Time</th><th>Player</th><th>What</th><th>Type</th><th class="r">List</th><th class="r">Paid</th><th>Reason</th><th>Approved by</th></tr>
-      ${[...R.promos, ...R.ticketList].sort((a, b) => a.at - b.at).map((x) => `<tr><td>${tm(x.at)}</td><td>${esc(x.nick || x.name)} <span class="sub">${esc(x.member_no)}</span></td><td>${esc(KIND(x.kind))}</td><td>${x.method === 'ticket' ? 'Ticket' : x.promo === 'feewaived' ? 'Fee waived' : 'Special price'}</td><td class="r num">${C.peso(x.list_price)}</td><td class="r num">${C.peso(x.amount)}</td><td>${esc(x.note)}</td><td>${esc(x.approved_by)}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">None.</td></tr>'}</table>
+      ${[...R.promos, ...R.ticketList].sort((a, b) => a.at - b.at).map((x) => `<tr><td>${tm(x.at)}</td><td>${esc(x.nick || x.name)} <span class="sub">${esc(x.member_no)}</span></td><td>${esc(KINDX(x))}</td><td>${x.method === 'ticket' ? 'Ticket' : x.promo === 'feewaived' ? 'Fee waived' : 'Special price'}</td><td class="r num">${C.peso(x.list_price)}</td><td class="r num">${C.peso(x.amount)}</td><td>${esc(x.note)}</td><td>${esc(x.approved_by)}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">None.</td></tr>'}</table>
     ${rosterHtml()}
     ${forPrint ? '<div style="margin-top:28px;display:flex;gap:40px"><div style="flex:1;border-top:1px solid #000;padding-top:4px">Tournament director</div><div style="flex:1;border-top:1px solid #000;padding-top:4px">Cage</div><div style="flex:1;border-top:1px solid #000;padding-top:4px">Manager</div></div>' : ''}`;
 }
@@ -759,11 +762,11 @@ function reportCsv() {
     ['Place', 'To', 'Name', 'Nickname', 'Member', 'Nationality', 'Prize', 'Paid', 'Method', 'Identity']);
   for (const x of R.itm) rows.push([x.place, x.place_to || '', x.name, x.nick, x.member_no, x.nationality, x.due, x.paid_at ? x.paid : '', x.method, x.card ? 'member card' : x.approved_by]);
   rows.push([], ['Time', 'Name', 'Member', 'What', 'Type', 'List price', 'Paid', 'Ticket value', 'Reason', 'Approved by']);
-  for (const x of [...R.promos, ...R.ticketList]) rows.push([new Date(x.at * 1000).toLocaleString('en-GB'), x.name, x.member_no, KIND(x.kind), x.method === 'ticket' ? 'Ticket' : x.promo, x.list_price, x.amount, x.ticket_value, x.note, x.approved_by]);
+  for (const x of [...R.promos, ...R.ticketList]) rows.push([new Date(x.at * 1000).toLocaleString('en-GB'), x.name, x.member_no, KINDX(x), x.method === 'ticket' ? 'Ticket' : x.promo, x.list_price, x.amount, x.ticket_value, x.note, x.approved_by]);
   const RO = roster();
   rows.push([], ['#', 'Name', 'Nickname', 'Member', 'Nationality', 'Buy-ins', plural(cfg.rebuy.label), 'Add-ons', 'Paid', 'Place', 'Prize'], ...RO.list.map((p, i) => [i + 1, p.e.name, p.e.nick, p.e.member_no || 'guest', p.e.nationality, p.buyins, p.rebuys, p.addons, p.spent, p.place || '', p.prize || '']));
   rows.push([], ['#', 'Name', 'Member', 'Time', 'What', 'Method', 'Paid', 'Cancelled']);
-  RO.list.forEach((p, i) => p.tx.forEach((x) => rows.push([i + 1, p.e.nick || p.e.name, p.e.member_no || 'guest', RO.paper ? '' : new Date(x.at * 1000).toLocaleString('en-GB'), KIND(x.kind), x.method, x.amount, x.voided ? 'yes' : ''])));
+  RO.list.forEach((p, i) => p.tx.forEach((x) => rows.push([i + 1, p.e.nick || p.e.name, p.e.member_no || 'guest', RO.paper ? '' : new Date(x.at * 1000).toLocaleString('en-GB'), KINDX(x), x.method, x.amount, x.voided ? 'yes' : ''])));
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + rows.map((r) => r.map(q).join(',')).join('\n')], { type: 'text/csv' }));
   a.download = `${R.tournament.day} ${R.tournament.name} report.csv`; a.click();
 }
@@ -1004,6 +1007,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'pmode') { try { localStorage.setItem('tourney-print', el.value); } catch {} toast('Printer setting saved on this computer'); return; }
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
+  if (el.dataset && el.dataset.d === 'config.rebuy.mode' && S.draft) { const r = S.draft.config.rebuy; if (!r.label || ['Re-Buy', 'Re-Entry', 'Rebuy'].includes(r.label)) r.label = el.value === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; }
   if (draftInput(el, true) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
 });
 function draftInput(el, done) {
@@ -1146,7 +1150,7 @@ const H = {
   async register(b) {
     const m = S.sel; if (!m) return;
     const promo = S.method === 'ticket' ? '' : S.promo;
-    const r = await act('register', { action: b.dataset.k, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
+    const r = await act('register', { action: b.dataset.k, double: b.dataset.double === '1' || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo ? S.preason : undefined, approved_by: promo ? S.pappr : undefined });
     if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
@@ -1245,6 +1249,10 @@ const PRINT_MODES = [['off', 'Off (no printer yet)'], ['both', 'Receipt + seat c
 // Off until the receipt printer is installed; each computer turns it on in Cage · Register.
 const printMode = () => { try { return localStorage.getItem('tourney-print') || 'off'; } catch { return 'off'; } };
 const KIND = (k) => (k === 'rebuy' ? S.data.config.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize', bounty: 'Bounty' }[k] || k);
+// A money record's name: 'Double Re-Buy' / 'Double Add-on' when the note says Double.
+const isDouble = (x) => /^Double\b/.test((x && x.note) || '');
+const promoNote = (x) => String((x && x.note) || '').replace(/^Double( · )?/, '');
+const KINDX = (x) => (isDouble(x) ? 'Double ' : '') + KIND(x.kind);
 const when = (sec) => new Date(sec * 1000).toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit' });
 const line = (l, r, b) => `<div class="pl${b ? ' b' : ''}"><span>${l}</span><span>${r}</span></div>`;
 const head = () => `<div class="ph">EVEREST POKER ROOM</div><div class="pc">${esc(S.data.tourney.name)}</div>`;
@@ -1262,13 +1270,13 @@ function receiptSlip(x, e, copy) {
       ${x.note ? `<div class="pf">DEAL / SPECIAL: ${esc(x.note)} (list ${C.peso(x.list_price)})</div>` : ''}<div class="hr"></div>${line('PRIZE', C.peso(x.amount), true)}${e && e.due_note ? line('Plus', esc(e.due_note), true) : ''}
       <div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div><div class="pf">${esc(copy || 'Cage copy')}</div></div>`;
   }
-  return `<div class="slip">${head()}<div class="pt">${esc(KIND(x.kind).toUpperCase())} RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
+  return `<div class="slip">${head()}<div class="pt">${esc(KINDX(x).toUpperCase())} RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
     <div class="pw">${who}</div><div class="hr"></div>
     ${x.method === 'ticket' ? `${line('Ticket value', C.peso(x.ticket_value))}${line('TOTAL PAID', C.peso(0), true)}`
-      : x.promo === 'feewaived' ? `${line(esc(KIND(x.kind)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
+      : x.promo === 'feewaived' ? `${line(esc(KINDX(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
       : x.promo === 'special' ? `${line('List price', C.peso(x.list_price))}${line('Special price', '−' + C.peso(x.discount))}${line('TOTAL', C.peso(x.amount), true)}`
-      : `${line(esc(KIND(x.kind)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${x.fee ? line('Registration Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}`}
-    ${x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(x.note)} · approved by ${esc(x.approved_by)}</div>` : ''}${line(x.method === 'ticket' ? 'Chips' : 'Paid in · chips', (x.method === 'ticket' ? '' : paidIn + ' · ') + C.fmt(x.chips))}
+      : `${line(esc(KINDX(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${x.fee ? line('Registration Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}`}
+    ${x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(promoNote(x))} · approved by ${esc(x.approved_by)}</div>` : ''}${line(x.method === 'ticket' ? 'Chips' : 'Paid in · chips', (x.method === 'ticket' ? '' : paidIn + ' · ') + C.fmt(x.chips))}
     ${e && e.tbl ? line('Seat', `${esc(e.tbl)} · ${e.seat}`) : ''}<div class="pf">Cashier ${esc(x.actor || S.user)} · No refunds after the start · Good luck!</div></div>`;
 }
 function seatSlip(e, x) {
@@ -1276,7 +1284,7 @@ function seatSlip(e, x) {
   if (e.status === 'waiting') return `<div class="slip">${head()}<div class="pt">WAITING LIST</div><div class="seatrow"><div class="ps">#${waitNo(e)}</div></div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">All seats are taken. Please wait near the tables — the Floor will call you to the next free seat.</div><div class="pf">${when(Math.floor(now() / 1000))}</div></div>`;
   return `<div class="slip">${head()}<div class="pt">SEAT CARD</div><div class="seatrow"><div class="ps">${esc(e.tbl)}</div><div class="pss">SEAT<br>${e.seat}</div></div>
-    <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : e.id ? 'Guest ' + gcode(e) + ' · ' : ''}${esc(KIND(x ? x.kind : 'buyin'))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
+    <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) + ' · ' : e.id ? 'Guest ' + gcode(e) + ' · ' : ''}${esc((x ? KINDX(x) : KIND('buyin')))} · ${C.fmt(x ? x.chips : S.data.config.buyin.stack)} chips</div>
     <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(Math.floor(now() / 1000))}</div></div>`;
 }
 function printSlips(html) {

@@ -106,7 +106,10 @@ if __name__ == '__main__':
           info=[('Tournament name', 'Christmas Series Freeroll 10K', 'Shown on the TV.'), ('Day', '2026-12-08', 'YYYY-MM-DD'),
                 ('Start time', '14:00', 'Manila time, e.g. 14:00 or 2:00 PM. Before the clock starts, the Cage sells only on this day and until late registration should close.'),
                 ('Minimum players', 8, 'The tournament starts only with this many players (0 = no minimum). Players can buy in before the start.'),
+                ('Re-Buy or Re-Entry', 'Re-Buy', 'Re-Buy = the same entry comes back to its seat. Re-Entry = a new entry (2nd Entry), new seat, fee every time.'),
+                ('Double Re-Buy', 'Yes', 'Yes = also sell a Double Re-Buy: 2 x Pool + one Fee, 2 x chips.'),
+                ('Double Add-on', 'Yes', 'Yes = also sell a Double Add-on: 2 x Pool + one Fee, 2 x chips (counts as one add-on).'),
                 ('Late registration until', 'Break 1', 'e.g. Level 8, Break 1, or None'), ('ITM', '10%', '7% / 8% / 10% / 12% (round up) · 15% (round down)'),
                 ('Balance tables when they differ by', 2, 'players'), ('Hand-for-hand minutes per hand', 2, 'minutes taken off the clock per hand')],
-          entries=[('Buy-in', 0, 0, 0, None, 5000), ('Re-Entry', 300, 50, 0, 0, 10000), ('Add-on', 300, 0, None, 1, 20000)],
+          entries=[('Buy-in', 0, 0, 0, None, 5000), ('Re-Buy', 300, 50, 0, 0, 10000), ('Add-on', 300, 0, None, 1, 20000)],
           levels=levels_default, prizes=[(4000, '', None), (2500, '', None), (1600, '', None), (1100, '', None), (800, '', None)])

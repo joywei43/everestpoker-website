@@ -202,7 +202,11 @@ async function register(env, id, now, user, b) {
     const waitE = mine.find((e) => e.status === 'waiting');
     const queue = waitingOf(s.entries);
     const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : guest || (mine[0] && mine[0].name) || 'Guest';
-    const part = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
+    // Double Re-Buy / Double Add-on: twice the amount and chips, the registration fee once.
+    const double = !!b.double;
+    if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
+    const base0 = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
+    const part = double ? { ...base0, contrib: base0.contrib * 2, stack: base0.stack * 2 } : base0;
     const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
     const amount = part.contrib + part.fee + bountyPart; // list price
     let method = METHODS.includes(b.method) ? b.method : 'cash';
@@ -221,7 +225,7 @@ async function register(env, id, now, user, b) {
     const discount = method === 'ticket' ? 0 : amount - paid;
     const ticketValue = method === 'ticket' ? amount : 0;
     const stmts = [];
-    let entryId = null, seat = null, newEntry = false, waitPos = 0;
+    let entryId = null, seat = null, newEntry = false, waitPos = 0, revive = null;
 
     if (action === 'buyin') {
       if (sum.regBlock) throw err(sum.regBlock);
@@ -240,6 +244,12 @@ async function register(env, id, now, user, b) {
       if (activeE) {
         if (!cfg.rebuy.whileActive) throw err(`${who} is still playing (${activeE.tbl} seat ${activeE.seat}). ${cfg.rebuy.label} is only after busting.`, 409);
         entryId = activeE.id;
+      } else if (cfg.rebuy.mode === 'rebuy') {
+        // Re-Buy: the busted entry comes back (no new entry): same seat if it is still free.
+        revive = mine.filter((e) => e.status === 'busted').sort((a, b2) => b2.id - a.id)[0];
+        if (!revive) throw err(`${who} is not out.`);
+        if (revive.place) throw err(`${who} already finished ${C.ordinal(revive.place)}: registration was closed.`);
+        entryId = revive.id;
       } else newEntry = true;
     } else {
       const shut = C.addonClosed(cfg, sum.at);
@@ -250,6 +260,13 @@ async function register(env, id, now, user, b) {
       entryId = activeE.id;
     }
 
+    if (revive) {
+      const players = s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
+      const free = cfg.tables.some((t) => t.name === revive.tbl && t.open) && !players.some((p) => p.table === revive.tbl && p.seat === revive.seat);
+      seat = free ? { table: revive.tbl, seat: revive.seat } : queue.length ? null : C.assignSeat(cfg.tables, players, rand);
+      if (!seat) waitPos = queue.length + 1;
+      stmts.push(env.DB.prepare("UPDATE tourney_entries SET status=?,tbl=?,seat=?,busted_at=NULL,busted_level='' WHERE id=? AND status='busted'").bind(seat ? 'active' : 'waiting', seat ? seat.table : '', seat ? seat.seat : 0, revive.id));
+    }
     if (newEntry) {
       const players = s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
       const last = mine.slice().sort((a, b2) => b2.id - a.id)[0];
@@ -262,7 +279,7 @@ async function register(env, id, now, user, b) {
       stmts.push(env.DB.prepare('INSERT INTO tourney_entries(tourney_id,member_id,member_no,name,nick,nationality,status,tbl,seat,created_at,created_by) VALUES(?,?,?,?,?,?,?,?,?,?,?)')
         .bind(id, member ? member.id : null, base.member_no || '', member ? displayName(member) : guest || (last && last.name) || 'Guest', member ? base.nickname || '' : (last && last.nick) || '', base.nationality || (last && last.nationality) || '', seat ? 'active' : 'waiting', seat ? seat.table : '', seat ? seat.seat : 0, now, str(user || '', 60)));
     }
-    const label = action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action];
+    const label = (double ? 'Double ' : '') + (action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action]);
     const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
     const special = promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '';
     const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
@@ -270,10 +287,10 @@ async function register(env, id, now, user, b) {
     const cid = c ? c.cid : '';
     // The money record right after the new entry (it takes the entry's id), the cage record after that.
     stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, promo ? reason : '', promo ? approvedBy : '', bountyPart, cardUid]));
+      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, [double ? 'Double' : '', promo ? reason : ''].filter(Boolean).join(' · '), promo ? approvedBy : '', bountyPart, cardUid]));
     if (c) stmts.push(...c.stmts);
-    if (newEntry && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
-    else if (newEntry) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
+    if ((newEntry || revive) && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
+    else if (newEntry || revive) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
