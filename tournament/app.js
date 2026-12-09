@@ -118,20 +118,23 @@ function render() {
   if (EMBED) {
     const live = cageList();
     root.innerHTML = `<div class="row" style="padding:10px 18px;border-bottom:1px solid var(--line);background:#0d1b2e"><b class="cond" style="font-size:20px;color:var(--gold)">TOURNAMENT</b>
-      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${t.start ? esc(t.start) + ' · ' : ''}${esc(t.name)}${t.status === 'running' ? ' · running' : ''}</option>`).join('')}</select>` : ''}
+      ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${t.test ? 'TEST · ' : ''}${t.start ? esc(t.start) + ' · ' : ''}${esc(t.name)}${t.status === 'running' ? ' · running' : ''}</option>`).join('')}</select>` : ''}
       ${d ? statusPill(st) : ''}<span class="sub">Buy-in · Rebuy · Add-on · Prizes · Bounties — tap the member card</span>
       <a href="/tournament/${S.tid ? '#/t/' + S.tid + '/clock' : ''}" target="_blank" rel="noopener" style="margin-left:auto"><button>Tournament Director ↗</button></a></div>
-      <main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
+      ${d && d.config.test ? testBanner() : ''}<main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
     tick(); return;
   }
   root.innerHTML = `<header class="top"><a href="#/" class="brand" style="text-decoration:none">EVEREST<small>TOURNAMENT DIRECTOR</small></a>
-    ${r.page === 't' && d ? `<span class="tname">${esc(d.tourney.name)}</span>${statusPill(st)}<span class="sub">${esc(d.tourney.day)}</span>
+    ${r.page === 't' && d ? `<span class="tname">${esc(d.tourney.name)}</span>${d.config.test ? '<span class="pill" style="background:#E8A317;color:#1a1200">TEST</span>' : ''}${statusPill(st)}<span class="sub">${esc(d.tourney.day)}</span>
       <a href="./display/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Open TV ↗</button></a><a href="./display/?t=${d.tourney.id}&view=tables" target="_blank" rel="noopener"><button>Seats TV ↗</button></a><a href="./floor/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Floor phone ↗</button></a>` : ''}
     <span class="who">${r.page !== 'lobby' ? '<a href="#/">All tournaments</a> ·' : ''} <a href="#/leaderboard">Leaderboard</a> · <a href="#/member">Player results</a> · <a href="../cage/">Cage</a> · <b>${esc(S.user)}</b>${readOnly() ? ' <span class="pill">read only</span>' : ''} <button class="link" data-act="logout">Sign out</button></span></header>
     ${r.page === 't' ? `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#/t/${S.tid}/${k}" class="${r.view === k ? 'on' : ''}">${l}</a>`).join('')}</nav>` : ''}
+    ${r.page === 't' && d && d.config.test ? testBanner() : r.page === 't' && d && !readOnly() ? `<div style="text-align:right;padding:4px 18px 0"><button class="link" data-act="test-copy">🧪 Make a TEST copy of this tournament (practice)</button></div>` : ''}
     <main id="view">${body()}</main>`;
   tick();
 }
+// Practice tournament: the same screens, but nothing reaches the Cage books, leaderboards or player results.
+const testBanner = () => `<div style="margin:10px 18px 0;padding:10px 14px;border:1px solid #E8A317;background:rgba(232,163,23,.16);border-radius:10px"><b style="color:#F2C14E">TEST TOURNAMENT · practice 測試用</b> <span class="sub">Same screens as a real tournament. Buy-ins and prizes are not written to the Cage books, and results do not count for the leaderboard or player results. Use real member cards freely.</span></div>`;
 const statusPill = (s) => `<span class="pill ${{ running: 'run', setup: 'setup', finished: 'fin', cancelled: 'can' }[s] || ''}">${esc({ running: 'Running', setup: 'Not started', finished: 'Finished', cancelled: 'Cancelled' }[s] || s)}</span>`;
 function body() {
   const r = S.route;
@@ -168,7 +171,7 @@ function lobbyView() {
   return `<div class="split"><div>
     <h2>Tournaments</h2>
     <div class="card" style="padding:0"><table><tr><th>Day</th><th>Tournament</th><th>Status</th><th class="r">Entries</th><th class="r">Left</th><th class="r">Prize pool</th><th></th></tr>
-    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${t.status === 'setup' && t.day < L.today ? '<span class="pill out">Past · never started</span>' : statusPill(t.status)}${t.start && t.status === 'setup' ? ` <span class="sub">${esc(t.start)}</span>` : ''}</td>
+    ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${t.test ? '<span class="pill" style="background:#E8A317;color:#1a1200">TEST</span> ' : ''}${t.status === 'setup' && t.day < L.today ? '<span class="pill out">Past · never started</span>' : statusPill(t.status)}${t.start && t.status === 'setup' ? ` <span class="sub">${esc(t.start)}</span>` : ''}</td>
       <td class="r num">${t.entries}</td><td class="r num">${t.status === 'finished' ? '—' : t.remaining}</td><td class="r num">${C.peso(t.pool)}</td><td class="r"><a href="#/t/${t.id}/clock"><button>Open</button></a></td></tr>`).join('') || '<tr><td colspan="7" class="sub">No tournaments yet.</td></tr>'}
     </table></div></div>
     <div><h2>New tournament</h2><form class="card" id="newf">
@@ -178,6 +181,7 @@ function lobbyView() {
       <label>Copy the settings of</label><select name="copy_from"><option value="">— Everest default structure —</option>${L.tournaments.filter((t) => t.status !== 'cancelled').slice(0, 40).map((t) => `<option value="${t.id}">${esc(t.day)} · ${esc(t.name)}</option>`).join('')}</select>
       <div class="sub" style="margin-top:6px">Buy-in, structure, tables and ITM template are copied. Players and money are not.</div>
       <label>…or settings from Excel (<a href="./everest-tournament-template.xlsx" download>template</a>)</label><input type="file" id="newxlsx" accept=".xlsx,.csv">
+      <label class="chk" style="margin-top:10px"><input type="checkbox" name="test"> <b style="color:#F2C14E">TEST tournament</b> <span class="sub">— practice: same screens, nothing goes to the Cage books, leaderboard or player results</span></label>
       <button class="pri" style="margin-top:12px" ${readOnly() ? 'disabled' : ''}>Create</button></form>
       ${isManager() ? '<div class="card" style="margin-top:14px"><b>Ran it on paper?</b><div class="sub" style="margin:4px 0 8px">Type in the paper sheet afterwards (players, rebuys, add-ons, places, prizes). Goes into member results and reports, not into the cage books.</div><a href="#/paper"><button>Type in a paper sheet</button></a></div>' : ''}
       ${seriesBox(L.series)}
@@ -1037,7 +1041,7 @@ function draftInput(el, done) {
 document.addEventListener('submit', async (e) => {
   if (e.target.id === 'newf') {
     e.preventDefault(); const f = new FormData(e.target);
-    try { const r = await api('/tournament/create', 'POST', { name: f.get('name'), day: f.get('day'), series_id: f.get('series_id') || null, copy_from: S.newImport ? null : f.get('copy_from') || null, config: S.newImport ? S.newImport.config : undefined }); S.newImport = null; location.hash = `#/t/${r.id}/settings`; toast('Tournament created. Check the settings.'); }
+    try { const r = await api('/tournament/create', 'POST', { name: f.get('name'), day: f.get('day'), test: f.get('test') === 'on' || undefined, series_id: f.get('series_id') || null, copy_from: S.newImport ? null : f.get('copy_from') || null, config: S.newImport ? S.newImport.config : undefined }); S.newImport = null; location.hash = `#/t/${r.id}/settings`; toast('Tournament created. Check the settings.'); }
     catch (x) { toast(x.message, true); }
   }
   if (e.target.id === 'serf') {
@@ -1148,6 +1152,12 @@ const H = {
   'pp-save'() { paperSave(); },
   mlpick(b) { const m = S.search[Number(b.dataset.i)]; S.search = []; S.q = ''; S.member = null; location.hash = '#/member/' + encodeURIComponent(m.member_no); },
   'sel-clear'() { S.sel = null; S.selErr = ''; render(); },
+  async 'test-copy'() {
+    const d = S.data;
+    if (!confirm(`Make a TEST copy of "${d.tourney.name}" for practice? Same settings, no players, nothing goes to the Cage books.`)) return;
+    try { const r = await api('/tournament/create', 'POST', { name: 'TEST · ' + d.tourney.name, day: S.list ? S.list.today : d.tourney.day, copy_from: d.tourney.id, test: true }); await loadList(); location.hash = `#/t/${r.id}/settings`; toast('TEST tournament created'); }
+    catch (x) { toast(x.message, true); }
+  },
   'guest-pick'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return; S.sel = { member_no: '', name: e.name, nickname: e.nick || e.name, guest: true, entry_id: e.id }; S.guest = ''; S.selErr = ''; render(); },
   guest() { const n = S.guest.trim(); if (!n) { toast('Type the guest name.', true); return; } const e = S.data.entries.find((x) => !x.member_no && x.name.toLowerCase() === n.toLowerCase() && x.status !== 'void'); S.sel = { member_no: '', name: n, nickname: n, guest: true, entry_id: e ? e.id : null }; S.selErr = ''; render(); },
   method(b) { S.method = b.dataset.k; render(); },

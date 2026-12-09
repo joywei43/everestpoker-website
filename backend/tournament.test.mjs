@@ -451,6 +451,25 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   x = await r3({ action: 'rebuy', member_no: '2', late_approved_by: 'Joy', record_only: true }); assert.equal(x.status, 200, JSON.stringify(x.body));
   lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; assert.equal(lv2.entries.find((e) => e.id === p2.id).status, 'busted', 'stays out'); assert.equal(lv2.tx.filter((t) => t.entry_id === p2.id && t.kind === 'rebuy').length, 1);
 }
+// TEST tournament: same flow, nothing in the cage books, not in player results; the flag cannot be changed later.
+{
+  const before = cageEntries().length;
+  const tt = (await call('/tournament/create', 'POST', { name: 'TEST · practice', day: C.manilaDay(Date.now()), test: true, config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 } } }, maria)).body.id;
+  let tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body; assert.equal(tv.config.test, true);
+  for (const no of ['1', '2']) assert.equal((await call(`/tournament/${tt}/register`, 'POST', { action: 'buyin', member_no: no, method: 'cash' }, maria)).status, 200);
+  assert.equal(cageEntries().length, before, 'no cage records');
+  tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body; assert.equal(tv.summary.pool, 2000);
+  assert.equal((await call(`/tournament/${tt}/setup`, 'POST', { config: { ...tv.config, test: false } }, maria)).status, 200);
+  tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body; assert.equal(tv.config.test, true, 'stays a test');
+  assert.equal((await call(`/tournament/public?id=${tt}`)).body.test, true);
+  assert.ok((await call('/tournament', 'GET', null, maria)).body.tournaments.find((t) => t.id === tt).test);
+  await call(`/tournament/${tt}/clock`, 'POST', { action: 'start' }, maria);
+  const e2 = tv.entries.find((e) => e.member_no === 'EV-000002');
+  await call(`/tournament/${tt}/bust`, 'POST', { entry_ids: [e2.id] }, maria);
+  const mh = (await call('/tournament/member/1', 'GET', null, maria)).body;
+  assert.ok(!JSON.stringify(mh).includes('TEST · practice'), 'not in player results');
+  assert.equal(cageEntries().length, before);
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;

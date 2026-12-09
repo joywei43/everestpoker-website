@@ -97,7 +97,7 @@ function draw(full) {
   if (full || layout !== 'clock') drawClock(at); else clockBits(at);
 }
 function head() {
-  return `<div class="head"><img src="../../admin/logo.png" alt=""><div class="title"><h1>${esc(D.name)}</h1><div>${esc(D.subtitle || '')}</div></div><img class="partner" src="midori-logo.png" alt="MIDORI"></div>`;
+  return `<div class="head"><img src="../../admin/logo.png" alt=""><div class="title"><h1>${D.test ? '<span style="color:#F2C14E">TEST · </span>' : ''}${esc(D.name)}</h1><div>${esc(D.subtitle || '')}</div></div><img class="partner" src="midori-logo.png" alt="MIDORI"></div>`;
 }
 function drawClock(at) {
   layout = 'clock';

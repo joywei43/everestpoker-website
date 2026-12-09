@@ -78,7 +78,7 @@ function render() {
   if (!S.tid) { root.innerHTML = pickView(); return; }
   if (!S.data) { root.innerHTML = '<div class="login sub">Loading…</div>'; return; }
   const d = S.data, act = d.entries.filter((e) => e.status === 'active'), live = alerts().filter((a) => a.kind !== 'seat');
-  root.innerHTML = `${topBar()}<main>${S.tab === 'tables' ? tablesView(act, live) : S.tab === 'alerts' ? alertsView(live) : S.tab === 'out' ? outView() : playersView()}</main>
+  root.innerHTML = `${topBar()}${d.config.test ? '<div style="background:#E8A317;color:#1a1200;font-weight:700;text-align:center;padding:4px;font-size:13px">TEST TOURNAMENT · practice 測試用</div>' : ''}<main>${S.tab === 'tables' ? tablesView(act, live) : S.tab === 'alerts' ? alertsView(live) : S.tab === 'out' ? outView() : playersView()}</main>
     <nav class="bot">${[['tables', '▦', 'Tables'], ['alerts', '!', 'Alerts'], ['out', '✕', 'Out'], ['players', '☰', 'Players']].map(([k, i, l]) => `<button data-act="tab" data-k="${k}" class="${S.tab === k ? 'on' : ''}"><b>${i}</b>${l}${k === 'alerts' && live.length ? `<span class="badge">${live.length}</span>` : ''}</button>`).join('')}</nav>
     ${sheetView()}${S.pop ? popView(S.pop) : ''}`;
   tick();
@@ -197,7 +197,7 @@ function pickView() {
   const L = S.list;
   if (!L) return '<div class="login sub">Loading…</div>';
   const list = L.tournaments.filter((t) => t.status === 'running' || (t.status === 'setup' && t.day === L.today));
-  return `<div class="login"><div class="cond" style="font-size:28px;color:var(--gold);font-weight:700">Which tournament?</div><div class="stack">${list.map((t) => `<button class="btn wide" data-act="pick" data-id="${t.id}" style="text-align:left"><b>${esc(t.name)}</b><br><small class="sub">${esc(t.day)}${t.start ? ' · ' + esc(t.start) : ''} · ${t.status} · ${t.remaining} playing</small></button>`).join('') || '<div class="sub">No tournament running.</div>'}
+  return `<div class="login"><div class="cond" style="font-size:28px;color:var(--gold);font-weight:700">Which tournament?</div><div class="stack">${list.map((t) => `<button class="btn wide" data-act="pick" data-id="${t.id}" style="text-align:left">${t.test ? '<b style="color:#F2C14E">TEST · </b>' : ''}<b>${esc(t.name)}</b><br><small class="sub">${esc(t.day)}${t.start ? ' · ' + esc(t.start) : ''} · ${t.status} · ${t.remaining} playing</small></button>`).join('') || '<div class="sub">No tournament running.</div>'}
     <button class="btn wide" data-act="logout">Sign out</button></div></div>`;
 }
 async function login(e) {
