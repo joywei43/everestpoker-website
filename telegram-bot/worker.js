@@ -205,9 +205,10 @@ export function tourneyStep(prev, t, nowMs) {
     st.last = true;
     if (t.idx === t.lateRegIdx && t.regOpen) { lastNow = true; ev.push({ key: 'last', text: tourneyText.last(t) }); }
   }
-  // ④ Every two levels: Level 3, 5, 7 … (breaks skipped; not in the same minute as the last call).
+  // ④ Every level while late registration is open (Level 2, 3, 4 … up to the late-reg level), with the TV picture.
+  //    Breaks skipped; none after registration closes; not in the same minute as the start or the last call.
   if (t.started && st.start && t.status === 'running' && !t.isBreak && t.levelNo > st.level) {
-    if (t.levelNo >= 3 && t.levelNo % 2 === 1 && !lastNow && !startNow && t.remaining > 1) ev.push({ key: 'level' + t.levelNo, text: tourneyText.level(t) });
+    if (t.levelNo >= 2 && t.regOpen && t.lateRegIdx >= 0 && t.idx < t.lateRegIdx && !lastNow && !startNow && t.remaining > 1) ev.push({ key: 'level' + t.levelNo, text: tourneyText.level(t), photo: DISPLAY_URL + t.id });
     st.level = t.levelNo;
   }
   return { state: st, events: ev };
@@ -449,7 +450,7 @@ export async function update(env,u) {
             else{
               const regEndsAt=t.regEndsAt||(t.startAt||time*1000)+3600e3;
               const sample={...t,regEndsAt,seated:Math.max(t.seated,10),remaining:Math.max(t.remaining,10),label:t.levelNo>=3?t.label:'Level 3',blinds:t.levelNo>=3?t.blinds:'200 / 300 / 300'};
-              const list2=[{key:'t120',text:tourneyText.t120(sample)},{key:'t30',text:tourneyText.t30(sample)},{key:'start',text:tourneyText.start(sample),photo:DISPLAY_URL+t.id},{key:'table',text:tourneyText.table(sample,2)},{key:'full',text:tourneyText.full(sample)},{key:'level',text:tourneyText.level(sample)},{key:'last',text:tourneyText.last(sample)}];
+              const list2=[{key:'t120',text:tourneyText.t120(sample)},{key:'t30',text:tourneyText.t30(sample)},{key:'start',text:tourneyText.start(sample),photo:DISPLAY_URL+t.id},{key:'table',text:tourneyText.table(sample,2)},{key:'full',text:tourneyText.full(sample)},{key:'level',text:tourneyText.level(sample),photo:DISPLAY_URL+t.id},{key:'last',text:tourneyText.last(sample)}];
               list2.forEach((e,i)=>statements.push(tourneyJob(db,`test:${u.update_id}:${i}`,m.chat.id,e,time)));
             }
           }else if(owner&&privateChat&&cmd==='/status') {

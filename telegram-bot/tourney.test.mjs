@@ -37,19 +37,20 @@ const run = { status: 'running', started: true, startedAt: start, running: true 
 r = at({ ...run, seated: 25, remaining: 25 }, start + MIN);
 assert.deepEqual(keys(r), ['start']); assert.equal(r.events[0].photo, 'https://everestpokerroom.com/tournament/display/?t=7');
 assert.match(r.events[0].text, /has started!\n💰 Guaranteed Prize Pool: ₱50,000\n💵 Buy-in: ₱1,200 \(incl\. fee\) \| 🎯 Starting Stack: 20,000\n⏳ Late Registration: until 15:15 \(end of Break 1\)/);
-assert.deepEqual(keys(at({ ...run, seated: 30, remaining: 30, levelNo: 2, idx: 1, label: 'Level 2' }, start + 16 * MIN)), ['table4']);
+r = at({ ...run, seated: 30, remaining: 30, levelNo: 2, idx: 1, label: 'Level 2' }, start + 16 * MIN);
+assert.deepEqual(keys(r), ['table4', 'level2']); assert.equal(r.events[1].photo, 'https://everestpokerroom.com/tournament/display/?t=7');
 assert.deepEqual(keys(at({ ...run, seated: 36, remaining: 36, levelNo: 2, idx: 1 }, start + 17 * MIN)), ['full']);
 assert.deepEqual(keys(at({ ...run, seated: 35, remaining: 35, levelNo: 2, idx: 1 }, start + 18 * MIN)), []);
 assert.deepEqual(keys(at({ ...run, seated: 36, remaining: 36, levelNo: 2, idx: 1 }, start + 19 * MIN)), [], 'full only once');
 
 // ④ Level 3, 5, 7 (not 2, 4, 6, not breaks); ⑤ last call when Break 1 (late reg item) starts.
 r = at({ ...run, seated: 34, remaining: 34, levelNo: 3, idx: 2, label: 'Level 3', blinds: '200 / 300 / 300' }, start + 31 * MIN);
-assert.deepEqual(keys(r), ['level3']); assert.match(r.events[0].text, /Daily 1K — Level 3 \(200 \/ 300 \/ 300\)\n34 players are still in the game\./);
-assert.deepEqual(keys(at({ ...run, seated: 34, remaining: 34, levelNo: 4, idx: 3 }, start + 46 * MIN)), []);
+assert.deepEqual(keys(r), ['level3']); assert.ok(r.events[0].photo); assert.match(r.events[0].text, /Daily 1K — Level 3 \(200 \/ 300 \/ 300\)\n34 players are still in the game\./);
+assert.deepEqual(keys(at({ ...run, seated: 34, remaining: 34, levelNo: 4, idx: 3 }, start + 46 * MIN)), ['level4']);
 assert.deepEqual(keys(at({ ...run, seated: 34, remaining: 34, levelNo: 5, idx: 4, label: 'Level 5' }, start + 61 * MIN)), ['level5']);
 assert.deepEqual(keys(at({ ...run, seated: 33, remaining: 33, levelNo: 0, idx: 8, label: 'Break 1', isBreak: true, regEndsAt: start + 135 * MIN }, start + 120 * MIN)), ['last']);
 assert.match(tourneyText.last({ ...base, regEndsAt: start + 135 * MIN }), /closes at 15:15\.[\s\S]*Today's 50-100 cash game/);
-assert.deepEqual(keys(at({ ...run, seated: 30, remaining: 30, levelNo: 9, idx: 9, label: 'Level 9', regOpen: false }, start + 140 * MIN)), ['level9']);
+assert.deepEqual(keys(at({ ...run, seated: 30, remaining: 30, levelNo: 9, idx: 9, label: 'Level 9', regOpen: false }, start + 140 * MIN)), [], 'no level notices after late registration');
 
 // Late reg on a level: the last call replaces that level's notice.
 {
@@ -115,4 +116,4 @@ sql.exec("UPDATE bot_settings SET value='0' WHERE key='enabled'"); sent.length =
 view = { ...base, ...run, seated: 20, remaining: 20 };
 await tick(start + 20 * MIN); assert.equal(sent.length, 0);
 Date.now = realNow;
-console.log('PASS telegram tournament notices: 2-hour and 30-min notices, start + TV picture (text fallback), new tables / full, every 2 levels, last call, no repeats');
+console.log('PASS telegram tournament notices: 2-hour and 30-min notices, start + TV picture (text fallback), new tables / full, every level until late reg closes (with picture), last call, no repeats');
