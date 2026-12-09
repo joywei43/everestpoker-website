@@ -12,7 +12,9 @@ const S = {
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const nick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
+const baseNick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
+let enoFor = null, enoMap = new Map();
+const nick = (e) => { if (S.data && enoFor !== S.data.entries) { enoFor = S.data.entries; enoMap = C.entryNumbers(S.data.entries); } return baseNick(e) + C.entryTag(enoMap.get(e.id) || 1); };
 const now = () => Date.now() + S.skew;
 const readOnly = () => S.role === 'senior' || S.role === 'dealer';
 
@@ -152,7 +154,7 @@ function tablesView(act, live) {
       return `<div class="tbl ${bal && bal.from === t.name ? 'src' : ''} ${bal && bal.to === t.name ? 'dst' : ''}"><h3 data-act="toggle" data-t="${esc(t.name)}">${esc(t.name)} <span class="sub" style="font-size:16px;font-family:'IBM Plex Sans'">${seats.size}/${t.seats} ${on ? '▴' : '▾'}</span></h3>
         ${on ? Array.from({ length: t.seats }, (_, i) => { const n = i + 1, e = seats.get(n);
           if (!e) return `<div class="srow empty"><span class="n">${n}</span><span class="p">—</span></div>`;
-          return `<button class="srow ${S.picked.includes(e.id) ? 'picked' : ''} ${S.sheet && S.sheet.id === e.id ? 'sel' : ''}" data-act="player" data-id="${e.id}"><span class="n">${n}</span><span class="p"><b>${esc(nick(e))}</b><small>${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</small></span>${e.rebuys ? `<span class="pill">R${e.rebuys}</span>` : ''}${e.addons ? '<span class="pill gold">A</span>' : ''}</button>`; }).join('') : ''}</div>`; }).join('')}`;
+          return `<button class="srow ${S.picked.includes(e.id) ? 'picked' : ''} ${S.sheet && S.sheet.id === e.id ? 'sel' : ''}" data-act="player" data-id="${e.id}"><span class="n">${n}</span><span class="p"><b>${esc(nick(e))}</b><small>${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</small></span>${e.addons ? '<span class="pill gold">A</span>' : ''}</button>`; }).join('') : ''}</div>`; }).join('')}`;
 }
 function outView() {
   const out = S.data.entries.filter((e) => e.status === 'busted').sort((a, b) => (b.busted_at || 0) - (a.busted_at || 0));

@@ -20,7 +20,10 @@ const now = () => Date.now() + S.skew;
 const readOnly = () => S.role === 'senior' || S.role === 'dealer';
 const isManager = () => S.role === 'admin' || S.role === 'master';
 const plural = (w) => (/y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
-const nick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
+const baseNick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
+// 'Jonie (2nd Entry)' for a re-entry, so two bullets of one player never get mixed up.
+let enoFor = null, enoMap = new Map();
+const nick = (e) => { if (S.data && enoFor !== S.data.entries) { enoFor = S.data.entries; enoMap = C.entryNumbers(S.data.entries); } return baseNick(e) + C.entryTag(enoMap.get(e.id) || 1); };
 const tm = (sec) => new Date(sec * 1000).toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
 
 /* ---------------- API ---------------- */
@@ -442,7 +445,7 @@ function tablesView() {
     const e = map.get(t.name).get(n), drop = `data-drop-t="${esc(t.name)}" data-drop-s="${n}"`;
     if (!e) { const target = S.tile && !S.multi && !(mt && mt.balance); return `<button class="seat empty ${target ? 'target' : ''}" ${drop} ${target ? `data-act="move-here" data-t="${esc(t.name)}" data-s="${n}"` : ''}><div class="n">Seat ${n}</div>${target ? '<div class="p" style="color:#9fe3bd">Move here</div>' : big ? '<div class="p sub">empty</div>' : ''}</button>`; }
     const cls = S.picked.includes(e.id) ? 'picked' : S.tile === e.id ? 'sel' : '';
-    return `<button class="seat ${cls}" draggable="${S.multi ? 'false' : 'true'}" data-drag="${e.id}" ${drop} data-act="tile" data-id="${e.id}"><div class="n">Seat ${n}${e.rebuys ? ` · R${e.rebuys}` : ''}${e.addons ? ' · A' : ''}</div><div class="p">${esc(nick(e))}</div><div class="m">${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</div></button>`;
+    return `<button class="seat ${cls}" draggable="${S.multi ? 'false' : 'true'}" data-drag="${e.id}" ${drop} data-act="tile" data-id="${e.id}"><div class="n">Seat ${n}${e.addons ? ' · A' : ''}</div><div class="p">${esc(nick(e))}</div><div class="m">${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</div></button>`;
   };
   const oval = (t) => {
     const N = t.seats;
@@ -531,7 +534,8 @@ function playersView() {
     ${list.map((e) => `<tr><td><b>${esc(nick(e))}</b><div class="sub">${esc(e.name)}</div></td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.member_no)}</a>` : '<span class="sub">guest</span>'} <span class="sub">${esc(e.nationality)}</span></td>
       <td>${e.status === 'active' ? '<span class="pill run">Playing</span>' : e.status === 'waiting' ? `<span class="pill setup">Waiting #${waitNo(e)}</span>` : `<span class="pill out">Out</span> <span class="sub">${esc(e.busted_level)}</span>`}</td><td>${e.status === 'active' ? `${esc(e.tbl)} #${e.seat}` : '<span class="sub">—</span>'}</td><td class="r">${e.rebuys || ''}</td><td class="r">${e.addons || ''}</td>
       <td>${e.place ? `<b>${placeText(e)}</b>` : ''}</td><td class="r num">${e.paid_at ? `<span class="pill run">Paid ${C.peso(e.prize)}</span>` : e.due ? C.peso(e.due) : ''}</td>
-      <td class="r">${e.status === 'busted' && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo out</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="9" class="sub">Nobody here.</td></tr>'}</table></div>`;
+      <td class="r" style="white-space:nowrap">${e.status === 'busted' && !e.paid_at ? `<button class="link" data-act="unbust" data-id="${e.id}">Undo out</button> ` : ''}${e.status !== 'void' && !e.paid_at ? `<button class="link" data-act="link-open" data-id="${e.id}">${e.member_no ? 'Change member' : 'Link to member'}</button>` : ''}</td></tr>
+      ${S.linkId === e.id ? `<tr><td colspan="9" style="background:rgba(212,175,55,.08)"><div class="row"><span><b>${e.member_no ? 'Wrong member? Move' : 'This guest is a member? Link'}</b> all of ${esc(baseNick(e))}'s entries in this tournament to member #</span><input id="lkno" placeholder="Member number" style="width:150px"><select id="lkappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option>${esc(a)}</option>`).join('')}</select><button class="gold" data-act="link-go" data-id="${e.id}">Save</button><button data-act="link-x">Cancel</button></div></td></tr>` : ''}`).join('') || '<tr><td colspan="9" class="sub">Nobody here.</td></tr>'}</table></div>`;
 }
 
 /* ---------------- payouts ---------------- */
@@ -1115,6 +1119,14 @@ const H = {
   async ko(b) { const k = S.ko; S.ko = null; await act('bust', { entry_ids: k.ids, tie: k.tie, by: Number(b.dataset.by) || undefined }, b.dataset.by ? 'Out · bounty to ' + nick(S.data.entries.find((x) => x.id === Number(b.dataset.by))) : 'Out'); },
   'ko-x'() { S.ko = null; render(); },
   async 'ko-other'() { const v = ($('koother') || {}).value; if (!v) return; await H.ko({ dataset: { by: v } }); },
+  'link-open'(b) { S.linkId = Number(b.dataset.id); render(); const i = $('lkno'); if (i) i.focus(); },
+  'link-x'() { S.linkId = null; render(); },
+  async 'link-go'(b) {
+    const no = $('lkno').value.trim(), by = $('lkappr').value;
+    if (!no || !by) { toast('Type the member number and choose the supervisor.', true); return; }
+    if (await act('linkmember', { entry_id: Number(b.dataset.id), member_no: no, approved_by: by }, (r) => `Linked to #${no} (${r.entries} entr${r.entries === 1 ? 'y' : 'ies'})`)) S.linkId = null;
+    render();
+  },
   async unbust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (confirm(`Put ${nick(e)} back in at ${e.tbl} seat ${e.seat}?`)) await act('unbust', { entry_id: e.id }, `${nick(e)} back in`); },
   async 'move-here'(b) { const e = S.data.entries.find((x) => x.id === S.tile); S.tile = null; await act('move', { moves: [{ id: e.id, table: b.dataset.t, seat: Number(b.dataset.s) }], why: 'manual' }, `${nick(e)} → ${b.dataset.t} seat ${b.dataset.s}`); },
   async 'move-go'(b) { S.tile = null; S.moveTo = null; await act('move', { moves: [{ id: Number(b.dataset.id), table: b.dataset.t, seat: Number(b.dataset.s) }], why: b.dataset.why }, 'Moved'); },

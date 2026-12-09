@@ -513,7 +513,9 @@ async function publicView(env, idParam, now) {
   if (!t) return { none: true, serverNow: now * 1000 };
   const s = await load(env, t.id), sum = summarize(s, now * 1000);
   const events = await all(env.DB.prepare("SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? AND kind IN ('bust','win','move') ORDER BY id DESC LIMIT 6").bind(t.id));
-  const map = C.seatMap(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat, nick: publicNick(e) })));
+  // Seats board: nickname (2nd Entry …) and member number.
+  const eno = C.entryNumbers(s.entries), tvName = (e) => publicNick(e) + C.entryTag(eno.get(e.id) || 1);
+  const map = C.seatMap(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat, nick: tvName(e), no: e.member_no || '' })));
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
@@ -523,9 +525,9 @@ async function publicView(env, idParam, now) {
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
     stats: { remaining: sum.remaining, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, chips: sum.chips, avg: sum.avg, paid: sum.payouts.places, pool: sum.pool, guaranteed: s.cfg.prize.mode === 'guaranteed' ? s.cfg.prize.guarantee : 0 },
     payouts: sum.payouts.rows.map((r) => ({ amount: r.amount, note: r.note })),
-    tables: s.cfg.tables.filter((x) => x.open).map((x) => ({ name: x.name, seats: Array.from({ length: x.seats }, (_, i) => { const p = map.get(x.name).get(i + 1); return p ? p.nick : ''; }) })),
+    tables: s.cfg.tables.filter((x) => x.open).map((x) => ({ name: x.name, seats: Array.from({ length: x.seats }, (_, i) => { const p = map.get(x.name).get(i + 1); return p ? { n: p.nick, no: p.no } : ''; }) })),
     winner: (() => { const w = s.entries.find((e) => e.place === 1 && e.status !== 'void'); return w ? publicNick(w) : ''; })(),
-    waiting: waitingOf(s.entries).map(publicNick),
+    waiting: waitingOf(s.entries).map(tvName),
     busted, events: events.map((e) => ({ at: e.at, kind: e.kind, detail: e.kind === 'move' ? '' : e.detail })),
   };
 }
@@ -861,6 +863,25 @@ async function route(req, env, path, now, reply, user, role) {
   if (act === 'move') return reply(await move(env, id, now, user, b));
   // Floor decides not to open a new table yet: its players go (back) on the waiting list, first in line, and the table
   // stays closed. They get the next seat at the tables in play, or the table is opened later ('opentable').
+  // Change who an entry belongs to: a guest who turns out to be a member, or the wrong member tapped. All this player's
+  // entries in this tournament move to the member (money records stay as they are). Supervisor approval; logged.
+  if (act === 'linkmember') {
+    const member = await memberOf(env, b.member_no), by = okApprover(await approversOf(env), b.approved_by);
+    if (!by) throw err('Choose the supervisor who approved the change.', 403);
+    return reply(await mutate(env, id, now, user, async (s) => {
+      const e = s.entries.find((x) => x.id === Number(b.entry_id) && x.status !== 'void');
+      if (!e) throw err('Entry not found.', 404);
+      const key = (x) => (x.member_id ? 'm' + x.member_id : 'g' + String(x.name || '').trim().toLowerCase());
+      const group = s.entries.filter((x) => x.status !== 'void' && key(x) === key(e));
+      if (e.member_id === member.id) throw err('This entry already belongs to ' + displayName(member) + '.');
+      if (s.entries.some((x) => x.status !== 'void' && x.member_id === member.id)) throw err(`${displayName(member)} #${member.member_no} already has an entry in this tournament.`, 409);
+      const was = e.member_no ? `${e.nick || e.name} #${e.member_no}` : `guest ${e.name}`;
+      const stmts = group.map((x) => env.DB.prepare('UPDATE tourney_entries SET member_id=?,member_no=?,name=?,nick=?,nationality=? WHERE id=?').bind(member.id, member.member_no, displayName(member), member.nickname || '', member.nationality || '', x.id));
+      const text = `${was} → ${member.nickname || displayName(member)} #${member.member_no} (${group.length} entr${group.length === 1 ? 'y' : 'ies'}) · approved by ${by}`;
+      stmts.push(event(env, id, now, user, 'setup', 'Player changed: ' + text), auditStmt(env, now, user || 'staff', 'tournament.linkmember', `${s.t.name}: ${text}`));
+      return { stmts, result: { ok: true, entries: group.length } };
+    }));
+  }
   if (act === 'holdtable') {
     return reply(await mutate(env, id, now, user, async (s) => {
       if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
