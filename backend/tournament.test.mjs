@@ -430,6 +430,18 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   x = await r3({ action: 'addon', entry_id: toti.id, double: true, late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 600);
   lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body;
   assert.ok(lv2.events.some((e) => /Sir Toti · Double Add-on · LATE \(approved by Joy\)/.test(e.detail)));
+  // Late Re-Buy on a seated player (paper sheet), and the Double Add-on fee (300 + 50 + 300 = 650).
+  const c4 = { ...lv2.config, rebuy: { ...lv2.config.rebuy, enabled: true, mode: 'rebuy', contrib: 300, fee: 50, stack: 10000 }, addon: { ...lv2.config.addon, doubleFee: 50, max: 2 } };
+  assert.equal((await call(`/tournament/${lt2}/setup`, 'POST', { config: c4 }, maria)).status, 200);
+  x = await r3({ action: 'rebuy', entry_id: toti.id, late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 350);
+  x = await r3({ action: 'addon', entry_id: toti.id, double: true, late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 650);
+  // A late buy-in after somebody already finished: their place moves one lower (the late player was sitting in).
+  lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body;
+  const p2 = lv2.entries.find((e) => e.member_no === 'EV-000002');
+  assert.equal((await call(`/tournament/${lt2}/bust`, 'POST', { entry_ids: [p2.id] }, maria)).status, 200);
+  lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; const before = lv2.entries.find((e) => e.id === p2.id).place;
+  x = await r3({ action: 'buyin', guest_name: 'Ian', late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+  lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; assert.equal(lv2.entries.find((e) => e.id === p2.id).place, before + 1);
 }
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
