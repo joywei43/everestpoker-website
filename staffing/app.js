@@ -89,7 +89,9 @@ function ganttHtml(day, plan, att = {}, runs = null) {
   const ends = [...bars, ...(runs || []), ...ots.map((o) => o.x)];
   const h0 = Math.max(0, Math.floor(Math.min(...ends.map((b) => b.from)) / 60) - 1), h1 = Math.min(24, Math.ceil(Math.max(...ends.map((b) => b.to)) / 60) + 1), span = (h1 - h0) * 60;
   const absent = Object.entries(att).filter(([, m]) => m && m.status === 'absent').map(([n]) => n);
-  const U = runs ? C.usage(plan, ctx(), runs, absent) : null;
+  const nowRel = day === bizToday() ? ((manilaNow().hour * 60 + +manilaNow().time.slice(3) - 600 + 1440) % 1440) : 1440; // today: judge only up to now
+  const U = runs ? C.usage(plan, ctx(), runs, absent, nowRel) : null;
+  if (U) U.until = nowRel < 1440 ? C.hourLabel(nowRel) : null;
   const tl = (m) => C.hourLabel(Math.round(m));
   const pct = (m) => ((m - h0 * 60) / span) * 100, hours = Array.from({ length: h1 - h0 }, (_, i) => h0 + i);
   const cov = C.coverage(plan, ctx()), gaps = C.hourGaps(plan, ctx()), min = D.settings.hourlyMin || {};
@@ -117,14 +119,15 @@ function ganttHtml(day, plan, att = {}, runs = null) {
 }
 
 function usageSummary(U) {
+  const so = U.until ? ` (so far, to ${U.until})` : '';
   const useful = U.staffMin - U.idleMin - U.extraDealerMin, pctUse = U.staffMin ? Math.round((useful / U.staffMin) * 100) : 0;
   const idlers = U.person.filter((p) => p.idleMin).sort((a, b) => b.idleMin - a.idleMin);
   return `<div class="grid" style="margin-top:12px">
-    <div class="tile"><div class="k">Table hours (PPM)</div><div class="v">${hm(U.tableMin)}</div></div>
-    <div class="tile"><div class="k">Staff hours on duty</div><div class="v">${hm(U.staffMin)}</div></div>
+    <div class="tile"><div class="k">Table hours${so}</div><div class="v">${hm(U.tableMin)}</div></div>
+    <div class="tile"><div class="k">Staff hours on duty${so}</div><div class="v">${hm(U.staffMin)}</div></div>
     <div class="tile"><div class="k">Idle staff time (no table)</div><div class="v" style="color:${U.idleMin ? 'var(--red)' : 'var(--green)'}">${hm(U.idleMin)}</div></div>
     <div class="tile"><div class="k">Extra dealer time</div><div class="v" style="color:${U.extraDealerMin ? 'var(--red)' : 'var(--green)'}">${hm(U.extraDealerMin)}</div><div class="small muted">dealers beyond tables + ${D.settings.dealerExtra}</div></div>
-    <div class="tile"><div class="k">Staff time used</div><div class="v">${pctUse}%</div></div></div>
+    <div class="tile"><div class="k">Staff time used${so}</div><div class="v">${pctUse}%</div></div></div>
     <div class="issues" style="margin-top:8px">${U.openSegs.length ? '' : '<div class="w">• No table ran — everyone on duty counts as idle.</div>'}
       ${idlers.length ? `<div class="w">• Idle: ${idlers.map((p) => `${esc(p.name)} ${hm(p.idleMin)} (${p.idle.map(([a, b]) => C.hourLabel(a) + '–' + C.hourLabel(b)).join(', ')})`).join(' · ')}</div>` : ''}
       ${U.extraSegs.length ? `<div class="w">• Extra dealers: ${U.extraSegs.map((x) => `${C.hourLabel(x.from)}–${C.hourLabel(x.to)} +${x.n}`).join(' · ')}</div>` : ''}</div>

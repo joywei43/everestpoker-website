@@ -139,4 +139,8 @@ assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, P('Wilmer'), 'A
 // Flexible people are not counted in staff usage.
 assert.equal(usage(up, { ...uctx, people: people.map((p) => p.name === 'Shout' ? { ...p, flexible: true } : p) }, [{ table: 'T1', from: 600, to: 960 }]).person.some((x) => x.name === 'Shout'), false);
 
+// Today so far: nothing after 'until' is counted.
+const sofar = usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }], [], 480);
+assert.equal(sofar.staffMin, 120, 'E 17:00–18:00 for Wilmer and Lhen only'); assert.equal(sofar.idleMin, 120, 'both idle before the 19:30 set-up');
+
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');
