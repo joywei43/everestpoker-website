@@ -414,6 +414,23 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   x = await er({ action: 'rebuy', member_no: '1' }); assert.equal(x.body.amount, 350);
   ev = (await call(`/tournament/${et}`, 'GET', null, maria)).body; assert.equal(ev.entries.filter((e) => e.member_no === 'EV-000001').length, 2, 'Re-Entry = new entry');
 }
+// Late entry: after registration closed / the add-on break, a supervisor lets it through (logged).
+{
+  const base = C.defaultConfig();
+  const lt2 = (await call('/tournament/create', 'POST', { name: 'Late test', day: C.manilaDay(Date.now()), config: { ...base, addon: { ...base.addon, enabled: true, double: true, contrib: 300, fee: 0, stack: 20000, max: 1 } } }, maria)).body.id;
+  const r3 = (b) => call(`/tournament/${lt2}/register`, 'POST', { method: 'cash', ...b }, maria);
+  await r3({ action: 'buyin', member_no: '1' }); await r3({ action: 'buyin', member_no: '2' });
+  await call(`/tournament/${lt2}/clock`, 'POST', { action: 'start' }, maria);
+  await call(`/tournament/${lt2}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(base) + 2 }, maria);
+  assert.match((await r3({ action: 'buyin', guest_name: 'Sir Toti' })).body.error, /closed/);
+  assert.equal((await r3({ action: 'buyin', guest_name: 'Sir Toti', late_approved_by: 'Nobody' })).status, 403);
+  let x = await r3({ action: 'buyin', guest_name: 'Sir Toti', late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+  let lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; const toti = lv2.entries.find((e) => e.name === 'Sir Toti');
+  assert.match((await r3({ action: 'addon', entry_id: toti.id, double: true })).body.error, /Add-on is over/);
+  x = await r3({ action: 'addon', entry_id: toti.id, double: true, late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 600);
+  lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body;
+  assert.ok(lv2.events.some((e) => /Sir Toti · Double Add-on · LATE \(approved by Joy\)/.test(e.detail)));
+}
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
   const w = (await call('/tournament/create', 'POST', { name: 'Waiting test', config: { ...C.defaultConfig(), buyin: { contrib: 500, fee: 100, stack: 10000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 500, fee: 100, stack: 10000 }, tables: [{ name: 'W1', seats: 3, open: true }, { name: 'W2', seats: 3, open: false }] } }, maria)).body.id;
