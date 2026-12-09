@@ -2012,6 +2012,17 @@ function mcReset(){S.mc={uid:'',look:null,mode:'exist',q:'',list:[],pick:null,ca
 async function mcSetCard(uid){if(!S.mc)mcReset();const keep=S.mc;S.mc={...keep,uid,look:{loading:true},err:'',ok:''};render();
  try{const r=await api('/cage/card/'+encodeURIComponent(uid));S.mc.look=r;if(r.unknown||r.inactive)S.mc.mode=S.mc.mode||'exist'}catch(e){S.mc.look={error:errMsg(e)}}render()}
 async function mcPick(m){S.mc.pick=m;S.mc.cards=null;S.mc.photo='';render();try{const r=await api('/cage/cards?member_no='+encodeURIComponent(m.member_no));S.mc.cards=r.cards||[]}catch(e){S.mc.cards=[]}render()}
+// Cards given: every card in use with its member (search, newest first). Tapping a row opens that member like "Find the member".
+const MCA={list:null,at:0,loading:false,err:'',q:'',off:false};
+function mcAllLoad(force){if(MCA.loading||(!force&&MCA.list&&Date.now()-MCA.at<30000))return;MCA.loading=true;
+ api('/cage/cards?all=1'+(MCA.off?'&off=1':'')).then(r=>{MCA.list=r.cards||[];MCA.err=''}).catch(e=>{MCA.err=errMsg(e)}).finally(()=>{MCA.loading=false;MCA.at=Date.now();if(S.tab==='cards'&&S.mc&&!S.mc.uid&&!S.mc.pick)mcAllPaint()})}
+function mcAllRows(){const q=MCA.q.trim().toLowerCase().replace(/^#/,'');const L=(MCA.list||[]).filter(x=>!q||[x.uid,x.member.member_no,x.member.name,x.member.nickname,x.member.nationality].some(v=>String(v||'').toLowerCase().includes(q)));
+ const act=(MCA.list||[]).filter(x=>x.active).length;
+ return `<div class="sub" style="margin:6px 0">${MCA.list?`${act} card${act===1?'':'s'} in use${MCA.off?` · ${(MCA.list.length-act)} turned off / replaced`:''}${q?` · ${L.length} shown`:''}`:MCA.err?`<span class="neg">${esc(MCA.err)}</span>`:'Loading…'}</div>
+ ${MCA.list?`<div style="overflow-x:auto"><table><tr><th>Member</th><th>Name</th><th>Nationality</th><th>Card</th><th>Given</th><th>By</th></tr>${L.map(x=>`<tr class="${x.active?'':'muted'}" data-mcall="${esc(x.member.member_no)}" style="cursor:pointer"><td class="num"><b>#${esc(x.member.member_no)}</b></td><td>${esc(x.member.nickname||x.member.name)}${x.member.nickname&&x.member.name&&x.member.name!==x.member.nickname&&x.member.name!==x.member.member_no?`<div class="sub">${esc(x.member.name)}</div>`:''}</td><td>${esc(x.member.nationality||'—')}</td><td class="num">${esc(x.uid)}${x.active?'':`<div class="sub">Off ${x.replaced_at?new Date(x.replaced_at*1000).toLocaleDateString('en-GB'):''}</div>`}</td><td class="num">${new Date(x.linked_at*1000).toLocaleDateString('en-GB')}</td><td>${esc(x.linked_by||'')}${x.approved_by&&x.approved_by!==x.linked_by?`<div class="sub">OK ${esc(x.approved_by)}</div>`:''}</td></tr>`).join('')||'<tr><td colspan="6" class="sub">No cards match</td></tr>'}</table></div>`:''}`}
+function mcAllPaint(){const el=$('mc-all-body');if(!el)return;el.innerHTML=mcAllRows();bindMcAll()}
+function bindMcAll(){document.querySelectorAll('[data-mcall]').forEach(r=>r.onclick=()=>{const x=(MCA.list||[]).find(y=>y.member.member_no===r.dataset.mcall);if(!x)return;S.mc.err='';mcPick(x.member);window.scrollTo(0,0)})}
+function vMcAll(){mcAllLoad();return `<h2 style="margin-top:22px">Cards given 已發卡會員</h2><div class="card" style="max-width:900px"><div class="flex" style="gap:10px;align-items:center;flex-wrap:wrap"><input id="mc-all-q" autocomplete="off" placeholder="Search member number, name, nationality or card" value="${esc(MCA.q)}" style="flex:1;min-width:220px"><label style="display:flex;gap:6px;align-items:center;color:var(--ink)"><input type="checkbox" id="mc-all-off" style="width:auto" ${MCA.off?'checked':''}> Show turned-off cards</label><button class="link" id="mc-all-re">Refresh</button></div><div id="mc-all-body">${mcAllRows()}</div><div class="sub" style="margin-top:6px">Tap a row to open the member (replace or turn off the card).</div></div>`}
 function vCards(){if(!S.mc)mcReset();const c=S.mc,look=c.look,ro=S.role==='senior';
  const owner=look&&look.member&&!look.unknown;
  const cardBox=!c.uid?`<div class="mc-tap"><div style="flex:1"><b style="font-size:17px">Tap the card on the reader</b><div class="sub">Or type the card number: <input id="mc-uid" style="max-width:200px;display:inline-block" placeholder="Card number"> <button id="mc-uid-go">Use</button></div></div></div>
@@ -2042,14 +2053,17 @@ function vCards(){if(!S.mc)mcReset();const c=S.mc,look=c.look,ro=S.role==='senio
    ${apprBlock(c,'mc')}
    <div class="err">${esc(c.err)}</div><div class="ok-t" style="margin-top:6px">${esc(c.ok)}</div>
    <div class="flex" style="margin-top:12px"><button class="primary" id="mc-go" ${c.busy||!who?'disabled':''} style="padding:12px 18px">${c.mode==='exist'?(c.pick?`Link card to ${esc(c.pick.nickname||c.pick.name)} #${esc(c.pick.member_no)}`:'Link card'):'Create member and link card'}</button></div></div>`}
- return `<h2>Member Card 會員卡</h2><div class="sub" style="max-width:760px">The card only holds its own number. It points to the member in Admin → Members. Giving, replacing and turning off cards needs a manager (their Admin login).</div>${c.ok&&!c.uid?`<div class="note ok" style="max-width:680px;margin-top:10px">${esc(c.ok)}</div>`:''}${cardBox}${body}`}
+ return `<h2>Member Card 會員卡</h2><div class="sub" style="max-width:760px">The card only holds its own number. It points to the member in Admin → Members. Giving, replacing and turning off cards needs a manager (their Admin login).</div>${c.ok&&!c.uid?`<div class="note ok" style="max-width:680px;margin-top:10px">${esc(c.ok)}</div>`:''}${cardBox}${body}${!c.uid&&!c.pick?vMcAll():''}`}
 function bindCards(){if(S.tab!=='cards'){bindCardPanel();return}const c=S.mc;if(!c)return;
+ const aq=$('mc-all-q');if(aq)aq.oninput=()=>{MCA.q=aq.value;const el=$('mc-all-body');if(el){el.innerHTML=mcAllRows();bindMcAll()}};
+ if($('mc-all-off'))$('mc-all-off').onchange=()=>{MCA.off=$('mc-all-off').checked;MCA.list=null;mcAllLoad(true);mcAllPaint()};
+ if($('mc-all-re'))$('mc-all-re').onclick=()=>{mcAllLoad(true)};bindMcAll();
  const keep=()=>{const u=$('mc-au');if(u)c.approver=u.value;const p=$('mc-ap');if(p)c.pin=p.value;const n=$('mc-name');if(n)c.name=n.value;const o=$('mc-nato');if(o)c.natOther=o.value};
  const natOf=()=>(c.natSel==='other'?c.natOther:c.natSel).trim();
  const fi=$('mc-find');if(fi)fi.oninput=()=>{c.q=fi.value;memberSearch(fi.value,list=>{c.list=list;const box=$('mc-findsugg');if(!box)return;box.innerHTML=list.map((m,i)=>`<button type="button" data-mcfind="${i}"><b>#${esc(m.member_no)}</b> ${esc(m.nickname||m.name)}${m.nationality?' <span class="sub">· '+esc(m.nationality)+'</span>':''}</button>`).join('');
   box.querySelectorAll('[data-mcfind]').forEach(b=>b.onclick=()=>{c.err='';mcPick(c.list[Number(b.dataset.mcfind)])})})};
  document.querySelectorAll('[data-mcoff]').forEach(b=>b.onclick=async()=>{keep();c.err='';if(!isManagerLogin()&&!c.approver){c.err='Choose who approved. 請選擇核准主管。';render();return}c.busy=true;render();
-  try{await api('/cage/card/off','POST',{uid:b.dataset.mcoff,...apprBody(c)});const who=c.pick;c.busy=false;c.pin='';c.ok=`Card ${b.dataset.mcoff} turned off for ${who.nickname||who.name}. Tap a new card to replace it.`;await mcPick(who)}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}});
+  try{await api('/cage/card/off','POST',{uid:b.dataset.mcoff,...apprBody(c)});const who=c.pick;MCA.at=0;c.busy=false;c.pin='';c.ok=`Card ${b.dataset.mcoff} turned off for ${who.nickname||who.name}. Tap a new card to replace it.`;await mcPick(who)}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}});
  if($('mc-uid-go'))$('mc-uid-go').onclick=()=>{const u=cardUid($('mc-uid').value);if(u)mcSetCard(u);else flash('Not a card number')};
  if($('mc-clear'))$('mc-clear').onclick=()=>{mcReset();render()};
  document.querySelectorAll('[data-mfield="mcmode"] button').forEach(b=>b.onclick=()=>{keep();c.mode=b.dataset.v;c.err='';c.dups=null;render()});
@@ -2066,7 +2080,7 @@ function bindCards(){if(S.tab!=='cards'){bindCardPanel();return}const c=S.mc;if(
  const needAppr=()=>!isManagerLogin()&&!c.approver;
  const link=async no=>api('/cage/card/link','POST',{uid:c.uid,member_no:no,...apprBody(c)});
  if($('mc-off'))$('mc-off').onclick=async()=>{keep();c.err='';if(needAppr()){c.err='Choose who approved. 請選擇核准主管。';render();return}c.busy=true;render();
-  try{await api('/cage/card/off','POST',{uid:c.uid,...apprBody(c)});const was=c.look.member;mcReset();S.mc.ok=`Card turned off${was?' for '+(was.nickname||was.name):''}.`;render()}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}};
+  try{await api('/cage/card/off','POST',{uid:c.uid,...apprBody(c)});MCA.at=0;const was=c.look.member;mcReset();S.mc.ok=`Card turned off${was?' for '+(was.nickname||was.name):''}.`;render()}catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}};
  if($('mc-go'))$('mc-go').onclick=async()=>{keep();c.err='';
   if(c.mode==='exist'&&!c.pick)c.err='Choose the member.';else if(c.mode==='new'&&!c.name.trim())c.err='Write the name.';else if(c.mode==='new'&&!natOf())c.err='Choose the nationality.';else if(needAppr())c.err='Choose who approved. 請選擇核准主管。';
   if(c.err){render();return}c.busy=true;render();
@@ -2076,7 +2090,7 @@ function bindCards(){if(S.tab!=='cards'){bindCardPanel();return}const c=S.mc;if(
     m={member_no:r.member_no,nickname:c.name.trim(),name:c.name.trim(),nationality:natOf()};c.mode='exist';c.pick=m;c.list=[m];c.forceNew=false}
    if(c.photo){await api('/members/'+encodeURIComponent(m.member_no)+'/photo','PUT',{data:c.photo});PHOTOS[m.member_no]=c.photo}
    await link(m.member_no);
-   const done=`Card ${c.uid} now belongs to ${m.nickname||m.name} #${m.member_no}.`;mcReset();S.mc.ok=done;render();flash(done)}
+   MCA.at=0;const done=`Card ${c.uid} now belongs to ${m.nickname||m.name} #${m.member_no}.`;mcReset();S.mc.ok=done;render();flash(done)}
   catch(e){c.busy=false;c.pin='';c.err=errMsg(e);render()}}}
 
 /* ----- Test mode (master only): practise the day without touching the books ----- */
