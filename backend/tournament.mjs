@@ -144,13 +144,13 @@ function cageVoidStmts(env, now, user, cid, reason) {
       .bind(str(reason, 200), new Date(now * 1000).toISOString(), str(user || '', 60), now, str(user || '', 60), cid),
   ];
 }
-// Money in: cash goes to the on-day cash, chips to the chip float; the fee is income; a comp ticket costs the house its prize money.
+// Money in: cash goes to the tournament cash pouch (kept apart from on-day cash, counted on its own at the close), chips to the chip float; the fee is income; a comp ticket costs the house its prize money.
 // Profit and loss = what was paid minus what goes into the prize pool: the fee normally, 0 with the fee waived,
 // a cost when a special price or a ticket is below the prize pool part.
 function moneyIn(method, paid, contrib, bounty = 0) {
   const v = paid - contrib - bounty;
   const pl = v ? { cat: method === 'ticket' ? 'Tournament tickets (comp)' : v > 0 ? 'Tournament fees' : 'Tournament discounts', v } : null;
-  if (method === 'cash') return { medium: 'cash', legs: paid ? [{ a: 'day', m: 'cash', v: paid }] : [], pl };
+  if (method === 'cash') return { medium: 'cash', legs: paid ? [{ a: 'tour', m: 'cash', v: paid }] : [], pl };
   if (method === 'chips') return { medium: 'chips', legs: paid ? [{ a: 'chip', m: 'chips', v: paid }] : [], pl };
   return { medium: null, legs: [], pl };
 }
@@ -441,7 +441,7 @@ async function pay(env, id, now, user, b) {
     const stmts = [];
     let cid = '';
     if (amount) {
-      const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'day', m: 'cash', v: -amount }], pl: null, tourney: id,
+      const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
         summary: `Tournament ${s.t.name} · prize ${C.ordinal(e.place)} place · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''}${amount !== due ? ' (due ' + C.peso(due) + ': ' + str(b.note, 120) + ')' : ''}` });
       cid = c.cid; stmts.push(...c.stmts);
     }
@@ -475,7 +475,7 @@ async function payBounty(env, id, now, user, b) {
     if (!owed.length) throw err('No bounty to collect.');
     const amount = owed.reduce((a, v) => a + v.bounty, 0), method = b.method === 'chips' ? 'chips' : 'cash';
     const who = `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`;
-    const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'day', m: 'cash', v: -amount }], pl: null, tourney: id,
+    const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
       summary: `Tournament ${s.t.name} · bounty × ${owed.length} · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''} (${owed.map((v) => v.nick || v.name).join(', ')})` });
     const stmts = [
       env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,'bounty',?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")

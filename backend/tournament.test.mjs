@@ -38,7 +38,7 @@ let r = await call('/tournament/create', 'POST', { name: 'Daily 1K', day: C.mani
 assert.equal(r.status, 200); const id = r.body.id;
 assert.equal((await call(`/tournament/${id}/register`, 'POST', { action: 'buyin', member_no: '1', method: 'cash' }, sen)).status, 403, 'senior dealer read only');
 
-// Buy-ins by member number; the seat is given; money lands in the cage (cash in the on-day pouch, fee as income).
+// Buy-ins by member number; the seat is given; money lands in the cage (cash in the tournament cash pouch, fee as income).
 const reg = (no, action = 'buyin', method = 'cash') => call(`/tournament/${id}/register`, 'POST', { action, member_no: no, method }, maria);
 for (let i = 1; i <= 10; i++) { r = await reg(String(i)); assert.equal(r.status, 200, JSON.stringify(r.body)); assert.ok(r.body.seat.table); }
 assert.equal((await reg('1')).status, 409, 'second buy-in refused: use Rebuy');
@@ -48,7 +48,7 @@ let v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
 assert.equal(v.summary.entries, 10); assert.equal(v.summary.contributions, 9000); assert.equal(v.summary.pool, 10000); assert.equal(v.summary.overlay, 1000);
 assert.deepEqual(C.tableCounts(v.config.tables, v.entries.map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }))).map((t) => t.n), [6, 4], 'T1 fills first, then T2');
 let ce = cageEntries();
-assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'day', m: 'cash', v: 1000 }]); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
+assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'tour', m: 'cash', v: 1000 }]); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
 assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(ce[0].date));
 
 // Start the clock; bust during late registration (no place), then rebuy gets a new seat.
@@ -110,7 +110,7 @@ assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, car
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, method: 'cash', card_uid: cardOf(t2.member_no) }, maria)).status, 200);
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, card_uid: cardOf(t2.member_no) }, maria)).status, 400, 'paid once');
 assert.equal((await call(`/tournament/${id}`, 'GET', null, maria)).body.tx.find((x) => x.kind === 'payout').card_uid, cardOf(t2.member_no));
-assert.deepEqual(cageEntries().pop().legs, [{ a: 'day', m: 'cash', v: -t2.due }]);
+assert.deepEqual(cageEntries().pop().legs, [{ a: 'tour', m: 'cash', v: -t2.due }]);
 // Finish: overlay recorded once as a cost.
 assert.equal((await call(`/tournament/${id}/finish`, 'POST', {}, maria)).status, 200);
 const ov = cageEntries().find((e) => e.type === 'tourney_adj');
