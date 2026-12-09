@@ -128,7 +128,9 @@ function seatWaiting(env, id, now, user, tables, seated, entries) {
 }
 
 // A cage ledger entry (the cage page reads these like its own records).
-function cageStmts(env, now, user, data) {
+// A test tournament (practice) writes nothing to the cage books: cid '' and no statements.
+function cageStmts(env, now, user, test, data) {
+  if (test) return { cid: '', stmts: [] };
   const cid = 'tn' + Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
   const doc = { date: cageDay(now), time: manilaTime(now), createdAt: new Date(now * 1000).toISOString(), voided: false, player: null, note: '', by: str(user || '', 60), ...data };
   return { cid, stmts: [
@@ -309,7 +311,7 @@ async function register(env, id, now, user, b) {
     const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
     const lateTxt = late ? ` · LATE (approved by ${lateBy})` : '';
     const special = lateTxt + (promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '');
-    const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
+    const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
       summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${method === 'ticket' ? ` · paid with a ticket worth ${C.peso(ticketValue)}` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
     const cid = c ? c.cid : '';
     // The money record right after the new entry (it takes the entry's id), the cage record after that.
@@ -469,7 +471,7 @@ async function pay(env, id, now, user, b) {
     const stmts = [];
     let cid = '';
     if (amount) {
-      const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
+      const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
         summary: `Tournament ${s.t.name} · prize ${C.ordinal(e.place)} place · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''}${amount !== due ? ' (due ' + C.peso(due) + ': ' + str(b.note, 120) + ')' : ''}` });
       cid = c.cid; stmts.push(...c.stmts);
     }
@@ -503,7 +505,7 @@ async function payBounty(env, id, now, user, b) {
     if (!owed.length) throw err('No bounty to collect.');
     const amount = owed.reduce((a, v) => a + v.bounty, 0), method = b.method === 'chips' ? 'chips' : 'cash';
     const who = `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`;
-    const c = cageStmts(env, now, user, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
+    const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
       summary: `Tournament ${s.t.name} · bounty × ${owed.length} · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''} (${owed.map((v) => v.nick || v.name).join(', ')})` });
     const stmts = [
       env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,'bounty',?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
@@ -532,12 +534,12 @@ async function finish(env, id, now, user, b) {
     const sum = summarize(s, now * 1000);
     const finishIds = [];
     if (sum.service || sum.leaderboard) {
-      const c = cageStmts(env, now, user, { type: 'tourney_adj', method: null, medium: null, amount: sum.service + sum.leaderboard, legs: [], pl: null, tourney: id,
+      const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: sum.service + sum.leaderboard, legs: [], pl: null, tourney: id,
         summary: `Tournament ${s.t.name} · kept from the prize pool: ${sum.service ? `Staff / Service fee ${C.peso(sum.service)} (${s.cfg.prize.servicePct}%)` : ''}${sum.service && sum.leaderboard ? ' · ' : ''}${sum.leaderboard ? `Leaderboard ${C.peso(sum.leaderboard)} (${s.cfg.prize.leaderboardPct}%)` : ''}` });
       stmts.push(...c.stmts); finishIds.push(c.cid);
     }
     if (sum.overlay) {
-      const c = cageStmts(env, now, user, { type: 'tourney_adj', method: null, medium: null, amount: Math.abs(sum.overlay), legs: [], tourney: id,
+      const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: Math.abs(sum.overlay), legs: [], tourney: id,
         pl: { cat: sum.overlay > 0 ? 'Tournament overlay' : 'Tournament prize pool kept', v: -sum.overlay },
         summary: `Tournament ${s.t.name} · ${sum.overlay > 0 ? `overlay ${C.peso(sum.overlay)} (guarantee ${C.peso(sum.pool)}, players put in ${C.peso(sum.contributions)})` : `prize pool kept ${C.peso(-sum.overlay)}`}` });
       stmts.push(...c.stmts); finishIds.push(c.cid);
@@ -553,8 +555,8 @@ async function finish(env, id, now, user, b) {
 async function publicView(env, idParam, now) {
   let t;
   if (idParam && idParam !== 'latest') t = await env.DB.prepare("SELECT id FROM tourneys WHERE id=? AND status<>'cancelled'").bind(Number(idParam)).first();
-  else t = await env.DB.prepare("SELECT id FROM tourneys WHERE status IN ('running','setup') ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, day DESC, updated_at DESC LIMIT 1").first()
-    || await env.DB.prepare("SELECT id FROM tourneys WHERE status='finished' ORDER BY finished_at DESC LIMIT 1").first();
+  else t = await env.DB.prepare("SELECT id FROM tourneys WHERE status IN ('running','setup') AND COALESCE(json_extract(config,'$.test'),0)=0 ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, day DESC, updated_at DESC LIMIT 1").first()
+    || await env.DB.prepare("SELECT id FROM tourneys WHERE status='finished' AND COALESCE(json_extract(config,'$.test'),0)=0 ORDER BY finished_at DESC LIMIT 1").first();
   if (!t) return { none: true, serverNow: now * 1000 };
   const s = await load(env, t.id), sum = summarize(s, now * 1000);
   const events = await all(env.DB.prepare("SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? AND kind IN ('bust','win','move') ORDER BY id DESC LIMIT 6").bind(t.id));
@@ -565,7 +567,7 @@ async function publicView(env, idParam, now) {
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
-    subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, minPlayers: s.cfg.minPlayers, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
+    test: !!s.cfg.test, subtitle: s.cfg.subtitle, startTime: s.cfg.startTime, minPlayers: s.cfg.minPlayers, footer: s.cfg.display.footer, announcement: s.cfg.announcement, h4h: s.cfg.h4h,
     levels: s.cfg.levels, clock: s.clock, lateRegIdx: s.cfg.lateRegIdx, regClosed: s.cfg.regClosed,
     rebuyLabel: s.cfg.rebuy.label, rebuyOn: s.cfg.rebuy.enabled, addonOn: s.cfg.addon.enabled,
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
@@ -628,7 +630,7 @@ function cleanPoints(p) {
   return { type: 'formula', mult: Math.min(1000, Math.max(1, Number(o.mult) || 10)), itmOnly: !!o.itmOnly };
 }
 async function results(env, where, ...args) {
-  const ts = await all(env.DB.prepare(`SELECT * FROM tourneys WHERE status IN ('running','finished') ${where} ORDER BY day,id`).bind(...args));
+  const ts = await all(env.DB.prepare(`SELECT * FROM tourneys WHERE status IN ('running','finished') AND COALESCE(json_extract(config,'$.test'),0)=0 ${where} ORDER BY day,id`).bind(...args));
   const out = [];
   for (const t of ts) {
     const s = await load(env, t.id), sum = summarize(s, Date.now());
@@ -665,7 +667,7 @@ async function leaderboard(env, seriesId) {
 async function memberHistory(env, no) {
   const m = await env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(no)).first();
   if (!m) throw err('Member not found.', 404);
-  const ids = await all(env.DB.prepare("SELECT DISTINCT tourney_id FROM tourney_entries WHERE member_id=? AND status<>'void'").bind(m.id));
+  const ids = await all(env.DB.prepare("SELECT DISTINCT e.tourney_id FROM tourney_entries e JOIN tourneys t ON t.id=e.tourney_id WHERE e.member_id=? AND e.status<>'void' AND COALESCE(json_extract(t.config,'$.test'),0)=0").bind(m.id));
   const series = new Map((await all(env.DB.prepare('SELECT * FROM tourney_series'))).map((x) => [x.id, x]));
   const out = [];
   for (const { tourney_id } of ids) {
@@ -803,7 +805,7 @@ async function route(req, env, path, now, reply, user, role) {
       const live = tx.filter((x) => !x.voided);
       const active = await env.DB.prepare("SELECT COUNT(*) n FROM tourney_entries WHERE tourney_id=? AND status IN ('active','waiting')").bind(t.id).first();
       const cfg = JSON.parse(t.config);
-      list.push({ id: t.id, name: t.name, day: t.day, start: cfg.startTime || '', status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
+      list.push({ id: t.id, name: t.name, day: t.day, start: cfg.startTime || '', test: !!cfg.test, status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
         pool: C.prizePool(cfg.prize || {}, live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0)).pool });
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });
@@ -830,11 +832,11 @@ async function route(req, env, path, now, reply, user, role) {
     const day = DAY.test(b.day || '') ? b.day : manilaDay(now);
     let cfg = b.config;
     if (b.copy_from) { const src = await env.DB.prepare('SELECT config FROM tourneys WHERE id=?').bind(Number(b.copy_from)).first(); if (src) cfg = { ...JSON.parse(src.config), payoutOverride: null, announcement: '', h4h: false, regClosed: false }; }
-    cfg = C.cleanConfig(cfg || C.defaultConfig());
+    cfg = C.cleanConfig({ ...(cfg || C.defaultConfig()), test: !!b.test });
     const clock = { idx: 0, running: false, remaining: C.itemMs(cfg.levels[0]), endsAt: null, startedAt: null };
     const r = await env.DB.prepare("INSERT INTO tourneys(series_id,name,day,status,config,clock,version,created_at,created_by,updated_at) VALUES(?,?,?,'setup',?,?,1,?,?,?) RETURNING id")
       .bind(b.series_id ? Number(b.series_id) : null, name, day, JSON.stringify(cfg), JSON.stringify(clock), now, str(user || '', 60), now).first();
-    await auditStmt(env, now, user || 'staff', 'tournament.create', `New tournament ${name} (${day})`).run();
+    await auditStmt(env, now, user || 'staff', 'tournament.create', `New ${b.test ? 'TEST ' : ''}tournament ${name} (${day})`).run();
     return reply({ ok: true, id: r.id });
   }
   const m = /^\/tournament\/(\d+)(?:\/([a-z]+))?$/.exec(path);
@@ -847,7 +849,7 @@ async function route(req, env, path, now, reply, user, role) {
     const res = await mutate(env, id, now, user, async (s) => {
       const stmts = [];
       if (b.config) {
-        const cfg = C.cleanConfig(b.config);
+        const cfg = C.cleanConfig({ ...b.config, test: !!s.cfg.test }); // test or real is fixed when the tournament is created
         // Changing the payout amounts by hand needs a supervisor; going back to the ITM template does not.
         const before = JSON.stringify(s.cfg.payoutOverride || null), after = JSON.stringify(cfg.payoutOverride || null);
         if (!cfg.payoutOverride) cfg.payoutOverrideBy = null;

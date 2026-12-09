@@ -450,6 +450,7 @@ export function cleanConfig(input) {
   if (Array.isArray(c.payoutOverride) && c.payoutOverride.length) override = c.payoutOverride.slice(0, 300).map((x) => ({ amount: int(x && x.amount), note: txt(x && x.note, 60) }));
   const out = {
     subtitle: txt(c.subtitle, 120),
+    test: !!c.test, // practice tournament: no cage records, not in results / leaderboards
     startTime: (() => { try { return parseTime(c.startTime); } catch { return ''; } })(),
     minPlayers: int(c.minPlayers, 0, 500),
     buyin: money(c.buyin, d.buyin),
