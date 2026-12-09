@@ -449,7 +449,7 @@ function tablesView() {
     const e = map.get(t.name).get(n), drop = `data-drop-t="${esc(t.name)}" data-drop-s="${n}"`;
     if (!e) { const target = S.tile && !S.multi && !(mt && mt.balance); return `<button class="seat empty ${target ? 'target' : ''}" ${drop} ${target ? `data-act="move-here" data-t="${esc(t.name)}" data-s="${n}"` : ''}><div class="n">Seat ${n}</div>${target ? '<div class="p" style="color:#9fe3bd">Move here</div>' : big ? '<div class="p sub">empty</div>' : ''}</button>`; }
     const cls = S.picked.includes(e.id) ? 'picked' : S.tile === e.id ? 'sel' : '';
-    return `<button class="seat ${cls}" draggable="${S.multi ? 'false' : 'true'}" data-drag="${e.id}" ${drop} data-act="tile" data-id="${e.id}"><div class="n">Seat ${n}${e.addons ? ' · A' : ''}</div><div class="p">${esc(nick(e))}</div><div class="m">${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</div></button>`;
+    return `<button class="seat ${cls}" draggable="${S.multi ? 'false' : 'true'}" data-drag="${e.id}" ${drop} data-act="tile" data-id="${e.id}"><div class="n">Seat ${n}${(() => { const t = C.extrasText(C.extrasByEntry(S.data.tx, S.data.entries).get(e.id), S.data.config.rebuy.label); return t ? ' · ' + esc(t) : ''; })()}</div><div class="p">${esc(nick(e))}</div><div class="m">${esc(e.member_no || 'guest')}${e.nationality ? ' · ' + esc(e.nationality) : ''}</div></button>`;
   };
   const oval = (t) => {
     const N = t.seats;

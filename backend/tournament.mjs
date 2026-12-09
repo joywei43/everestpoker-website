@@ -544,8 +544,9 @@ async function publicView(env, idParam, now) {
   const s = await load(env, t.id), sum = summarize(s, now * 1000);
   const events = await all(env.DB.prepare("SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? AND kind IN ('bust','win','move') ORDER BY id DESC LIMIT 6").bind(t.id));
   // Seats board: nickname (2nd Entry …) and member number.
+  const ext = C.extrasByEntry(s.tx, s.entries);
   const eno = C.entryNumbers(s.entries), tvName = (e) => publicNick(e) + C.entryTag(eno.get(e.id) || 1);
-  const map = C.seatMap(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat, nick: tvName(e), no: e.member_no || '' })));
+  const map = C.seatMap(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat, nick: tvName(e), no: e.member_no || '', x: C.extrasText(ext.get(e.id), s.cfg.rebuy.label) })));
   const busted = s.entries.filter((e) => e.status === 'busted' && e.busted_at).sort((a, b) => b.busted_at - a.busted_at).slice(0, 8).map((e) => ({ nick: publicNick(e), place: e.place, place_to: e.place_to }));
   return {
     id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, version: s.t.version, serverNow: now * 1000,
@@ -555,7 +556,7 @@ async function publicView(env, idParam, now) {
     buyin: s.cfg.buyin, rebuy: { contrib: s.cfg.rebuy.contrib, fee: s.cfg.rebuy.fee, stack: s.cfg.rebuy.stack }, addon: { contrib: s.cfg.addon.contrib, fee: s.cfg.addon.fee, stack: s.cfg.addon.stack },
     stats: { remaining: sum.remaining, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, chips: sum.chips, avg: sum.avg, paid: sum.payouts.places, pool: sum.pool, guaranteed: s.cfg.prize.mode === 'guaranteed' ? s.cfg.prize.guarantee : 0 },
     payouts: sum.payouts.rows.map((r) => ({ amount: r.amount, note: r.note })),
-    tables: s.cfg.tables.filter((x) => x.open).map((x) => ({ name: x.name, seats: Array.from({ length: x.seats }, (_, i) => { const p = map.get(x.name).get(i + 1); return p ? { n: p.nick, no: p.no } : ''; }) })),
+    tables: s.cfg.tables.filter((x) => x.open).map((x) => ({ name: x.name, seats: Array.from({ length: x.seats }, (_, i) => { const p = map.get(x.name).get(i + 1); return p ? { n: p.nick, no: p.no, x: p.x } : ''; }) })),
     winner: (() => { const w = s.entries.find((e) => e.place === 1 && e.status !== 'void'); return w ? publicNick(w) : ''; })(),
     waiting: waitingOf(s.entries).map(tvName),
     busted, events: events.map((e) => ({ at: e.at, kind: e.kind, detail: e.kind === 'move' ? '' : e.detail })),
