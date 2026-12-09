@@ -121,7 +121,7 @@ function render() {
       ${live.length ? `<select id="embedt" style="width:auto;min-width:260px">${live.map((t) => `<option value="${t.id}" ${t.id === S.tid ? 'selected' : ''}>${t.test ? 'TEST · ' : ''}${t.start ? esc(t.start) + ' · ' : ''}${esc(t.name)}${t.status === 'running' ? ' · running' : ''}</option>`).join('')}</select>` : ''}
       ${d ? statusPill(st) : ''}<span class="sub">Buy-in · Rebuy · Add-on · Prizes · Bounties — tap the member card</span>
       <a href="/tournament/${S.tid ? '#/t/' + S.tid + '/clock' : ''}" target="_blank" rel="noopener" style="margin-left:auto"><button>Tournament Director ↗</button></a></div>
-      ${d && d.config.test ? testBanner() : ''}<main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
+      ${d ? approvalBanner() : ''}${d && d.config.test ? testBanner() : ''}<main id="view">${!S.tid ? '<div class="note warn">No tournament today. Only today\'s tournaments (and ones already running) show here — create one in the Tournament Director (button above).</div>' : !d ? '<div class="sub">Loading…</div>' : cageView()}</main>`;
     tick(); return;
   }
   root.innerHTML = `<header class="top"><a href="#/" class="brand" style="text-decoration:none">EVEREST<small>TOURNAMENT DIRECTOR</small></a>
@@ -129,11 +129,19 @@ function render() {
       <a href="./display/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Open TV ↗</button></a><a href="./display/?t=${d.tourney.id}&view=tables" target="_blank" rel="noopener"><button>Seats TV ↗</button></a><a href="./floor/?t=${d.tourney.id}" target="_blank" rel="noopener"><button>Floor phone ↗</button></a>` : ''}
     <span class="who">${r.page !== 'lobby' ? '<a href="#/">All tournaments</a> ·' : ''} <a href="#/leaderboard">Leaderboard</a> · <a href="#/member">Player results</a> · <a href="../cage/">Cage</a> · <b>${esc(S.user)}</b>${readOnly() ? ' <span class="pill">read only</span>' : ''} <button class="link" data-act="logout">Sign out</button></span></header>
     ${r.page === 't' ? `<nav class="tabs">${tabs.map(([k, l]) => `<a href="#/t/${S.tid}/${k}" class="${r.view === k ? 'on' : ''}">${l}</a>`).join('')}</nav>` : ''}
-    ${r.page === 't' && d && d.config.test ? testBanner() : r.page === 't' && d && !readOnly() ? `<div style="text-align:right;padding:4px 18px 0"><button class="link" data-act="test-copy">🧪 Make a TEST copy of this tournament (practice)</button></div>` : ''}
+    ${r.page === 't' && d ? approvalBanner() : ''}${r.page === 't' && d && d.config.test ? testBanner() : r.page === 't' && d && !readOnly() ? `<div style="text-align:right;padding:4px 18px 0"><button class="link" data-act="test-copy">🧪 Make a TEST copy of this tournament (practice)</button></div>` : ''}
     <main id="view">${body()}</main>`;
   tick();
 }
 // Practice tournament: the same screens, but nothing reaches the Cage books, leaderboards or player results.
+// Supervisors (admin / master) see the open requests and approve them from their own login.
+function approvalBanner() {
+  const d = S.data; if (!d || !isManager()) return '';
+  const P = (d.requests || []).filter((r) => r.status === 'pending');
+  if (!P.length) return '';
+  return `<div style="margin:10px 18px 0;padding:10px 14px;border:1px solid #E8A317;background:rgba(232,163,23,.12);border-radius:10px"><b style="color:#F2C14E">Approval needed · ${P.length}</b>
+    ${P.map((r) => { const e = d.entries.find((x) => x.id === r.entry_id) || {}; return `<div class="row" style="margin-top:6px"><span>Pay <b>${esc(nick(e))}</b> #${esc(e.member_no || '')} · ${C.ordinal(e.place || 0)} · <b>${C.peso(r.amount)}</b> ${esc(r.method)} <b>without the member card</b> — ${esc(r.reason)} <span class="sub">· asked by ${esc(r.requested_by)} ${tm(r.requested_at)}</span></span><button class="go" data-act="decide" data-k="yes" data-id="${r.id}">Approve</button><button data-act="decide" data-k="no" data-id="${r.id}">Reject</button></div>`; }).join('')}</div>`;
+}
 const testBanner = () => `<div style="margin:10px 18px 0;padding:10px 14px;border:1px solid #E8A317;background:rgba(232,163,23,.16);border-radius:10px"><b style="color:#F2C14E">TEST TOURNAMENT · practice 測試用</b> <span class="sub">Same screens as a real tournament. Buy-ins and prizes are not written to the Cage books, and results do not count for the leaderboard or player results. Use real member cards freely.</span></div>`;
 const statusPill = (s) => `<span class="pill ${{ running: 'run', setup: 'setup', finished: 'fin', cancelled: 'can' }[s] || ''}">${esc({ running: 'Running', setup: 'Not started', finished: 'Finished', cancelled: 'Cancelled' }[s] || s)}</span>`;
 function body() {
@@ -427,12 +435,20 @@ function guestChips() {
 function payForm(e, bountyAmount) {
   const isB = bountyAmount != null;
   const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
-  const ready = e.member_no ? !!(pc && pc.ok) : !!S.payAppr;
+  // No card: the Cage requests approval; an admin / master approves from their own login, then the prize can be paid.
+  const rq = !isB && e.member_no ? (S.data.requests || []).find((r) => r.entry_id === e.id && r.kind === 'pay') : null;
+  const rqOk = rq && rq.status === 'approved';
+  const ready = e.member_no ? !!(pc && pc.ok) || rqOk : !!S.payAppr;
+  const reqBox = !isB && e.member_no && !(pc && pc.ok)
+    ? (rqOk ? `<div class="note ok">✓ Approved by <b>${esc(rq.decided_by)}</b>: pay ${C.peso(rq.amount)} in ${esc(rq.method)} without the card (${esc(rq.reason)})</div>`
+      : rq ? `<div class="note warn">⏳ Waiting for a supervisor to approve: ${C.peso(rq.amount)} ${esc(rq.method)} · ${esc(rq.reason)} · asked by ${esc(rq.requested_by)}</div>`
+      : `<div class="row" style="margin-bottom:8px"><span class="sub">No member card?</span><input id="rqreason" placeholder="Why (e.g. card at home, ID checked)" style="flex:1;min-width:220px"><button data-act="payreq" data-id="${e.id}">Request approval</button></div>`)
+    : '';
   const idBox = e.member_no
     ? (pc && pc.ok ? `<div class="note ok">✓ Member card checked: ${esc(pc.name)} · #${esc(e.member_no)}</div>`
       : `<div class="tap" style="padding:12px;margin-bottom:8px"><div><b>Tap ${esc(nick(e))}'s member card now</b> to confirm it is ${isB ? 'them' : 'the winner'}. ${isB ? 'Bounties' : 'Prizes'} are paid only to the member.</div>${pc && !pc.ok ? `<div class="note bad" style="width:100%">${esc(pc.err)}</div>` : ''}</div>`)
     : `<div class="row" style="margin-bottom:8px"><span class="sub">Guest (no card) · ID checked by</span><select id="payappr" style="width:auto"><option value="">choose…</option>${(S.data.approvers || []).map((a) => `<option ${S.payAppr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
-  return `${idBox}<div class="row"><span class="sub">Pay</span><div class="seg"><button data-act="paym" data-k="cash" class="${S.method !== 'chips' ? 'on' : ''}">Cash</button><button data-act="paym" data-k="chips" class="${S.method === 'chips' ? 'on' : ''}">Chips</button></div>
+  return `${idBox}${reqBox}<div class="row"><span class="sub">Pay</span><div class="seg"><button data-act="paym" data-k="cash" class="${S.method !== 'chips' ? 'on' : ''}">Cash</button><button data-act="paym" data-k="chips" class="${S.method === 'chips' ? 'on' : ''}">Chips</button></div>
     ${isB ? `<b class="num" style="font-size:18px">${C.peso(bountyAmount)}</b>` : `<input id="payamt" type="number" value="${S.payAmt ?? e.due}" style="width:130px"><input id="paynote" placeholder="Reason if the amount is different (deal)" value="${esc(S.payNote)}" style="flex:1;min-width:200px">`}
     <button class="go" data-act="${isB ? 'paybounty-go' : 'pay-go'}" data-id="${e.id}" ${ready ? '' : 'disabled'}>Pay ${esc(nick(e))}${printMode() !== 'off' ? ' &amp; print receipt' : ''}</button><button data-act="payfor" data-id="">Cancel</button></div>`;
 }
@@ -1199,10 +1215,22 @@ const H = {
   },
   'payfor-go'(b) { location.hash = `#/t/${S.tid}/cage`; setTimeout(() => { S.payFor = Number(b.dataset.id); S.payKind = 'prize'; S.payCard = null; S.payAmt = null; S.payNote = ''; render(); }, 50); },
   paym(b) { S.method = b.dataset.k; render(); },
+  async payreq(b) {
+    const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), reason = ($('rqreason') || {}).value || '';
+    if (!reason.trim()) { toast('Write why the member card is not here.', true); return; }
+    const amount = Number($('payamt').value), note = $('paynote').value.trim();
+    await act('payrequest', { entry_id: e.id, amount, method: S.method === 'chips' ? 'chips' : 'cash', reason, note }, 'Approval requested · a supervisor approves it on their screen');
+  },
+  async decide(b) {
+    const ok = b.dataset.k === 'yes', r = (S.data.requests || []).find((x) => x.id === Number(b.dataset.id)), e = r && S.data.entries.find((x) => x.id === r.entry_id);
+    if (!r || !confirm(`${ok ? 'APPROVE' : 'Reject'}: pay ${e ? nick(e) + ' #' + e.member_no : ''} ${C.peso(r.amount)} in ${r.method} WITHOUT the member card?\nReason: ${r.reason}\nAsked by: ${r.requested_by}`)) return;
+    await act('decide', { request_id: r.id, approve: ok }, ok ? 'Approved' : 'Rejected');
+  },
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();
     if (!confirm(`Pay ${nick(e)} ${C.peso(amount)} in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
     const pc = S.payCard; S.payFor = null; S.payCard = null;
-    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, approved_by: e.member_no ? undefined : S.payAppr }, `Paid ${nick(e)} ${C.peso(amount)}`);
+    const rq = !(pc && pc.ok) && e.member_no ? (S.data.requests || []).find((x) => x.entry_id === e.id && x.status === 'approved') : null;
+    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, request_id: rq ? rq.id : undefined, approved_by: e.member_no ? undefined : S.payAppr }, `Paid ${nick(e)} ${C.peso(amount)}`);
     const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'payout' && !t.voided);
     if (x && x.amount && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
   filter(b) { S.filter = b.dataset.k; render(); },

@@ -306,3 +306,20 @@ INSERT INTO promo_campaigns(name,from_day,to_day,rules,options,rounding,active,n
 -- Dec 9, 2026: the Christmas promotion counts full hours only, per business day (once; a manager can still change it later in Admin).
 UPDATE promo_campaigns SET rounding='hour' WHERE name='Christmas Cash Game Rewards' AND from_day='2026-12-07' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='promo.migrate.full-hours');
 INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1796745600,'setup','promo.migrate.full-hours',NULL,'Christmas Cash Game Rewards: only full hours each day count' WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='promo.migrate.full-hours');
+
+-- Prize paid to a member without their card: the Cage asks, a supervisor (admin / master) approves from their own login.
+CREATE TABLE IF NOT EXISTS tourney_requests (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tourney_id INTEGER NOT NULL,
+  entry_id INTEGER NOT NULL,
+  kind TEXT NOT NULL DEFAULT 'pay',
+  amount INTEGER NOT NULL DEFAULT 0,
+  method TEXT NOT NULL DEFAULT 'cash',
+  reason TEXT NOT NULL DEFAULT '',
+  requested_by TEXT NOT NULL DEFAULT '',
+  requested_at INTEGER NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_by TEXT NOT NULL DEFAULT '',
+  decided_at INTEGER
+);
+CREATE INDEX IF NOT EXISTS tourney_requests_t ON tourney_requests(tourney_id, status);

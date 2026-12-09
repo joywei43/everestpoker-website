@@ -111,6 +111,18 @@ assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, met
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, card_uid: cardOf(t2.member_no) }, maria)).status, 400, 'paid once');
 assert.equal((await call(`/tournament/${id}`, 'GET', null, maria)).body.tx.find((x) => x.kind === 'payout').card_uid, cardOf(t2.member_no));
 assert.deepEqual(cageEntries().pop().legs, [{ a: 'tour', m: 'cash', v: -t2.due }]);
+// No card: Request approval → an admin / master approves from their own login → pay exactly that.
+assert.match((await call(`/tournament/${id}/payrequest`, 'POST', { entry_id: t3.id, amount: t3.due, method: 'cash' }, maria)).body.error, /Write why/);
+assert.equal((await call(`/tournament/${id}/payrequest`, 'POST', { entry_id: t3.id, amount: t3.due, method: 'cash', reason: 'Card at home, ID checked' }, maria)).status, 200);
+let rq = (await call(`/tournament/${id}`, 'GET', null, maria)).body.requests[0]; assert.equal(rq.status, 'pending');
+assert.match((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t3.id, method: 'cash', request_id: rq.id }, maria)).body.error, /waiting/);
+assert.equal((await call(`/tournament/${id}/decide`, 'POST', { request_id: rq.id, approve: true }, maria)).status, 403, 'staff cannot approve');
+assert.equal((await call(`/tournament/${id}/decide`, 'POST', { request_id: rq.id, approve: true }, boss)).status, 200);
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t3.id, method: 'chips', request_id: rq.id }, maria)).status, 409, 'approved for cash only');
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t3.id, method: 'cash', request_id: rq.id }, maria)).status, 200);
+const ev3 = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+assert.ok(ev3.events.some((e) => /no card, approved by Boss \(request #\d+: Card at home, ID checked\)/.test(e.detail)));
+assert.equal(ev3.requests.length, 0, 'request used');
 // Finish: overlay recorded once as a cost.
 assert.equal((await call(`/tournament/${id}/finish`, 'POST', {}, maria)).status, 200);
 const ov = cageEntries().find((e) => e.type === 'tourney_adj');
