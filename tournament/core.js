@@ -222,6 +222,18 @@ export function regBlock(cfg, day, at, nowMs) {
   if (sc && nowMs > sc.regEnd) return `Registration was planned to close at ${manilaHM(sc.regEnd)} and the clock was never started. Start the clock or change the start time in Settings.`;
   return '';
 }
+/* ---------------- Entry numbers: Jonie, Jonie (2nd Entry), Jonie (3rd Entry) ---------------- */
+// Each entry of the same player (member, or guest by name) counted in buy-in order; cancelled entries do not count.
+export function entryNumbers(entries) {
+  const seen = new Map(), out = new Map();
+  for (const e of entries.slice().sort((a, b) => a.id - b.id)) {
+    if (e.status === 'void') continue;
+    const k = e.member_id ? 'm' + e.member_id : e.member_no ? 'n' + e.member_no : 'g' + String(e.name || '').trim().toLowerCase();
+    const n = (seen.get(k) || 0) + 1; seen.set(k, n); out.set(e.id, n);
+  }
+  return out;
+}
+export const entryTag = (n) => (n > 1 ? ` (${ordinal(n)} Entry)` : '');
 export function lateRegLeft(levels, cfg, at) {
   if (!regOpen(levels, cfg, at)) return 0;
   const L = cfg.lateRegIdx;

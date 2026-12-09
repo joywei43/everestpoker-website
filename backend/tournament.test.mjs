@@ -110,9 +110,9 @@ const ov = cageEntries().find((e) => e.type === 'tourney_adj');
 assert.equal(ov.pl.cat, 'Tournament overlay'); assert.equal(ov.pl.v, -(10000 - 9900));
 assert.equal((await call(`/tournament/${id}/clock`, 'POST', { action: 'next' }, maria)).status, 400, 'finished: clock locked');
 
-// TV: nicknames only, no member numbers.
+// TV seats board: nickname + member number.
 r = await call('/tournament/public?id=' + id);
-assert.equal(r.status, 200); assert.equal(r.body.name, 'Daily 1K'); assert.ok(!JSON.stringify(r.body).includes('EV-0000'));
+assert.equal(r.status, 200); assert.equal(r.body.name, 'Daily 1K'); assert.ok(r.body.tables.some((t) => t.seats.some((p) => p && /^EV-0000/.test(p.no))));
 assert.equal(r.body.stats.entries, 11);
 
 // Series, leaderboard, member history.
@@ -345,6 +345,31 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   hv = (await call(`/tournament/${ht}`, 'GET', null, maria)).body;
   assert.equal(hv.summary.waiting, 0); const p11 = hv.entries.find((e) => e.member_no === 'EV-000011'); assert.equal(p11.tbl, 'T3'); assert.equal(p11.seat, 5);
   assert.match((await call(`/tournament/${ht}/holdtable`, 'POST', { table: 'T5' }, maria)).body.error, /split or balance/);
+}
+// Entry numbers on the TV and a guest linked to their member account.
+{
+  const lt = (await call('/tournament/create', 'POST', { name: 'Link test', day: C.manilaDay(Date.now()), config: { ...C.defaultConfig(), rebuy: { ...C.defaultConfig().rebuy, enabled: true } } }, maria)).body.id;
+  const lreg = (b) => call(`/tournament/${lt}/register`, 'POST', { method: 'cash', ...b }, maria);
+  await lreg({ action: 'buyin', guest_name: 'JOJI' }); await lreg({ action: 'buyin', member_no: '7' });
+  let lv = (await call(`/tournament/${lt}`, 'GET', null, maria)).body;
+  const g1 = lv.entries[0];
+  await call(`/tournament/${lt}/bust`, 'POST', { entry_ids: [g1.id] }, maria);
+  const rr1 = await lreg({ action: 'rebuy', entry_id: g1.id }); assert.equal(rr1.status, 200, JSON.stringify(rr1.body));
+  let pub = (await call(`/tournament/public?id=${lt}`)).body;
+  const names = pub.tables.flatMap((t) => t.seats.filter(Boolean).map((p) => p.n));
+  assert.ok(names.includes('JOJI (2nd Entry)'), names.join()); assert.ok(names.includes('Nick7'));
+  // Link the guest JOJI to member 8: needs a supervisor; both entries move.
+  assert.equal((await call(`/tournament/${lt}/linkmember`, 'POST', { entry_id: g1.id, member_no: '8' }, maria)).status, 403);
+  assert.match((await call(`/tournament/${lt}/linkmember`, 'POST', { entry_id: g1.id, member_no: '7', approved_by: 'Joy' }, maria)).body.error, /already has an entry/);
+  let rl = await call(`/tournament/${lt}/linkmember`, 'POST', { entry_id: g1.id, member_no: '8', approved_by: 'Joy' }, maria);
+  assert.equal(rl.status, 200, JSON.stringify(rl.body)); assert.equal(rl.body.entries, 2);
+  lv = (await call(`/tournament/${lt}`, 'GET', null, maria)).body;
+  assert.equal(lv.entries.filter((e) => e.member_no === 'EV-000008').length, 2);
+  assert.ok(lv.events.some((e) => /Player changed: guest JOJI → Nick8 #EV-000008 \(2 entries\) · approved by Joy/.test(e.detail)));
+  pub = (await call(`/tournament/public?id=${lt}`)).body;
+  assert.ok(pub.tables.flatMap((t) => t.seats.filter(Boolean)).some((p) => p.n === 'Nick8 (2nd Entry)' && p.no === 'EV-000008'));
+  // Re-entry by card now counts the earlier guest entries.
+  assert.equal(C.entryTag(3), ' (3rd Entry)');
 }
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {
