@@ -234,8 +234,11 @@ async function register(env, id, now, user, b) {
     let late = false;
     if (action === 'buyin') {
       if ((sum.regBlock || !sum.regOpen) && lateBy && sum.at.started) {
-        if (s.entries.some((e) => e.place)) throw err('Finishing places are already given: a late entry would change them.');
+        // The player was already sitting in, so everyone who went out after registration closed finished one place lower.
+        if (s.entries.some((e) => e.place === 1)) throw err('The tournament has a winner already.');
+        if (s.entries.some((e) => e.place && e.paid_at)) throw err('A prize has been paid already: a late entry would change the places.');
         late = true;
+        if (s.entries.some((e) => e.place)) stmts.push(env.DB.prepare('UPDATE tourney_entries SET place=place+1, place_to=CASE WHEN place_to IS NULL THEN NULL ELSE place_to+1 END WHERE tourney_id=? AND place IS NOT NULL').bind(id));
       } else {
         if (sum.regBlock) throw err(sum.regBlock);
         if (!sum.regOpen) throw err('Registration is closed.');
