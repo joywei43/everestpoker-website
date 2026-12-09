@@ -103,7 +103,7 @@ function drawClock(at) {
   const s = D.stats, rows = D.payouts, per = 10, pages = Math.max(1, Math.ceil(rows.length / per)), pg = page % pages;
   const show = rows.slice(pg * per, pg * per + per);
   while (show.length < Math.min(per, Math.max(6, rows.length))) show.push(null);
-  const last = D.busted && D.busted[0], W = D.waiting || [];
+  const W = D.waiting || [];
   $('app').innerHTML = `<div class="screen">${head()}<div class="body">
     <div class="panel">
       <div class="stat"><span>PLAYERS REMAINING</span><b>${s.remaining}</b></div>
@@ -124,7 +124,7 @@ function drawClock(at) {
       ${show.map((r, i) => r ? `<div class="prow"><span>${pg * per + i + 1}</span><span class="a">${r.amount ? C.peso(r.amount) : ''}${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}</span></div>` : '<div class="prow empty"><span>—</span><span>—</span></div>').join('')}
       <div class="pool"><span>${s.guaranteed && s.pool <= s.guaranteed ? 'GUARANTEED' : 'PRIZE POOL'}</span><b>${C.peso(s.pool)}</b></div>
     </div></div>
-    <div class="foot">${W.length && (!last || page % 2) ? `<div class="ticker wl">WAITING LIST: ${W.slice(0, 8).map((n, i) => `<b>${i + 1}. ${esc(n)}</b>`).join(' · ')}${W.length > 8 ? ` · +${W.length - 8} more` : ''}</div>` : last ? `<div class="ticker">OUT: ${D.busted.slice(0, 5).map((b) => `<b>${esc(b.nick)}</b>${b.place ? ' ' + (b.place_to && b.place_to !== b.place ? C.ordinal(b.place) + '–' + C.ordinal(b.place_to) : C.ordinal(b.place)) : ''}`).join(' · ')}</div>` : esc((D.footer || '').toUpperCase())}</div></div>`;
+    <div class="foot">${W.length ? `<div class="ticker wl">WAITING LIST: ${W.slice(0, 8).map((n, i) => `<b>${i + 1}. ${esc(n)}</b>`).join(' · ')}${W.length > 8 ? ` · +${W.length - 8} more` : ''}</div>` : esc((D.footer || '').toUpperCase())}</div></div>`;
   clockBits(at);
 }
 function clockBits(at) {
