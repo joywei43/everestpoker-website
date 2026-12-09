@@ -448,6 +448,8 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.match((await r3({ action: 'addon', member_no: '2' })).body.error, /not playing|Add-on is over/);
   x = await r3({ action: 'addon', member_no: '2', double: true, late_approved_by: 'Joy' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 650);
   lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; assert.equal(lv2.entries.find((e) => e.id === p2.id).place, before + 1); assert.equal(lv2.entries.find((e) => e.id === p2.id).status, 'busted');
+  x = await r3({ action: 'rebuy', member_no: '2', late_approved_by: 'Joy', record_only: true }); assert.equal(x.status, 200, JSON.stringify(x.body));
+  lv2 = (await call(`/tournament/${lt2}`, 'GET', null, maria)).body; assert.equal(lv2.entries.find((e) => e.id === p2.id).status, 'busted', 'stays out'); assert.equal(lv2.tx.filter((t) => t.entry_id === p2.id && t.kind === 'rebuy').length, 1);
 }
 // Waiting list: every seat taken → the buy-in is taken and the player waits; a bust or a new table seats them in order.
 {

@@ -1155,7 +1155,10 @@ const H = {
   async register(b) {
     const m = S.sel; if (!m) return;
     const promo = S.method === 'ticket' ? '' : S.promo;
-    const r = await act('register', { action: b.dataset.k, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
+    // Late catch-up for a player already out: record the re-buy only (they stay out).
+    const outOnly = S.lateBy && b.dataset.k === 'rebuy' && m && S.data.entries.some((e) => (m.member_no ? e.member_no === m.member_no : e.id === m.entry_id) && e.status === 'busted') && !S.data.entries.some((e) => (m.member_no ? e.member_no === m.member_no : e.name === m.name) && e.status === 'active');
+    if (outOnly && !confirm(`${m.nickname || m.name} is out. Record this ${S.data.config.rebuy.label} only (paper catch-up), without bringing them back?\nOK = record only · Cancel = do nothing`)) return;
+    const r = await act('register', { action: b.dataset.k, record_only: outOnly || undefined, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo ? S.preason : undefined, approved_by: promo ? S.pappr : undefined });
     if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }

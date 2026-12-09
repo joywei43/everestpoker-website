@@ -261,6 +261,11 @@ async function register(env, id, now, user, b) {
       if (activeE) {
         if (!cfg.rebuy.whileActive && !late) throw err(`${who} is still playing (${activeE.tbl} seat ${activeE.seat}). ${cfg.rebuy.label} is only after busting.`, 409);
         entryId = activeE.id;
+      } else if (late && b.record_only) {
+        // Late (supervisor) catch-up for a player already out: the re-buy goes on their last entry, which stays out.
+        const last = mine.filter((e) => e.status === 'busted').sort((a, b2) => b2.id - a.id)[0];
+        if (!last) throw err(`${who} is not out.`);
+        entryId = last.id;
       } else if (cfg.rebuy.mode === 'rebuy') {
         // Re-Buy: the busted entry comes back (no new entry): same seat if it is still free.
         revive = mine.filter((e) => e.status === 'busted').sort((a, b2) => b2.id - a.id)[0];
