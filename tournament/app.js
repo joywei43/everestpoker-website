@@ -661,8 +661,9 @@ function settingsView() {
     ${chk('config.regClosed', c.regClosed, 'Registration closed now (manual)')}
 `,
     blinds: `    <h2>Blind structure</h2>
+      <div class="row" style="margin-bottom:8px"><label style="margin:0">BB ante</label><select data-d="config.anteMode" data-redraw="1" style="width:auto"><option value="bb" ${c.anteMode === 'bb' ? 'selected' : ''}>Same as the BB (fills in by itself)</option><option value="off" ${c.anteMode === 'off' ? 'selected' : ''}>Off · no BB ante</option><option value="manual" ${!['bb', 'off'].includes(c.anteMode) ? 'selected' : ''}>Type by hand</option></select></div>
       <table><tr><th></th><th>Type</th><th>SB</th><th>BB</th><th>BB ante</th><th>Min</th><th title="Chip race during this break, e.g. 25">Chip race</th><th></th></tr>${L.map((l, i) => `<tr class="lv-row"><td class="sub mini" style="white-space:nowrap">${esc(C.itemLabel(L, i))}</td><td><select data-lv="${i}.type" style="min-width:86px"><option value="level" ${l.type !== 'break' ? 'selected' : ''}>Level</option><option value="break" ${l.type === 'break' ? 'selected' : ''}>Break</option></select></td>
-        ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" min="0" step="100" data-lv="${i}.sb" value="${l.sb}" class="${(l.sb < 0 || l.sb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.bb" value="${l.bb}" class="${(l.bb < 0 || l.bb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.ante" value="${l.ante}" class="${(l.ante < 0 || l.ante % 100) ? 'bad-in' : ''}"></td>`}
+        ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" min="0" step="100" data-lv="${i}.sb" value="${l.sb}" class="${(l.sb < 0 || l.sb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.bb" value="${l.bb}" class="${(l.bb < 0 || l.bb % 100) ? 'bad-in' : ''}"></td><td>${c.anteMode === 'off' ? '<span class="sub">—</span>' : c.anteMode === 'bb' ? `<input type="number" value="${l.bb}" disabled title="Same as the BB">` : `<input type="number" min="0" step="100" data-lv="${i}.ante" value="${l.ante}" class="${(l.ante < 0 || l.ante % 100) ? 'bad-in' : ''}">`}</td>`}
         <td><input type="number" step="0.5" data-lv="${i}.minutes" value="${l.minutes}" style="width:70px"></td><td>${l.type === 'break' ? `<input data-lv="${i}.chipRace" value="${esc(l.chipRace || '')}" placeholder="e.g. 25" style="width:80px">` : ''}</td><td class="r" style="white-space:nowrap"><button class="link" data-act="lv-up" data-i="${i}">↑</button><button class="link" data-act="lv-down" data-i="${i}">↓</button><button class="link" data-act="lv-ins" data-i="${i}">+</button><button class="link" data-act="lv-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><button data-act="lv-add" data-k="level">+ Level</button><button data-act="lv-add" data-k="break">+ Break</button><button data-act="lv-mins">Set all level minutes…</button></div>
       <div class="sub" style="margin-top:8px">To replace the whole structure, edit the Blind Structure sheet of the Excel template and use ⬆ Upload Excel at the top.</div>`,
@@ -1047,6 +1048,7 @@ document.addEventListener('change', (e) => {
   if (el.id === 'lbsel') { location.hash = el.value ? '#/leaderboard/' + el.value : '#/leaderboard'; return; }
   if (el.dataset.act === 'multi') { S.multi = el.checked; S.picked = []; S.tile = null; render(); return; }
   if (el.dataset && el.dataset.d === 'config.rebuy.mode' && S.draft) { const r = S.draft.config.rebuy; if (!r.label || ['Re-Buy', 'Re-Entry', 'Rebuy'].includes(r.label)) r.label = el.value === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; }
+  if (el.dataset && el.dataset.d === 'config.anteMode' && S.draft) for (const l of S.draft.config.levels) if (l.type !== 'break') l.ante = el.value === 'bb' ? l.bb : el.value === 'off' ? 0 : l.ante;
   if (draftInput(el, true) && (el.tagName === 'SELECT' || el.type === 'checkbox' || el.type === 'time' || el.type === 'date')) render();
 });
 function draftInput(el, done) {
@@ -1063,7 +1065,10 @@ function draftInput(el, done) {
       if (!done) el.classList.toggle('bad-in', r !== v);
       else { if (r !== v) { toast(`Blinds and ante go in steps of ${C.BLIND_STEP} and cannot be negative: ${v} → ${r}`, true); el.value = r; } v = r; el.classList.remove('bad-in'); }
     }
-    S.draft.config.levels[i][k] = v; return true;
+    S.draft.config.levels[i][k] = v;
+    // BB ante same as the BB: follows the BB as it is typed.
+    if (k === 'bb' && S.draft.config.anteMode === 'bb') { S.draft.config.levels[i].ante = v; const a = el.closest('tr') && el.closest('tr').querySelector('input[disabled]'); if (a) a.value = v; }
+    return true;
   }
   if (el.dataset.tb) { const [i, k] = el.dataset.tb.split('.'); S.draft.config.tables[i][k] = k === 'open' ? el.checked : k === 'seats' ? Number(el.value) : el.value; return true; }
   return false;
@@ -1289,7 +1294,7 @@ const H = {
   'lv-del'(b) { S.draft.config.levels.splice(Number(b.dataset.i), 1); render(); },
   'lv-ins'(b) { const L = S.draft.config.levels, i = Number(b.dataset.i), l = L[i]; L.splice(i + 1, 0, { ...l }); render(); },
   'lv-add'(b) { const L = S.draft.config.levels, last = [...L].reverse().find((l) => l.type !== 'break') || { sb: 100, bb: 200, ante: 200, minutes: 15 };
-    L.push(b.dataset.k === 'break' ? { type: 'break', sb: 0, bb: 0, ante: 0, minutes: 10 } : { type: 'level', sb: last.sb * 2, bb: last.bb * 2, ante: last.ante * 2, minutes: last.minutes }); render(); },
+    L.push(b.dataset.k === 'break' ? { type: 'break', sb: 0, bb: 0, ante: 0, minutes: 10 } : { type: 'level', sb: last.sb * 2, bb: last.bb * 2, ante: S.draft.config.anteMode === 'off' ? 0 : last.ante * 2, minutes: last.minutes }); render(); },
   'lv-mins'() { const v = Number(prompt('Minutes for every level (breaks stay):', '15')); if (!(v > 0)) return; S.draft.config.levels.forEach((l) => { if (l.type !== 'break') l.minutes = v; }); render(); },
   async 'cancel-t'() { if (!confirm('Cancel this tournament?')) return; await act('cancel', {}, 'Cancelled'); },
   async 'delete-t'() { if (!confirm('Delete this tournament completely? This cannot be undone.')) return; try { await api(`/tournament/${S.tid}/delete`, 'POST', {}); toast('Deleted'); location.hash = '#/'; } catch (x) { toast(x.message, true); } },
