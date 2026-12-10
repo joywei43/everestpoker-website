@@ -871,13 +871,36 @@ async function monthReport(env, month, now) {
   for (const { s } of raw) { const here = new Set(); for (const e of s.entries) { if (e.status === 'void') continue; here.add(e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase()); } for (const k of here) { who.add(k); visits.set(k, (visits.get(k) || 0) + 1); } }
   const keys = ['players', 'buyins', 'rebuys', 'addons', 'entries', 'contributions', 'service', 'leaderboard', 'net', 'overlay', 'pool', 'paidOut', 'bountyIn', 'bountyPaid', 'regFee', 'pagcor', 'cdc', 'regNet', 'discount', 'tickets', 'ticketValue', 'waived', 'free', 'earnings'];
   const totals = Object.fromEntries(keys.map((k) => [k, Math.round(list.reduce((a, r) => a + (Number(r[k]) || 0), 0) * 100) / 100]));
+  // Player board: what each player put in (buy-ins, re-entries, add-ons) and won (prizes + bounties) over the month.
+  const P = new Map();
+  for (const { s, sum } of raw) {
+    const live = s.tx.filter((x) => !x.voided);
+    for (const e of s.entries) {
+      if (e.status === 'void') continue;
+      const k = e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase();
+      const p = P.get(k) || { key: k, member_id: e.member_id || null, member_no: e.member_no || '', name: e.nick || e.name || '', guest: !e.member_id, tournaments: new Set(), buyins: 0, rebuys: 0, addons: 0, spent: 0, won: 0, itm: 0 };
+      p.tournaments.add(s.t.id);
+      for (const x of live.filter((y) => y.entry_id === e.id)) {
+        if (x.kind === 'buyin' || x.kind === 'rebuy' || x.kind === 'addon') { p[x.kind + 's']++; p.spent += x.method === 'ticket' ? (x.ticket_value || x.amount || 0) : x.amount; }
+        if (x.kind === 'bounty') p.won += x.amount;
+      }
+      const pr = e.place ? prizeOf(e, s.entries, sum.payouts.rows) : 0;
+      if (pr > 0 || (e.place && noteOf(e, sum.payouts.rows))) p.itm++;
+      p.won += pr;
+      P.set(k, p);
+    }
+  }
+  const ids = [...P.values()].filter((p) => p.member_id).map((p) => p.member_id);
+  const withPhoto = new Set(ids.length ? (await all(env.DB.prepare(`SELECT member_id FROM member_photos WHERE member_id IN (${ids.map(() => '?').join(',')})`).bind(...ids))).map((r) => r.member_id) : []);
+  const players = [...P.values()].map((p) => ({ member_no: p.member_no, name: p.name, guest: p.guest, has_photo: withPhoto.has(p.member_id), played: p.tournaments.size, buyins: p.buyins, rebuys: p.rebuys, addons: p.addons,
+    spent: p.spent, won: p.won, profit: p.won - p.spent, itm: p.itm, itmRate: p.tournaments.size ? Math.round(p.itm / p.tournaments.size * 1000) / 10 : 0 }));
   totals.tournaments = list.length; totals.uniquePlayers = who.size; totals.repeatPlayers = [...visits.values()].filter((n) => n > 1).length;
   // Leaderboard: a quarterly prize; its pool is the leaderboard share of every tournament in the quarter, compared with the guarantee.
   const q = quarterOf(month + '-01'), qr = quarterRange(q), qFrom = qr.from < REPORT_FROM ? REPORT_FROM : qr.from;
   const ql = qr.to < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', qFrom, qr.to));
   const lb = await env.DB.prepare('SELECT guarantee FROM tourney_lb WHERE quarter=?').bind(q).first().catch(() => null);
   const collected = ql.reduce((a, x) => a + x.sum.leaderboard, 0), guarantee = lb ? lb.guarantee : 0;
-  return { month, from, to: to.slice(0, 7) === month ? to : to, tournaments: list, totals,
+  return { month, from, to, tournaments: list, totals, players,
     quarter: { quarter: q, from: qFrom, to: qr.to, tournaments: ql.length, collected, guarantee, short: Math.max(0, guarantee - collected) }, today: manilaDay(now) };
 }
 
