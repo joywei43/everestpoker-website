@@ -140,11 +140,29 @@ function cageStmts(env, now, user, test, data) {
 }
 function cageVoidStmts(env, now, user, cid, reason) {
   if (!cid) return [];
+  if (String(cid).includes(',')) return String(cid).split(',').filter(Boolean).flatMap((x) => cageVoidStmts(env, now, user, x, reason));
   return [
     env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
     env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.voided',json('true'),'$.voidReason',?,'$.voidedAt',?,'$.voidedBy',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='entries' AND id=?")
       .bind(str(reason, 200), new Date(now * 1000).toISOString(), str(user || '', 60), now, str(user || '', 60), cid),
   ];
+}
+// Cash now in the cage's tournament cash pouch (every live cage entry's 'tour' legs; the close moves it into the cash float).
+async function tourCash(env) {
+  const r = await env.DB.prepare("SELECT COALESCE(SUM(json_extract(l.value,'$.v')),0) AS v FROM cage_docs d, json_each(d.data,'$.legs') l WHERE d.coll='entries' AND d.deleted=0 AND COALESCE(json_extract(d.data,'$.voided'),0)=0 AND json_extract(l.value,'$.a')='tour' AND COALESCE(json_extract(l.value,'$.m'),'cash')='cash'").first();
+  return Math.round(Number((r && r.v) || 0) * 100) / 100;
+}
+// A cash prize / bounty is paid from the buy-in money in the tournament cash first. When that is not enough, the rest comes
+// from the cash float: an Operation out · Tournament overlay entry moves it into the tournament cash (no P&L here; the
+// overlay cost is booked when the tournament finishes).
+async function overlayFor(env, now, user, test, id, tname, amount, method, who) {
+  if (test || method !== 'cash' || !amount) return { cid: '', stmts: [], short: 0 };
+  const have = await tourCash(env), short = Math.round((amount - have) * 100) / 100;
+  if (short <= 0.004) return { cid: '', stmts: [], short: 0 };
+  const c = cageStmts(env, now, user, test, { type: 'op_out', cat: 'Tournament overlay', method: 'cash', medium: 'cash', amount: short, approver: str(user || '', 60), auto: true,
+    legs: [{ a: 'cf', m: 'cash', v: -short }, { a: 'tour', m: 'cash', v: short }], pl: null, tourney: id,
+    summary: `Cash out · Tournament overlay ${C.peso(short)} · cash float → tournament cash (tournament cash had ${C.peso(Math.max(0, have))}; paying ${who} ${C.peso(amount)}) · Tournament ${tname}` });
+  return { ...c, short };
 }
 // Money in: cash goes to the tournament cash pouch (kept apart from on-day cash, counted on its own at the close), chips to the chip float; the fee is income; a comp ticket costs the house its prize money.
 // Profit and loss = what was paid minus what goes into the prize pool: the fee normally, 0 with the fee waived,
@@ -479,9 +497,11 @@ async function pay(env, id, now, user, b) {
     const stmts = [];
     let cid = '';
     if (amount) {
+      const ov = await overlayFor(env, now, user, !!s.cfg.test, id, s.t.name, amount, method, who);
+      stmts.push(...ov.stmts);
       const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
         summary: `Tournament ${s.t.name} · prize ${C.ordinal(e.place)} place · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''}${amount !== due ? ' (due ' + C.peso(due) + ': ' + str(b.note, 120) + ')' : ''}` });
-      cid = c.cid; stmts.push(...c.stmts);
+      cid = [c.cid, ov.cid].filter(Boolean).join(','); stmts.push(...c.stmts);
     }
     stmts.push(env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,?,?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
       .bind(id, e.id, e.member_id, 'payout', method, amount, now, str(user || '', 60), cid, due, amount !== due ? str(b.note, 200) : '', approvedBy, e.member_id ? uid : ''));
@@ -514,13 +534,14 @@ async function payBounty(env, id, now, user, b) {
     if (!owed.length) throw err('No bounty to collect.');
     const amount = owed.reduce((a, v) => a + v.bounty, 0), method = b.method === 'chips' ? 'chips' : 'cash';
     const who = `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`;
+    const ov = await overlayFor(env, now, user, !!s.cfg.test, id, s.t.name, amount, method, who);
     const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_out', method, medium: method, amount, legs: [method === 'chips' ? { a: 'chip', m: 'chips', v: -amount } : { a: 'tour', m: 'cash', v: -amount }], pl: null, tourney: id,
       summary: `Tournament ${s.t.name} · bounty × ${owed.length} · ${who} · ${C.peso(amount)}${method === 'chips' ? ' in chips' : ''} (${owed.map((v) => v.nick || v.name).join(', ')})` });
     const stmts = [
       env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,'bounty',?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
-        .bind(id, e.id, e.member_id, method, amount, now, str(user || '', 60), c.cid, amount, owed.map((v) => v.nick || v.name).join(', ').slice(0, 200), approvedBy, e.member_id ? uid : ''),
+        .bind(id, e.id, e.member_id, method, amount, now, str(user || '', 60), [c.cid, ov.cid].filter(Boolean).join(','), amount, owed.map((v) => v.nick || v.name).join(', ').slice(0, 200), approvedBy, e.member_id ? uid : ''),
       ...owed.map((v) => env.DB.prepare('UPDATE tourney_entries SET bounty_paid_at=?,bounty_tx=last_insert_rowid() WHERE id=?').bind(now, v.id)),
-      ...c.stmts,
+      ...ov.stmts, ...c.stmts,
       event(env, id, now, user, 'pay', `${who} · bounty × ${owed.length} · ${C.peso(amount)}`),
     ];
     return { stmts, result: { ok: true, amount, count: owed.length } };

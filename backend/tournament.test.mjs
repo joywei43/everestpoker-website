@@ -120,6 +120,23 @@ assert.equal((await call(`/tournament/${id}/decide`, 'POST', { request_id: rq.id
 assert.equal((await call(`/tournament/${id}/decide`, 'POST', { request_id: rq.id, approve: true }, boss)).status, 200);
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t3.id, method: 'chips', request_id: rq.id }, maria)).status, 409, 'approved for cash only');
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t3.id, method: 'cash', request_id: rq.id }, maria)).status, 200);
+// Prizes are paid from the tournament cash (buy-in money) first; what is missing comes from the cash float as an
+// Operation out · Tournament overlay entry into the tournament cash, made by the Pay itself.
+const tourBal = () => cageEntries().filter((x) => !x.voided).flatMap((x) => x.legs || []).filter((l) => l.a === 'tour').reduce((t, l) => t + l.v, 0);
+assert.ok(tourBal() >= -0.001, 'the tournament cash never goes below 0');
+const wDue = (await call(`/tournament/${id}`, 'GET', null, maria)).body.entries.find((e) => e.id === w.id).due;
+// Leave only ₱50 in the tournament cash (as if other prizes were already paid out of it).
+sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries','drain',?,0,1,0,0,'test')").run(JSON.stringify({ type: 'tourney_out', date: '2026-12-01', voided: false, legs: [{ a: 'tour', m: 'cash', v: -(tourBal() - 50) }] }));
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: w.id, method: 'cash', card_uid: cardOf(w.member_no) }, maria)).status, 200);
+const ovIn = cageEntries().filter((x) => x.type === 'op_out' && x.cat === 'Tournament overlay' && !x.voided);
+assert.equal(ovIn.length, 1, 'one overlay move for the shortfall'); assert.equal(ovIn[0].amount, wDue - 50, 'only the part the tournament cash cannot pay'); assert.equal(ovIn[0].pl, null, 'no P&L on the move');
+assert.deepEqual(ovIn[0].legs, [{ a: 'cf', m: 'cash', v: -ovIn[0].amount }, { a: 'tour', m: 'cash', v: ovIn[0].amount }]);
+assert.ok(Math.abs(tourBal()) < 0.001, 'tournament cash used up, the rest from the cash float');
+{ const wTx = (await call(`/tournament/${id}`, 'GET', null, maria)).body.tx.find((x) => x.kind === 'payout' && x.entry_id === w.id);
+  assert.equal((await call(`/tournament/${id}/void`, 'POST', { tx_id: wTx.id, reason: 'test' }, maria)).status, 200);
+  assert.equal(cageEntries().filter((x) => x.type === 'op_out' && x.cat === 'Tournament overlay' && !x.voided).length, 0, 'cancelling the prize cancels its overlay move');
+  assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: w.id, method: 'cash', card_uid: cardOf(w.member_no) }, maria)).status, 200);
+  sql.prepare("DELETE FROM cage_docs WHERE id='drain'").run(); }
 const ev3 = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
 assert.ok(ev3.events.some((e) => /no card, approved by Boss \(request #\d+: Card at home, ID checked\)/.test(e.detail)));
 assert.equal(ev3.requests.length, 0, 'request used');
