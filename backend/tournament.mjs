@@ -170,7 +170,8 @@ async function overlayFor(env, now, user, test, id, tname, amount, method, who) 
 function moneyIn(method, paid, contrib, bounty = 0) {
   const v = paid - contrib - bounty;
   const pl = v ? { cat: method === 'ticket' ? 'Tournament tickets (comp)' : v > 0 ? 'Tournament fees' : 'Tournament discounts', v } : null;
-  if (method === 'cash') return { medium: 'cash', legs: paid ? [{ a: 'tour', m: 'cash', v: paid }] : [], pl };
+  // Cash: the prize pool (and bounty) part goes into the tournament cash; the fee is operation money and goes to the cash float.
+  if (method === 'cash') { const fee = Math.max(0, v), pool = paid - fee; return { medium: 'cash', legs: [...(pool ? [{ a: 'tour', m: 'cash', v: pool }] : []), ...(fee ? [{ a: 'cf', m: 'cash', v: fee }] : [])], pl }; }
   if (method === 'chips') return { medium: 'chips', legs: paid ? [{ a: 'chip', m: 'chips', v: paid }] : [], pl };
   return { medium: null, legs: [], pl };
 }
@@ -342,7 +343,7 @@ async function register(env, id, now, user, b) {
     if (late) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.late', `${s.t.name}: ${who} ${label} after the deadline · approved by ${lateBy}`, member ? member.id : null));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
-    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, seat, waiting: waitPos, entry_id: entryId } };
+    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, seat, waiting: waitPos, entry_id: entryId, cash_split: method === 'cash' && cage ? { pool: (cage.legs.find((l) => l.a === 'tour') || {}).v || 0, fee: (cage.legs.find((l) => l.a === 'cf') || {}).v || 0 } : null } };
   });
 }
 
