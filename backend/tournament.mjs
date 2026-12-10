@@ -864,10 +864,14 @@ async function monthReport(env, month, now) {
     return { id: t.id, name: t.name, day: t.day, status: t.status, players: sum.players, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, entries: sum.entries,
       contributions: sum.contributions, service: sum.service, leaderboard: sum.leaderboard, net: sum.net, overlay: sum.overlay, pool: sum.pool, paidOut: sum.paidOut,
       bountyIn: sum.bountyIn, bountyPaid: sum.bountyPaid, places: sum.payouts.places, ...m }; };
-  const list = month + '-31' < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', from, to)).map(row);
+  const raw = month + '-31' < REPORT_FROM ? [] : await results(env, 'AND day>=? AND day<=?', from, to);
+  const list = raw.map(row);
+  // Different players over the month: a member once, a guest by name.
+  const who = new Set(), visits = new Map();
+  for (const { s } of raw) { const here = new Set(); for (const e of s.entries) { if (e.status === 'void') continue; here.add(e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase()); } for (const k of here) { who.add(k); visits.set(k, (visits.get(k) || 0) + 1); } }
   const keys = ['players', 'buyins', 'rebuys', 'addons', 'entries', 'contributions', 'service', 'leaderboard', 'net', 'overlay', 'pool', 'paidOut', 'bountyIn', 'bountyPaid', 'regFee', 'pagcor', 'cdc', 'regNet', 'discount', 'tickets', 'ticketValue', 'waived', 'free', 'earnings'];
   const totals = Object.fromEntries(keys.map((k) => [k, Math.round(list.reduce((a, r) => a + (Number(r[k]) || 0), 0) * 100) / 100]));
-  totals.tournaments = list.length;
+  totals.tournaments = list.length; totals.uniquePlayers = who.size; totals.repeatPlayers = [...visits.values()].filter((n) => n > 1).length;
   // Leaderboard: a quarterly prize; its pool is the leaderboard share of every tournament in the quarter, compared with the guarantee.
   const q = quarterOf(month + '-01'), qr = quarterRange(q), qFrom = qr.from < REPORT_FROM ? REPORT_FROM : qr.from;
   const ql = qr.to < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', qFrom, qr.to));
