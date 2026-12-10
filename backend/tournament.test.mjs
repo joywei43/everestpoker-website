@@ -48,7 +48,7 @@ let v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
 assert.equal(v.summary.entries, 10); assert.equal(v.summary.contributions, 9000); assert.equal(v.summary.pool, 10000); assert.equal(v.summary.overlay, 1000);
 assert.deepEqual(C.tableCounts(v.config.tables, v.entries.map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }))).map((t) => t.n), [6, 4], 'T1 fills first, then T2');
 let ce = cageEntries();
-assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'tour', m: 'cash', v: 1000 }]); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
+assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'tour', m: 'cash', v: 900 }, { a: 'cf', m: 'cash', v: 100 }], 'prize pool to the tournament cash, fee to the cash float'); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
 assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(ce[0].date));
 
 // Start the clock; bust during late registration (no place), then rebuy gets a new seat.

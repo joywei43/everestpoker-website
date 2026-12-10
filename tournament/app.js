@@ -409,6 +409,7 @@ function ticketBox() {
   const t = S.ticket;
   return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)} · ${esc(t.who)} · ${C.peso(t.amount)} ${esc(t.method)}</div>
     ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : t.waiting ? `<div class="big" style="color:var(--gold)">WAITING LIST #${t.waiting}</div><div class="sub">All seats are taken. The player waits near the tables; the Floor calls them when a seat opens.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
+    ${t.cash_split && t.cash_split.fee ? `<div class="note" style="margin-top:8px">Cash: <b>${C.peso(t.cash_split.pool)}</b> into the tournament cash · <b>${C.peso(t.cash_split.fee)}</b> fee into the cash float (operation money). 獎池放錦標賽現金，報名費放現金流。</div>` : ''}
     <div class="row" style="justify-content:center;margin-top:8px">${printMode() === 'off' ? '' : '<button data-act="print">Print again</button>'}<button data-act="ticket-close">OK</button></div></div>`;
 }
 // Bounties waiting to be collected, one line per player who knocked others out.
