@@ -367,6 +367,28 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.equal(hv.summary.waiting, 0); const p11 = hv.entries.find((e) => e.member_no === 'EV-000011'); assert.equal(p11.tbl, 'T3'); assert.equal(p11.seat, 5);
   assert.match((await call(`/tournament/${ht}/holdtable`, 'POST', { table: 'T5' }, maria)).body.error, /split or balance/);
 }
+// Floor plays T5 10-handed: the 10th player (alone at T3) moves to T5 Seat 10; back to 9 only when Seat 10 is empty.
+{
+  const tt = (await call('/tournament/create', 'POST', { name: 'Ten test', day: C.manilaDay(Date.now()), config: C.defaultConfig() }, maria)).body.id;
+  for (let i = 1; i <= 10; i++) await call(`/tournament/${tt}/register`, 'POST', { action: 'buyin', member_no: String(i), method: 'cash' }, maria);
+  let tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body;
+  const lone = tv.entries.find((e) => e.tbl === 'T3');
+  assert.equal((await call(`/tournament/${tt}/tableseats`, 'POST', { table: 'T5', seats: 10, pull: lone.id }, sen)).status, 403, 'read only');
+  let r3 = await call(`/tournament/${tt}/tableseats`, 'POST', { table: 'T5', seats: 10, pull: lone.id }, maria); assert.equal(r3.status, 200, JSON.stringify(r3.body));
+  tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body;
+  assert.equal(tv.config.tables.find((t) => t.name === 'T5').seats, 10);
+  const p = tv.entries.find((e) => e.id === lone.id); assert.equal(p.tbl, 'T5'); assert.equal(p.seat, 10);
+  assert.equal(tv.advice.length, 0, 'no split advice at 10/0');
+  assert.equal((await call(`/tournament/${tt}/register`, 'POST', { action: 'buyin', member_no: '11', method: 'cash' }, maria)).status, 200);
+  tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body;
+  assert.equal(tv.entries.find((e) => e.member_no === 'EV-000011').tbl, 'T3', '11th player starts T3');
+  assert.match((await call(`/tournament/${tt}/tableseats`, 'POST', { table: 'T5', seats: 9 }, maria)).body.error, /Seat 10/);
+  await call(`/tournament/${tt}/bust`, 'POST', { entry_ids: [lone.id] }, maria);
+  assert.equal((await call(`/tournament/${tt}/tableseats`, 'POST', { table: 'T5', seats: 9 }, maria)).status, 200);
+  tv = (await call(`/tournament/${tt}`, 'GET', null, maria)).body;
+  assert.equal(tv.config.tables.find((t) => t.name === 'T5').seats, 9);
+  assert.ok(tv.events.some((e) => /10-handed/.test(e.detail)) && tv.events.some((e) => /back to 9 seats/.test(e.detail)));
+}
 // Entry numbers on the TV and a guest linked to their member account.
 {
   const lt = (await call('/tournament/create', 'POST', { name: 'Link test', day: C.manilaDay(Date.now()), config: { ...C.defaultConfig(), rebuy: { ...C.defaultConfig().rebuy, enabled: true } } }, maria)).body.id;

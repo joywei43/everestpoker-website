@@ -989,6 +989,32 @@ async function route(req, env, path, now, reply, user, role) {
       return { stmts, result: { ok: true, waiting: on.length } };
     }));
   }
+  // Floor decision during play: a table plays 10-handed (Seat 10 opens) or goes back to 9 seats (Seat 10 must be empty).
+  // pull: the lone player who just started the next table moves to this table's Seat 10 instead of a split.
+  if (act === 'tableseats') {
+    return reply(await mutate(env, id, now, user, async (s) => {
+      if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
+      const name = str(b.table, 12), seats = Number(b.seats) === 10 ? 10 : 9, t = s.cfg.tables.find((x) => x.name === name);
+      if (!t) throw err('No table ' + name + '.');
+      if (!t.open) throw err(name + ' is not open.');
+      if (t.seats === seats) throw err(`${name} already has ${seats} seats.`);
+      const act_ = s.entries.filter((e) => e.status === 'active');
+      if (act_.some((e) => e.tbl === name && e.seat > seats)) throw err(`Someone is still in Seat 10 at ${name}: move them first.`);
+      const tables = s.cfg.tables.map((x) => (x.name === name ? { ...x, seats } : x));
+      const stmts = [env.DB.prepare('UPDATE tourneys SET config=? WHERE id=?').bind(JSON.stringify({ ...s.cfg, tables }), id), event(env, id, now, user, 'setup', `${name} ${seats === 10 ? 'plays 10-handed (Seat 10 open)' : 'back to 9 seats'}`)];
+      let moved = null;
+      if (seats === 10 && b.pull) {
+        const p = act_.find((e) => e.id === Number(b.pull));
+        if (!p || p.tbl === name) throw err('That player cannot move to Seat 10.');
+        if (act_.some((e) => e.tbl === name && e.seat === 10)) throw err('Seat 10 is taken.');
+        stmts.push(env.DB.prepare("UPDATE tourney_entries SET tbl=?,seat=10 WHERE id=? AND status='active'").bind(name, p.id));
+        stmts.push(event(env, id, now, user, 'move', `${p.nick || p.name}${p.member_no ? ' #' + p.member_no : ''} · ${p.tbl} seat ${p.seat} → ${name} seat 10 (10-handed)`));
+        moved = { ...p, tbl: name, seat: 10 };
+      }
+      if (seats === 10) stmts.push(...seatWaiting(env, id, now, user, tables, act_.map((e) => (moved && e.id === moved.id ? moved : e)), s.entries));
+      return { stmts, result: { ok: true } };
+    }));
+  }
   // Open a closed table (e.g. the one held above): the waiting list sits down there.
   if (act === 'opentable') {
     return reply(await mutate(env, id, now, user, async (s) => {
