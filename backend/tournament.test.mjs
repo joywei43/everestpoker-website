@@ -48,7 +48,7 @@ let v = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
 assert.equal(v.summary.entries, 10); assert.equal(v.summary.contributions, 9000); assert.equal(v.summary.pool, 10000); assert.equal(v.summary.overlay, 1000);
 assert.deepEqual(C.tableCounts(v.config.tables, v.entries.map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }))).map((t) => t.n), [6, 4], 'T1 fills first, then T2');
 let ce = cageEntries();
-assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'tour', m: 'cash', v: 900 }, { a: 'cf', m: 'cash', v: 100 }], 'prize pool to the tournament cash, fee to the cash float'); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees', v: 100 });
+assert.equal(ce.length, 10); assert.equal(ce[0].type, 'tourney_in'); assert.deepEqual(ce[0].legs, [{ a: 'tour', m: 'cash', v: 900 }, { a: 'cf', m: 'cash', v: 100 }], 'prize pool to the tournament cash, fee to the cash float'); assert.deepEqual(ce[0].pl, { cat: 'Tournament fees (70%)', v: 70 });
 assert.ok(/^\d{4}-\d{2}-\d{2}$/.test(ce[0].date));
 
 // Start the clock; bust during late registration (no place), then rebuy gets a new seat.
@@ -144,6 +144,22 @@ assert.equal(ev3.requests.length, 0, 'request used');
 assert.equal((await call(`/tournament/${id}/finish`, 'POST', {}, maria)).status, 200);
 const ov = cageEntries().find((e) => e.type === 'tourney_adj');
 assert.equal(ov.pl.cat, 'Tournament overlay'); assert.equal(ov.pl.v, -(10000 - 9900));
+{ // Admin month report: fee 70% (PAGCOR 25%, CDC 5%), earnings = 70% fee + service − overlay − discounts
+  const ev = (await call(`/tournament/${id}`, 'GET', null, boss)).body;
+  const mr = await call('/tournament/month?m=' + ev.tourney.day.slice(0, 7), 'GET', null, boss);
+  assert.equal(mr.status, 200);
+  const row = mr.body.tournaments.find((x) => x.id === id);
+  if (ev.tourney.day >= '2026-12-08') {
+    assert.ok(row, 'tournament listed');
+    assert.equal(row.pagcor, row.regFee * 0.25); assert.equal(row.cdc, row.regFee * 0.05); assert.equal(row.regNet, row.regFee * 0.7);
+    assert.equal(row.earnings, Math.round((row.regNet + row.service - row.overlay - row.discount) * 100) / 100);
+    assert.equal(mr.body.totals.tournaments, mr.body.tournaments.length);
+  }
+  assert.equal((await call('/tournament/month?m=2026-12', 'GET', null, maria)).status, 403, 'staff cannot see the money report');
+  assert.equal((await call('/tournament/lb-guarantee', 'POST', { quarter: '2026-Q4', guarantee: 50000 }, boss)).status, 200);
+  const q = (await call('/tournament/month?m=2026-12', 'GET', null, boss)).body.quarter;
+  assert.equal(q.quarter, '2026-Q4'); assert.equal(q.guarantee, 50000); assert.equal(q.short, Math.max(0, 50000 - q.collected));
+}
 assert.equal((await call(`/tournament/${id}/clock`, 'POST', { action: 'next' }, maria)).status, 400, 'finished: clock locked');
 
 // TV seats board: nickname + member number.
@@ -215,7 +231,7 @@ assert.equal(cageEntries().pop().pl, null, 'fee waived: no income, no cost');
 r = await preg({ action: 'buyin', member_no: '2', promo: 'special', price: 500, reason: 'Staff event', approved_by: 'Cey' }); assert.equal(r.status, 200);
 assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament discounts', v: -400 });
 r = await preg({ action: 'buyin', member_no: '3', method: 'ticket' }); assert.equal(r.status, 200);
-assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament tickets (comp)', v: -900 });
+assert.ok(!cageEntries().some((e) => e.pl && /ticket/i.test(e.pl.cat)), 'a ticket is already a cost in Rewards: nothing booked here');
 assert.equal((await preg({ action: 'buyin', member_no: '4', method: 'ticket', promo: 'feewaived', reason: 'x', approved_by: 'Joy' })).status, 400);
 await preg({ action: 'buyin', member_no: '4' });
 await call(`/tournament/${pt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${pt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(C.defaultConfig()) }, maria);
@@ -261,7 +277,7 @@ r = await call('/tournament/create', 'POST', { name: 'Bounty test', config: { ..
 const bt2 = r.body.id;
 for (const no of ['5', '6', '7']) { r = await call(`/tournament/${bt2}/register`, 'POST', { action: 'buyin', member_no: no, card_uid: cardOf(no) }, maria); assert.equal(r.status, 200); assert.equal(r.body.amount, 1700); }
 assert.equal((await call(`/tournament/${bt2}/register`, 'POST', { action: 'buyin', member_no: '8', card_uid: cardOf('9') }, maria)).status, 403, 'tapped card must match');
-assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament fees', v: 200 }, 'bounty is not income');
+assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament fees (70%)', v: 140 }, 'bounty is not income; fee at 70%');
 await call(`/tournament/${bt2}/clock`, 'POST', { action: 'start' }, maria);
 v = (await call(`/tournament/${bt2}`, 'GET', null, maria)).body;
 assert.equal(v.summary.bountyIn, 1500); assert.equal(v.summary.contributions, 3000);
@@ -332,7 +348,7 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   // Refund all needs a supervisor and a reason.
   assert.equal((await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'x' }, maria)).status, 403);
   const before = cageEntries().filter((x) => x.tourney === mid && !x.voided).length;
-  assert.equal(before, 3, 'two cash buy-ins + the ticket (comp cost) in the cage');
+  assert.equal(before, 2, 'two cash buy-ins in the cage (a ticket books nothing: its cost is in Rewards)');
   rr = await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'Not enough players', approved_by: 'Joy' }, maria);
   assert.equal(rr.status, 200, JSON.stringify(rr.body)); assert.equal(rr.body.refunds.length, 3); assert.equal(rr.body.refunds.filter((x) => x.method === 'ticket').length, 1);
   assert.equal(cageEntries().filter((x) => x.tourney === mid && !x.voided).length, 0, 'cage records cancelled');

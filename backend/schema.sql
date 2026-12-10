@@ -285,6 +285,8 @@ CREATE TABLE IF NOT EXISTS tourney_tx(id INTEGER PRIMARY KEY AUTOINCREMENT, tour
 CREATE INDEX IF NOT EXISTS tourney_tx_t ON tourney_tx(tourney_id,id);
 CREATE TABLE IF NOT EXISTS tourney_events(id INTEGER PRIMARY KEY AUTOINCREMENT, tourney_id INTEGER NOT NULL, at INTEGER NOT NULL, actor TEXT NOT NULL DEFAULT '', kind TEXT NOT NULL, detail TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS tourney_events_t ON tourney_events(tourney_id,id);
+-- Quarterly tournament leaderboard: the guaranteed prize pool for each quarter (e.g. 2026-Q4); collected = leaderboard share of each tournament.
+CREATE TABLE IF NOT EXISTS tourney_lb(quarter TEXT PRIMARY KEY, guarantee INTEGER NOT NULL DEFAULT 0, updated_at INTEGER NOT NULL DEFAULT 0, updated_by TEXT NOT NULL DEFAULT '');
 
 -- ===== Cash-game point promotions (Admin → Promo Points) =====
 -- Points are worked out from play_sessions each time; only redemptions and manual adjustments are stored.
