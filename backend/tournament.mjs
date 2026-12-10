@@ -459,7 +459,7 @@ async function move(env, id, now, user, b) {
   });
 }
 
-async function pay(env, id, now, user, b) {
+async function pay(env, id, now, user, b, role) {
   const eid = Number(b.entry_id);
   const uid = String(b.card_uid || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const card = uid ? await env.DB.prepare('SELECT member_id,active FROM member_cards WHERE uid=?').bind(uid).first() : null;
@@ -487,6 +487,8 @@ async function pay(env, id, now, user, b) {
       if (viaRequest.status !== 'approved') throw err(viaRequest.status === 'pending' ? 'Still waiting for the supervisor to approve.' : 'This approval was ' + viaRequest.status + '.', 409);
       if (viaRequest.amount !== amount || viaRequest.method !== method) throw err(`The supervisor approved ${C.peso(viaRequest.amount)} in ${viaRequest.method}. Pay exactly that, or ask again.`, 409);
       approvedBy = viaRequest.decided_by;
+    } else if (role === 'master' && !uid) {
+      approvedBy = str(user || 'owner', 60); // the owner's own account: no card, no request needed
     } else if (e.member_id) {
       if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to confirm it is the winner, or request approval.`);
       if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Prizes are paid only to the member.`, 403);
@@ -517,7 +519,7 @@ export function bountiesOwed(entries, memberId, entryId) {
   const mine = new Set(entries.filter((e) => (memberId ? e.member_id === memberId : e.id === entryId)).map((e) => e.id));
   return entries.filter((v) => v.elim_by && mine.has(v.elim_by) && v.bounty > 0 && !v.bounty_paid_at && v.status !== 'void');
 }
-async function payBounty(env, id, now, user, b) {
+async function payBounty(env, id, now, user, b, role) {
   const eid = Number(b.entry_id); // any entry of the collecting player
   const uid = String(b.card_uid || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
   const card = uid ? await env.DB.prepare('SELECT member_id,active FROM member_cards WHERE uid=?').bind(uid).first() : null;
@@ -526,7 +528,8 @@ async function payBounty(env, id, now, user, b) {
     const e = s.entries.find((x) => x.id === eid);
     if (!e) throw err('Entry not found.', 404);
     let approvedBy = '';
-    if (e.member_id) {
+    if (role === 'master' && !uid) approvedBy = str(user || 'owner', 60); // the owner's own account: no card needed
+    else if (e.member_id) {
       if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to collect the bounty.`);
       if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Bounties are paid only to the member.`, 403);
     } else { approvedBy = okApprover(approvers, b.approved_by); if (!approvedBy) throw err('A guest has no member card: choose the supervisor who checked the ID.'); }
@@ -1049,8 +1052,8 @@ async function route(req, env, path, now, reply, user, role) {
       return { stmts, result: { ok: true } };
     }));
   }
-  if (act === 'pay') return reply(await pay(env, id, now, user, b));
-  if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b));
+  if (act === 'pay') return reply(await pay(env, id, now, user, b, role));
+  if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b, role));
   if (act === 'finish') return reply(await finish(env, id, now, user, b));
   if (act === 'reopen') {
     return reply(await mutate(env, id, now, user, async (s) => {

@@ -79,6 +79,17 @@ console.log('cage insurance ok');
   const data = d.data || d;
   assert.equal(data.by, 'Maria'); assert.equal(data.voidedBy, 'Boss');
   console.log('cage by ok');
+}
+{ // paging: 2,010 documents, many saved in one go (same rev) across the page edge — every one loads
+  const r0 = Number(sql.prepare('SELECT rev FROM cage_meta WHERE id=1').get().rev);
+  const ins = sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,'{}',0,1,?,0,'t')");
+  for (let i = 0; i < 2010; i++) ins.run('pg' + i, r0 + 1 + (i < 1990 ? i : 1995));
+  sql.prepare('UPDATE cage_meta SET rev=? WHERE id=1').run(r0 + 1996);
+  let since = r0, seen = new Set(), more = true, n = 0;
+  while (more && n++ < 10) { const b = (await call('/cage?since=' + since, 'GET', null, boss)).body; for (const d of b.docs) seen.add(d.id); more = b.more; since = more ? b.docs[b.docs.length - 1].rev : b.rev; }
+  for (let i = 0; i < 2010; i++) assert.ok(seen.has('pg' + i), 'doc pg' + i + ' loaded');
+  sql.prepare("DELETE FROM cage_docs WHERE id LIKE 'pg%'").run();
+  console.log('cage paging ok');
 { // correction requests
   const put = (id, data, tok) => call('/cage/doc', 'POST', { coll: 'corrections', id, op: id === 'c1' && !data.status ? 'set' : 'set', data }, tok);
   assert.equal((await put('c1', { status: 'pending', entryId: 'e1', money: true, reason: 'x' }, maria)).status, 200);
