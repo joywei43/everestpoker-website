@@ -1206,11 +1206,33 @@ async function viewTourneyReport(view, arg) {
       ${ln('Earnings', T.earnings, { total: 1 })}
     </tbody></table></div></section>
     </div>
+    <section class="card" id="pbCard"></section>
     <section class="card"><h2>Tournaments <span class="small muted" style="font-weight:400">· click one for its details</span></h2><div class="tbl"><table><thead><tr>
       <th>Day</th><th>Tournament</th><th class="num">Buy-in</th><th class="num">Players</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Prize pool</th><th class="num">Overlay</th><th class="num">Reg fees</th><th class="num">Everest 70%</th><th class="num">Service</th>${T.leaderboard ? '<th class="num">Leaderboard</th>' : ''}<th class="num">Earnings</th></tr></thead><tbody>
       ${d.tournaments.map((r) => `<tr style="cursor:pointer" data-t="${r.id}"><td>${esc(wd(r.day))}</td><td><a href="#/tournamentreport/${r.id}"><b>${esc(r.name)}</b></a>${st(r.status)}${r.guarantee ? `<div class="small muted">GTD ${peso(r.guarantee)}</div>` : ''}</td><td class="num">${peso(r.buyinPrice)}</td><td class="num">${r.players}</td><td class="num">${r.rebuys}</td><td class="num">${r.addons}</td><td class="num">${peso(r.pool)}</td><td class="num">${r.overlay ? peso(r.overlay) : '—'}</td><td class="num">${peso(r.regFee)}</td><td class="num">${peso2(r.regNet)}</td><td class="num">${r.service ? peso(r.service) : '—'}</td>${T.leaderboard ? `<td class="num">${r.leaderboard ? peso(r.leaderboard) : '—'}</td>` : ''}<td class="num"><b style="color:${r.earnings < 0 ? 'var(--red,#c0392b)' : 'inherit'}">${sp2(r.earnings)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="muted">No tournaments in this month.</td></tr>'}
       ${d.tournaments.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total <span class="small muted" style="font-weight:400">· players: different players over the month</span></td><td class="num">${T.uniquePlayers || 0}</td><td class="num">${T.rebuys}</td><td class="num">${T.addons}</td><td class="num">${peso(T.pool)}</td><td class="num">${peso(T.overlay)}</td><td class="num">${peso(T.regFee)}</td><td class="num">${peso2(T.regNet)}</td><td class="num">${peso(T.service)}</td>${T.leaderboard ? `<td class="num">${peso(T.leaderboard)}</td>` : ''}<td class="num">${sp2(T.earnings)}</td></tr>` : ''}
     </tbody></table></div></section>`;
+  // Player board: two rankings switched by tabs, top 10 shown in two columns, with member photos.
+  const board = { mode: sessionStorage.getItem('tr-board') || 'buyin' };
+  const photos = new Map();
+  const av = (p) => `<span class="pb-av" data-no="${esc(p.member_no)}" style="width:40px;height:40px;border-radius:50%;flex:0 0 40px;display:inline-flex;align-items:center;justify-content:center;overflow:hidden;background:#e8e1cf;color:#7a6a3a;font-weight:700;font-size:13px">${photos.get(p.member_no) ? `<img src="${photos.get(p.member_no)}" alt="" style="width:100%;height:100%;object-fit:cover">` : esc((p.name || '?').trim().slice(0, 2).toUpperCase())}</span>`;
+  const drawBoard = () => {
+    const card = view.querySelector('#pbCard'); if (!card) return;
+    const list = (d.players || []).slice().sort(board.mode === 'buyin' ? (a, b) => b.spent - a.spent || (b.buyins + b.rebuys + b.addons) - (a.buyins + a.rebuys + a.addons) : (a, b) => b.profit - a.profit || b.itm - a.itm).slice(0, 10);
+    const row = (p, i) => `<div style="display:flex;gap:10px;align-items:center;padding:8px 4px;border-bottom:1px solid var(--line)">
+      <b style="width:22px;text-align:right;color:${i < 3 ? 'var(--gold)' : 'var(--muted)'}">${i + 1}</b>${av(p)}
+      <div style="flex:1;min-width:0"><div style="font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${p.member_no ? `<a href="#/member/${encodeURIComponent(p.member_no)}">${esc(p.name)}</a>` : esc(p.name)} <span class="small muted">${p.member_no ? esc(p.member_no) : 'guest'}</span></div>
+      <div class="small muted">${board.mode === 'buyin' ? `Buy-in ${p.buyins} · Re-entry ${p.rebuys} · Add-on ${p.addons} · ${p.played} tournament${p.played === 1 ? '' : 's'}` : `ITM ${p.itm} of ${p.played} · ITM rate ${p.itmRate}% · won ${peso(p.won)}`}</div></div>
+      <div class="num" style="font-weight:700;${board.mode === 'profit' && p.profit < 0 ? 'color:var(--red,#c0392b)' : ''}">${board.mode === 'buyin' ? peso(p.spent) : (p.profit < 0 ? '−' : '+') + peso(Math.abs(p.profit))}</div></div>`;
+    const half = Math.ceil(list.length / 2);
+    card.innerHTML = `<div class="row between" style="align-items:center;margin-bottom:6px"><h2 style="margin:0">Players</h2>
+      <div class="row" style="gap:4px"><button type="button" class="btn sm${board.mode === 'buyin' ? ' primary' : ''}" data-pb="buyin">Most buy-ins</button><button type="button" class="btn sm${board.mode === 'profit' ? ' primary' : ''}" data-pb="profit">Top profit</button></div></div>
+      <p class="small muted" style="margin:0 0 6px">${board.mode === 'buyin' ? 'Total put in this month (buy-ins, re-entries, add-ons; a ticket counts at its value).' : 'Profit = prizes and bounties won − total put in. ITM = finished in the money; ITM rate = ITM ÷ tournaments played.'}</p>
+      ${list.length ? `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:0 28px"><div>${list.slice(0, half).map((p, i) => row(p, i)).join('')}</div><div>${list.slice(half).map((p, i) => row(p, i + half)).join('')}</div></div>` : '<p class="muted">No players yet.</p>'}`;
+    card.querySelectorAll('[data-pb]').forEach((b) => { b.onclick = () => { board.mode = b.dataset.pb; sessionStorage.setItem('tr-board', board.mode); drawBoard(); }; });
+    for (const p of list) if (p.has_photo && !photos.has(p.member_no)) { photos.set(p.member_no, ''); api('/members/' + encodeURIComponent(p.member_no) + '/photo').then((ph) => { photos.set(p.member_no, ph.data); card.querySelectorAll(`.pb-av[data-no="${CSS.escape(p.member_no)}"]`).forEach((el) => { el.innerHTML = `<img src="${ph.data}" alt="" style="width:100%;height:100%;object-fit:cover">`; }); }).catch(() => {}); }
+  };
+  drawBoard();
   view.querySelector('#trM').onchange = (e) => { if (e.target.value) location.hash = '#/tournamentreport?m=' + e.target.value; };
   view.querySelectorAll('tr[data-t]').forEach((tr) => { tr.onclick = (e) => { if (e.target.closest('a')) return; location.hash = '#/tournamentreport/' + tr.dataset.t; }; });
   view.querySelector('#trCsv').onclick = () => {
