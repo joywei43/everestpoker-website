@@ -451,8 +451,10 @@ function payForm(e, bountyAmount) {
   // No card: the Cage requests approval; an admin / master approves from their own login, then the prize can be paid.
   const rq = !isB && e.member_no ? (S.data.requests || []).find((r) => r.entry_id === e.id && r.kind === 'pay') : null;
   const rqOk = rq && rq.status === 'approved';
-  const ready = e.member_no ? !!(pc && pc.ok) || rqOk : !!S.payAppr;
-  const reqBox = !isB && e.member_no && !(pc && pc.ok)
+  const owner = S.role === 'master'; // the owner's own account needs no card, request or ID check
+  const ready = owner || (e.member_no ? !!(pc && pc.ok) || rqOk : !!S.payAppr);
+  const reqBox = owner && !(pc && pc.ok) ? `<div class="note ok">✓ Owner account: pays without the member card · approved by you (${esc(S.user)})</div>`
+    : !isB && e.member_no && !(pc && pc.ok)
     ? (rqOk ? `<div class="note ok">✓ Approved by <b>${esc(rq.decided_by)}</b>: pay ${C.peso(rq.amount)} in ${esc(rq.method)} without the card (${esc(rq.reason)})</div>`
       : rq ? `<div class="note warn">⏳ Waiting for a supervisor to approve: ${C.peso(rq.amount)} ${esc(rq.method)} · ${esc(rq.reason)} · asked by ${esc(rq.requested_by)}</div>`
       : `<div class="row" style="margin-bottom:8px"><span class="sub">No member card?</span><input id="rqreason" placeholder="Why (e.g. card at home, ID checked)" style="flex:1;min-width:220px"><button data-act="payreq" data-id="${e.id}">Request approval</button></div>`)
@@ -1246,7 +1248,7 @@ const H = {
   },
   async decide(b) {
     const ok = b.dataset.k === 'yes', r = (S.data.requests || []).find((x) => x.id === Number(b.dataset.id)), e = r && S.data.entries.find((x) => x.id === r.entry_id);
-    if (!r || !confirm(`${ok ? 'APPROVE' : 'Reject'}: pay ${e ? nick(e) + ' #' + e.member_no : ''} ${C.peso(r.amount)} in ${r.method} WITHOUT the member card?\nReason: ${r.reason}\nAsked by: ${r.requested_by}`)) return;
+    if (!r || (S.role !== 'master' && !confirm(`${ok ? 'APPROVE' : 'Reject'}: pay ${e ? nick(e) + ' #' + e.member_no : ''} ${C.peso(r.amount)} in ${r.method} WITHOUT the member card?\nReason: ${r.reason}\nAsked by: ${r.requested_by}`))) return;
     await act('decide', { request_id: r.id, approve: ok }, ok ? 'Approved' : 'Rejected');
   },
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();

@@ -84,11 +84,20 @@ export async function handleCage(req, env, path, now, reply, user, role) {
   if (path === '/cage/cards' || path.startsWith('/cage/card/')) { const r = await handleCards(req, env, path, now, reply, user, role); if (r) return r; }
   if (path === '/cage' && req.method === 'GET') {
     const since = Math.max(0, Math.floor(Number(new URL(req.url).searchParams.get('since')) || 0));
-    const rows = (await env.DB.prepare("SELECT coll,id,data,deleted,version,rev FROM cage_docs WHERE rev>? AND coll<>'photos' ORDER BY rev LIMIT 2000").bind(since).all()).results || [];
+    const PAGE = 2000;
+    let rows = (await env.DB.prepare("SELECT coll,id,data,deleted,version,rev FROM cage_docs WHERE rev>? AND coll<>'photos' ORDER BY rev LIMIT ?").bind(since, PAGE).all()).results || [];
+    const full = rows.length === PAGE;
+    // A full page may end in the middle of documents sharing one rev (several documents saved in one go). The next page
+    // starts after the last rev, so take every document of that last rev in this page, or some would never load.
+    if (full) {
+      const last = rows[rows.length - 1].rev;
+      const tail = (await env.DB.prepare("SELECT coll,id,data,deleted,version,rev FROM cage_docs WHERE rev=? AND coll<>'photos'").bind(last).all()).results || [];
+      rows = rows.filter((r) => r.rev !== last).concat(tail);
+    }
     const meta = await env.DB.prepare('SELECT rev FROM cage_meta WHERE id=1').first();
     return reply({
       rev: meta ? meta.rev : 0,
-      more: rows.length === 2000,
+      more: full,
       docs: rows.map((r) => ({ coll: r.coll, id: r.id, version: r.version, rev: r.rev, deleted: !!r.deleted, data: r.deleted ? null : JSON.parse(r.data) })),
       user, role,
     });
