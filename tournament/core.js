@@ -394,7 +394,7 @@ export function defaultConfig() {
     buyin: { contrib: 0, fee: 0, stack: 20000 },
     rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1, double: false },
-    lateRegIdx: 8, regClosed: false,
+    lateRegIdx: 8, regClosed: false, anteMode: 'bb',
     prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [], gtdTable: [] },
     regFee: { pagcorPct: 25, cdcPct: 5 },
     bounty: { amount: 0 },
@@ -420,6 +420,7 @@ export const BLIND_STEP = 100;
 export function cleanConfig(input) {
   const d = defaultConfig(), c = input && typeof input === 'object' ? input : {};
   const src = (Array.isArray(c.levels) ? c.levels : d.levels).slice(0, 80);
+  const anteMode = ['bb', 'off', 'manual'].includes(c.anteMode) ? c.anteMode : 'manual';
   const levelNo = (i) => src.slice(0, i + 1).filter((x) => !(x && x.type === 'break')).length;
   const levels = src.map((l, i) => {
     const type = l && l.type === 'break' ? 'break' : 'level';
@@ -430,7 +431,8 @@ export function cleanConfig(input) {
       if (v < 0) throw new Error(`Level ${n}: ${what} cannot be negative.`);
       if (v % BLIND_STEP) throw new Error(`Level ${n}: ${what} ${v} — blinds and ante go in steps of ${BLIND_STEP} (e.g. ${Math.max(BLIND_STEP, Math.round(v / BLIND_STEP) * BLIND_STEP)}).`);
     }
-    const out = type === 'break' ? { type, sb: 0, bb: 0, ante: 0, minutes } : { type, sb: int(l.sb), bb: int(l.bb), ante: int(l.ante), minutes };
+    // BB ante: 'bb' = always the same as the BB, 'off' = no ante, 'manual' = as typed.
+    const out = type === 'break' ? { type, sb: 0, bb: 0, ante: 0, minutes } : { type, sb: int(l.sb), bb: int(l.bb), ante: anteMode === 'bb' ? int(l.bb) : anteMode === 'off' ? 0 : int(l.ante), minutes };
     if (chipRace) out.chipRace = chipRace;
     return out;
   });
@@ -469,7 +471,7 @@ export function cleanConfig(input) {
     bounty: { amount: int((c.bounty || {}).amount) },
     itm: { template: ITM_TEMPLATES.some((t) => t.id === i.template) ? i.template : 'p10', places: int(i.places, 0, 500), min: int(i.min ?? 1, 1, 50) },
     payoutOverride: override, payoutOverrideBy: override && c.payoutOverrideBy ? { name: txt(c.payoutOverrideBy.name, 40), at: int(c.payoutOverrideBy.at) } : null,
-    levels, tables,
+    levels, tables, anteMode,
     balance: { threshold: int(b.threshold ?? 2, 2, 5), finalSize: int(b.finalSize ?? 9, 2, 10), finalTable: txt(b.finalTable, 12) },
     display: { footer: txt(c.display && c.display.footer, 140) },
     announcement: txt(c.announcement, 200), h4h: !!c.h4h,

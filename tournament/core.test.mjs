@@ -126,6 +126,12 @@ assert.equal(C.pointsFor({ type: 'table', table: [100, 60, 40] }, 50, 2), 60);
 const c = C.cleanConfig({ ...C.defaultConfig(), itm: { template: 'p15' }, prize: { mode: 'guaranteed', guarantee: 10000, unit: 100 } });
 const pl = C.payoutList(c, 30, 10000); assert.equal(pl.places, 4); assert.equal(pl.rows.reduce((s, r) => s + r.amount, 0), 10000);
 assert.throws(() => C.cleanConfig({ tables: [{ name: 'A' }, { name: 'a' }] }), /Two tables/);
+// BB ante: same as the BB / off / typed by hand (old configs without anteMode stay as typed).
+{ const lv = [{ type: 'level', sb: 100, bb: 200, ante: 0, minutes: 15 }, { type: 'break', minutes: 10 }, { type: 'level', sb: 200, bb: 400, ante: 100, minutes: 15 }];
+  assert.deepEqual(C.cleanConfig({ levels: lv, anteMode: 'bb' }).levels.map((l) => l.ante), [200, 0, 400]);
+  assert.deepEqual(C.cleanConfig({ levels: lv, anteMode: 'off' }).levels.map((l) => l.ante), [0, 0, 0]);
+  assert.deepEqual(C.cleanConfig({ levels: lv }).levels.map((l) => l.ante), [0, 0, 100]);
+  assert.equal(C.cleanConfig({ levels: lv }).anteMode, 'manual'); assert.equal(C.defaultConfig().anteMode, 'bb'); }
 assert.equal(C.cleanConfig({ payoutOverride: [{ amount: 5000 }, { amount: 2000, note: 'Ticket' }] }).payoutOverride.length, 2);
 assert.equal(C.parseLevels('Level,SB,BB,Ante,Duration,Type\n1,100,200,200,20,Level\n,,,,10,Break').length, 2);
 assert.throws(() => C.parseLevels('1,100,200,0,,Level'), /duration/);
