@@ -167,9 +167,12 @@ async function overlayFor(env, now, user, test, id, tname, amount, method, who) 
 // Money in: cash goes to the tournament cash pouch (kept apart from on-day cash, counted on its own at the close), chips to the chip float; the fee is income; a comp ticket costs the house its prize money.
 // Profit and loss = what was paid minus what goes into the prize pool: the fee normally, 0 with the fee waived,
 // a cost when a special price or a ticket is below the prize pool part.
+const GOV_KEEP = 0.7, FEE_CAT = 'Tournament fees (70%)';
 function moneyIn(method, paid, contrib, bounty = 0) {
   const v = paid - contrib - bounty;
-  const pl = v ? { cat: method === 'ticket' ? 'Tournament tickets (comp)' : v > 0 ? 'Tournament fees' : 'Tournament discounts', v } : null;
+  // P&L: the registration fee counts at 70% (PAGCOR 25% and CDC 5% come off it); a special price below the prize pool part is a
+  // discount (a cost); a ticket's value is already a cost in Rewards, so it books nothing here.
+  const pl = method === 'ticket' || !v ? null : v > 0 ? { cat: FEE_CAT, v: Math.round(v * GOV_KEEP * 100) / 100 } : { cat: 'Tournament discounts', v };
   // Cash: the prize pool (and bounty) part goes into the tournament cash; the fee is operation money and goes to the cash float.
   if (method === 'cash') { const fee = Math.max(0, v), pool = paid - fee; return { medium: 'cash', legs: [...(pool ? [{ a: 'tour', m: 'cash', v: pool }] : []), ...(fee ? [{ a: 'cf', m: 'cash', v: fee }] : [])], pl }; }
   if (method === 'chips') return { medium: 'chips', legs: paid ? [{ a: 'chip', m: 'chips', v: paid }] : [], pl };
@@ -568,7 +571,7 @@ async function finish(env, id, now, user, b) {
     const sum = summarize(s, now * 1000);
     const finishIds = [];
     if (sum.service || sum.leaderboard) {
-      const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: sum.service + sum.leaderboard, legs: [], pl: null, tourney: id,
+      const c = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: sum.service + sum.leaderboard, legs: [], pl: sum.service ? { cat: 'Tournament service fee', v: sum.service } : null, tourney: id,
         summary: `Tournament ${s.t.name} · kept from the prize pool: ${sum.service ? `Staff / Service fee ${C.peso(sum.service)} (${s.cfg.prize.servicePct}%)` : ''}${sum.service && sum.leaderboard ? ' · ' : ''}${sum.leaderboard ? `Leaderboard ${C.peso(sum.leaderboard)} (${s.cfg.prize.leaderboardPct}%)` : ''}` });
       stmts.push(...c.stmts); finishIds.push(c.cid);
     }
@@ -830,6 +833,50 @@ export async function handleTournament(req, env, path, now, reply, user, role) {
 
 async function body(req) { const t = await req.text(); if (t.length > 300000) throw err('Too large', 413); return t ? JSON.parse(t) : {}; }
 
+/* ---------------- money report (Admin → Tournament Report) ---------------- */
+// Counted from the first day the tournament system ran for money (12/8/2026). Test tournaments are left out.
+const REPORT_FROM = '2026-12-08';
+export function tourneyMoney(s, sum) {
+  const live = s.tx.filter((x) => !x.voided && ['buyin', 'rebuy', 'addon'].includes(x.kind));
+  let regFee = 0, discount = 0, tickets = 0, ticketValue = 0, waived = 0, free = 0;
+  for (const x of live) {
+    const paid = x.method === 'cash' || x.method === 'chips' ? x.amount : 0, part = x.contrib + (x.bounty || 0);
+    if (x.method === 'ticket') { tickets++; ticketValue += x.ticket_value || x.amount || 0; continue; }
+    if (x.method === 'free') free++;
+    if (x.promo === 'feewaived') waived++;
+    regFee += Math.max(0, paid - part);
+    if (paid) discount += Math.max(0, part - paid);
+  }
+  const pagcor = Math.round(regFee * 25) / 100, cdc = Math.round(regFee * 5) / 100, regNet = Math.round((regFee - pagcor - cdc) * 100) / 100;
+  const g = s.cfg.prize || {};
+  return { regFee, pagcor, cdc, regNet, discount, tickets, ticketValue, waived, free,
+    servicePct: Number(g.servicePct) || 0, leaderboardPct: Number(g.leaderboardPct) || 0, guarantee: g.mode === 'guaranteed' ? Math.floor(Number(g.guarantee) || 0) : 0,
+    buyinPrice: (s.cfg.buyin.contrib || 0) + (s.cfg.buyin.fee || 0),
+    earnings: Math.round((regNet + sum.service - sum.overlay - discount) * 100) / 100 };
+}
+const quarterOf = (day) => `${day.slice(0, 4)}-Q${Math.floor((Number(day.slice(5, 7)) - 1) / 3) + 1}`;
+function quarterRange(q) { const y = q.slice(0, 4), n = Number(q.slice(-1)), m1 = (n - 1) * 3 + 1, m3 = m1 + 2; const last = new Date(Date.UTC(Number(y), m3, 0)).getUTCDate();
+  return { from: `${y}-${String(m1).padStart(2, '0')}-01`, to: `${y}-${String(m3).padStart(2, '0')}-${String(last).padStart(2, '0')}` }; }
+async function monthReport(env, month, now) {
+  if (!/^\d{4}-\d{2}$/.test(month)) throw err('Month like 2026-12.');
+  const from = month + '-01' < REPORT_FROM ? REPORT_FROM : month + '-01', to = month + '-31';
+  const row = ({ t, s, sum }) => { const m = tourneyMoney(s, sum);
+    return { id: t.id, name: t.name, day: t.day, status: t.status, players: sum.players, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, entries: sum.entries,
+      contributions: sum.contributions, service: sum.service, leaderboard: sum.leaderboard, net: sum.net, overlay: sum.overlay, pool: sum.pool, paidOut: sum.paidOut,
+      bountyIn: sum.bountyIn, bountyPaid: sum.bountyPaid, places: sum.payouts.places, ...m }; };
+  const list = month + '-31' < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', from, to)).map(row);
+  const keys = ['players', 'buyins', 'rebuys', 'addons', 'entries', 'contributions', 'service', 'leaderboard', 'net', 'overlay', 'pool', 'paidOut', 'bountyIn', 'bountyPaid', 'regFee', 'pagcor', 'cdc', 'regNet', 'discount', 'tickets', 'ticketValue', 'waived', 'free', 'earnings'];
+  const totals = Object.fromEntries(keys.map((k) => [k, Math.round(list.reduce((a, r) => a + (Number(r[k]) || 0), 0) * 100) / 100]));
+  totals.tournaments = list.length;
+  // Leaderboard: a quarterly prize; its pool is the leaderboard share of every tournament in the quarter, compared with the guarantee.
+  const q = quarterOf(month + '-01'), qr = quarterRange(q), qFrom = qr.from < REPORT_FROM ? REPORT_FROM : qr.from;
+  const ql = qr.to < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', qFrom, qr.to));
+  const lb = await env.DB.prepare('SELECT guarantee FROM tourney_lb WHERE quarter=?').bind(q).first().catch(() => null);
+  const collected = ql.reduce((a, x) => a + x.sum.leaderboard, 0), guarantee = lb ? lb.guarantee : 0;
+  return { month, from, to: to.slice(0, 7) === month ? to : to, tournaments: list, totals,
+    quarter: { quarter: q, from: qFrom, to: qr.to, tournaments: ql.length, collected, guarantee, short: Math.max(0, guarantee - collected) }, today: manilaDay(now) };
+}
+
 async function route(req, env, path, now, reply, user, role) {
   const q = new URL(req.url).searchParams;
   if (path === '/tournament' && req.method === 'GET') {
@@ -844,6 +891,17 @@ async function route(req, env, path, now, reply, user, role) {
         pool: C.prizePool(cfg.prize || {}, live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0)).pool });
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });
+  }
+  if (path === '/tournament/month' && req.method === 'GET') {
+    if (!isManager(role)) return reply({ error: 'Only a manager can see the tournament money report.' }, 403);
+    return reply(await monthReport(env, new URL(req.url).searchParams.get('m') || manilaDay(now).slice(0, 7), now));
+  }
+  if (path === '/tournament/lb-guarantee' && req.method === 'POST') {
+    if (!isManager(role)) return reply({ error: 'Only a manager can set the leaderboard guarantee.' }, 403);
+    const b = await body(req), q = String(b.quarter || ''), g = Math.max(0, Math.floor(Number(b.guarantee) || 0));
+    if (!/^\d{4}-Q[1-4]$/.test(q)) return reply({ error: 'Quarter like 2026-Q4.' }, 400);
+    await env.DB.prepare('INSERT INTO tourney_lb(quarter,guarantee,updated_at,updated_by) VALUES(?,?,?,?) ON CONFLICT(quarter) DO UPDATE SET guarantee=excluded.guarantee,updated_at=excluded.updated_at,updated_by=excluded.updated_by').bind(q, g, now, str(user || '', 60)).run();
+    return reply({ ok: true });
   }
   if (path === '/tournament/series') {
     if (req.method === 'GET') return reply({ series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')) });

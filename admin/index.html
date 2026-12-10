@@ -181,6 +181,7 @@ function render() {
       <div class="navlinks">
         ${link('liveoperation', 'Live Operation')}
         ${link('operationreport', 'Operation Report')}
+        ${isManager() ? link('tournamentreport', 'Tournament Report') : ''}
         ${link('insurance', 'Insurance')}
         <a href="../cage/" target="_blank" rel="noopener">Cage ↗</a>
         <a href="../tournament/" target="_blank" rel="noopener">Tournaments ↗</a>
@@ -204,7 +205,7 @@ function render() {
   renderStaff();
   const view = document.getElementById('view');
   if (/^#\/schedule/.test(location.hash)) { location.replace('../staffing/'); return; }
-  const pages = { rewards: viewRewards, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
+  const pages = { rewards: viewRewards, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
   refreshPending();
   (pages[page] || viewMembers)(view, parseHash().arg).catch((e) => { view.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; });
 }
@@ -1154,6 +1155,107 @@ async function viewTelegram(view) {
 }
 
 // ---------- Operation Report ----------
+// ---------- Tournament Report (money, by month; counted from 12/8/2026) ----------
+// Registration fee: PAGCOR 25% + CDC 5% come off, Everest keeps 70%. Earnings = 70% fee + service fee − overlay − discounts
+// (tickets are a cost in Rewards). Leaderboard money is a quarterly prize pool, shown against its guarantee.
+async function viewTourneyReport(view, arg) {
+  const id = Number(String(arg || '').split('?')[0]);
+  if (id) return viewTourneyOne(view, id);
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const m = params.get('m') || today().slice(0, 7);
+  const d = await api('/tournament/month?m=' + encodeURIComponent(m));
+  const T = d.totals, Q = d.quarter;
+  const mAdd = (k) => { const [y, mo] = m.split('-').map(Number); const t = new Date(Date.UTC(y, mo - 1 + k, 1)); return t.toISOString().slice(0, 7); };
+  const monthName = (x) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', month: 'long', year: 'numeric' }).format(new Date(x + '-01T00:00:00Z'));
+  const tile = (k, v, sub) => `<div class="tile"><div class="k">${k}</div><div class="v">${v}</div><div class="s">${sub}</div></div>`;
+  const sp2 = (v) => (v < 0 ? '−' : '') + peso2(Math.abs(v));
+  const ln = (label, v, o = {}) => `<tr${o.total ? ' style="font-weight:700;border-top:2px solid var(--line)"' : ''}><td${o.sub ? ' style="padding-left:22px;color:var(--muted)"' : ''}>${label}</td><td class="num">${o.raw != null ? o.raw : (v < 0 ? '−' : o.plus && v > 0 ? '+' : '') + peso2(Math.abs(v))}</td></tr>`;
+  const wd = (s) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(s + 'T00:00:00Z'));
+  const st = (x) => x === 'finished' ? '' : ` <span class="small" style="color:var(--amber)">${esc(x)}</span>`;
+  view.innerHTML = `<div class="row between" style="align-items:flex-end;gap:12px"><div><h1>Tournament Report · ${esc(monthName(m))}</h1>
+      <p class="sub">${T.tournaments} tournament${T.tournaments === 1 ? '' : 's'} · counted from 8 Dec 2026 · test tournaments left out. A tournament still running shows its numbers so far.</p></div>
+    <div class="row" style="gap:6px"><a class="btn sm" href="#/tournamentreport?m=${mAdd(-1)}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="trM" value="${esc(m)}" style="width:auto"><a class="btn sm" href="#/tournamentreport?m=${mAdd(1)}">${esc(monthName(mAdd(1)))} ›</a><button class="btn sm" id="trCsv">Export CSV</button></div></div>
+    <div class="grid">
+      ${tile('Earnings', sp2(T.earnings), '70% of reg fees + service fee − overlay − discounts')}
+      ${tile('Prize pools', peso(T.pool), `players put in ${peso(T.contributions)} · overlay ${peso(T.overlay)}`)}
+      ${tile('Registration fees', peso(T.regFee), `Everest 70% ${peso2(T.regNet)} · PAGCOR + CDC ${peso2(T.pagcor + T.cdc)}`)}
+      ${tile('Entries', String(T.entries), `${T.buyins} buy-ins · ${T.rebuys} re-entries · ${T.addons} add-ons · ${T.players} player entries`)}
+    </div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(340px,1fr));align-items:start">
+    <section class="card"><h2>Month summary</h2><div class="tbl"><table><tbody>
+      <tr><td colspan="2" class="small muted" style="padding-top:4px"><b>Prize pool</b></td></tr>
+      ${ln('Players put in (prize pool part)', T.contributions)}
+      ${ln('Service fee (by each tournament\'s setting)', -T.service, { sub: 1 })}
+      ${ln('Leaderboard (by each tournament\'s setting)', -T.leaderboard, { sub: 1 })}
+      ${ln('Net prize pool', T.net)}
+      ${ln('Overlay (guarantee top-up)', T.overlay, { sub: 1, plus: 1 })}
+      ${ln('Prize pools', T.pool, { total: 1 })}
+      ${ln('Prizes paid so far', T.paidOut, { sub: 1 })}
+      <tr><td colspan="2" class="small muted" style="padding-top:12px"><b>Registration fee</b></td></tr>
+      ${ln('Registration fees collected', T.regFee)}
+      ${ln('PAGCOR 25%', -T.pagcor, { sub: 1 })}
+      ${ln('CDC 5%', -T.cdc, { sub: 1 })}
+      ${ln('Everest 70%', T.regNet, { total: 1 })}
+      <tr><td colspan="2" class="small muted" style="padding-top:12px"><b>Earnings</b></td></tr>
+      ${ln('Registration fees · Everest 70%', T.regNet)}
+      ${ln('Service fee', T.service, { plus: 1 })}
+      ${ln('Overlay', -T.overlay)}
+      ${ln('Discounts (special price below the prize pool part)', -T.discount)}
+      ${ln('Earnings', T.earnings, { total: 1 })}
+      <tr><td colspan="2" class="small muted" style="padding-top:12px">Fee waived ${T.waived} · free entries ${T.free} · tickets used ${T.tickets} (${peso(T.ticketValue)}, already a cost in Rewards)${T.bountyIn ? ` · bounties in ${peso(T.bountyIn)}, paid ${peso(T.bountyPaid)}` : ''}</td></tr>
+    </tbody></table></div></section>
+    <section class="card"><h2>Leaderboard · ${esc(Q.quarter.replace('-', ' '))}</h2><p class="small muted">${esc(Q.from)} → ${esc(Q.to)} · ${Q.tournaments} tournament${Q.tournaments === 1 ? '' : 's'}. The leaderboard share of each tournament builds the quarter's prize pool.</p>
+      <div class="tbl"><table><tbody>
+      ${ln('Collected this quarter', Q.collected)}
+      ${ln('Guaranteed prize pool', Q.guarantee)}
+      ${Q.guarantee ? (Q.short ? ln('Still short of the guarantee', -Q.short, { total: 1 }) : ln('Above the guarantee', Q.collected - Q.guarantee, { total: 1, plus: 1 })) : '<tr><td colspan="2" class="small muted">No guarantee set for this quarter.</td></tr>'}
+      </tbody></table></div>
+      ${Q.guarantee ? `<div style="margin-top:8px;height:10px;border-radius:5px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.min(100, Math.round(Q.collected / Q.guarantee * 100))}%;background:var(--gold)"></div></div><div class="small muted" style="margin-top:4px">${Math.round(Q.collected / Q.guarantee * 100)}% of the guarantee</div>` : ''}
+      <form id="lbF" class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><label class="f">Guarantee for ${esc(Q.quarter)} (₱)<input name="g" type="number" min="0" step="1000" value="${Q.guarantee || ''}" style="width:160px"></label><button class="btn sm">Save</button><span id="lbMsg" class="small"></span></form></section>
+    </div>
+    <section class="card"><h2>Tournaments <span class="small muted" style="font-weight:400">· click one for its details</span></h2><div class="tbl"><table><thead><tr>
+      <th>Day</th><th>Tournament</th><th class="num">Buy-in</th><th class="num">Players</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Prize pool</th><th class="num">Overlay</th><th class="num">Reg fees</th><th class="num">Everest 70%</th><th class="num">Service</th><th class="num">Leaderboard</th><th class="num">Earnings</th></tr></thead><tbody>
+      ${d.tournaments.map((r) => `<tr style="cursor:pointer" data-t="${r.id}"><td>${esc(wd(r.day))}</td><td><a href="#/tournamentreport/${r.id}"><b>${esc(r.name)}</b></a>${st(r.status)}${r.guarantee ? `<div class="small muted">GTD ${peso(r.guarantee)}</div>` : ''}</td><td class="num">${peso(r.buyinPrice)}</td><td class="num">${r.buyins}</td><td class="num">${r.rebuys}</td><td class="num">${r.addons}</td><td class="num">${peso(r.pool)}</td><td class="num">${r.overlay ? peso(r.overlay) : '—'}</td><td class="num">${peso(r.regFee)}</td><td class="num">${peso2(r.regNet)}</td><td class="num">${r.service ? peso(r.service) : '—'}</td><td class="num">${r.leaderboard ? peso(r.leaderboard) : '—'}</td><td class="num"><b style="color:${r.earnings < 0 ? 'var(--red,#c0392b)' : 'inherit'}">${sp2(r.earnings)}</b></td></tr>`).join('') || '<tr><td colspan="13" class="muted">No tournaments in this month.</td></tr>'}
+      ${d.tournaments.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total</td><td class="num">${T.buyins}</td><td class="num">${T.rebuys}</td><td class="num">${T.addons}</td><td class="num">${peso(T.pool)}</td><td class="num">${peso(T.overlay)}</td><td class="num">${peso(T.regFee)}</td><td class="num">${peso2(T.regNet)}</td><td class="num">${peso(T.service)}</td><td class="num">${peso(T.leaderboard)}</td><td class="num">${sp2(T.earnings)}</td></tr>` : ''}
+    </tbody></table></div></section>`;
+  view.querySelector('#trM').onchange = (e) => { if (e.target.value) location.hash = '#/tournamentreport?m=' + e.target.value; };
+  view.querySelectorAll('tr[data-t]').forEach((tr) => { tr.onclick = (e) => { if (e.target.closest('a')) return; location.hash = '#/tournamentreport/' + tr.dataset.t; }; });
+  view.querySelector('#lbF').onsubmit = async (e) => { e.preventDefault(); const msg = view.querySelector('#lbMsg');
+    try { await api('/tournament/lb-guarantee', 'POST', { quarter: Q.quarter, guarantee: Number(e.target.g.value) || 0 }); viewTourneyReport(view, ''); } catch (er) { msg.textContent = er.message; msg.style.color = 'var(--red,#c0392b)'; } };
+  view.querySelector('#trCsv').onclick = () => {
+    const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings']];
+    const q = (v) => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
+    const csv = [cols.map((c) => c[1]).join(','), ...d.tournaments.map((r) => cols.map((c) => q(r[c[0]] ?? '')).join(',')), ['', 'Total', '', '', '', ...cols.slice(5).map((c) => T[c[0]] ?? '')].map(q).join(',')].join('\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `everest-tournaments-${m}.csv`; a.click(); };
+}
+async function viewTourneyOne(view, id) {
+  const ev = await api('/tournament/' + id);
+  const t = ev.tourney, S = ev.summary, m = t.day.slice(0, 7);
+  const mr = await api('/tournament/month?m=' + m).catch(() => null);
+  const r = mr && mr.tournaments.find((x) => x.id === id);
+  const live = (ev.tx || []).filter((x) => !x.voided);
+  const ln = (label, v, o = {}) => `<tr${o.total ? ' style="font-weight:700;border-top:2px solid var(--line)"' : ''}><td${o.sub ? ' style="padding-left:22px;color:var(--muted)"' : ''}>${label}</td><td class="num">${(v < 0 ? '−' : o.plus && v > 0 ? '+' : '') + peso2(Math.abs(v))}</td></tr>`;
+  const byEntry = new Map();
+  for (const x of live) { const e = byEntry.get(x.entry_id) || { buyin: 0, rebuy: 0, addon: 0, spent: 0, first: x.at, methods: new Set() }; if (['buyin', 'rebuy', 'addon'].includes(x.kind)) { e[x.kind]++; e.spent += x.amount; e.methods.add(x.method); e.first = Math.min(e.first, x.at); } byEntry.set(x.entry_id, e); }
+  const ents = (ev.entries || []).filter((e) => e.status !== 'void').map((e) => ({ e, x: byEntry.get(e.id) || { buyin: 0, rebuy: 0, addon: 0, spent: 0, first: 0, methods: new Set() } })).sort((a, b) => a.x.first - b.x.first);
+  const pl = (e) => e.place ? (e.place_to && e.place_to !== e.place ? `${e.place}–${e.place_to}` : String(e.place)) : '';
+  view.innerHTML = `<div><a class="small" href="#/tournamentreport?m=${esc(m)}">‹ Tournament Report · ${esc(m)}</a></div>
+    <div class="row between" style="align-items:flex-end"><div><h1>${esc(t.name)}</h1><p class="sub">${esc(t.day)} · ${esc(t.status)} · ${S.buyins} buy-ins · ${S.rebuys} re-entries · ${S.addons} add-ons · ${S.players} players · ${S.payouts.places} paid places</p></div>
+    <a class="btn" href="../tournament/#/t/${id}/report" target="_blank" rel="noopener">Full report in Tournaments ↗</a></div>
+    ${r ? `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(320px,1fr));align-items:start">
+    <section class="card"><h2>Prize pool</h2><div class="tbl"><table><tbody>
+      ${ln('Players put in (prize pool part)', r.contributions)}${ln(`Service fee ${r.servicePct}%`, -r.service, { sub: 1 })}${ln(`Leaderboard ${r.leaderboardPct}%`, -r.leaderboard, { sub: 1 })}
+      ${ln('Net prize pool', r.net)}${ln(r.guarantee ? `Overlay (guarantee ${peso(r.guarantee)})` : 'Overlay', r.overlay, { sub: 1, plus: 1 })}${ln('Prize pool', r.pool, { total: 1 })}${ln('Prizes paid so far', r.paidOut, { sub: 1 })}
+    </tbody></table></div></section>
+    <section class="card"><h2>Registration fee and earnings</h2><div class="tbl"><table><tbody>
+      ${ln('Registration fees collected', r.regFee)}${ln('PAGCOR 25%', -r.pagcor, { sub: 1 })}${ln('CDC 5%', -r.cdc, { sub: 1 })}${ln('Everest 70%', r.regNet, { total: 1 })}
+      ${ln('Service fee', r.service, { plus: 1 })}${ln('Overlay', -r.overlay)}${ln('Discounts', -r.discount)}${ln('Earnings', r.earnings, { total: 1 })}
+      <tr><td colspan="2" class="small muted">Fee waived ${r.waived} · free ${r.free} · tickets ${r.tickets} (${peso(r.ticketValue)}, cost in Rewards)${r.bountyIn ? ` · bounties in ${peso(r.bountyIn)}, paid ${peso(r.bountyPaid)}` : ''}</td></tr>
+    </tbody></table></div></section></div>` : '<div class="msg">Before 8 Dec 2026 or a test tournament: not in the money report.</div>'}
+    <section class="card"><h2>Players <span class="small muted" style="font-weight:400">· in buy-in order</span></h2><div class="tbl"><table><thead><tr><th>#</th><th>Player</th><th class="num">Buy-in</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Paid in</th><th>How</th><th class="num">Place</th><th class="num">Prize</th></tr></thead><tbody>
+      ${ents.map(({ e, x }, i) => `<tr><td>${i + 1}</td><td>${e.member_no ? `<a href="#/member/${encodeURIComponent(e.member_no)}">${esc(e.nick || e.name)}</a> <span class="small muted">${esc(e.member_no)}</span>` : esc(e.name) + ' <span class="small muted">guest</span>'}</td><td class="num">${x.buyin}</td><td class="num">${x.rebuy || ''}</td><td class="num">${x.addon || ''}</td><td class="num">${peso(x.spent)}</td><td class="small">${esc([...x.methods].join(', '))}</td><td class="num">${pl(e)}</td><td class="num">${e.prize ? peso(e.prize) : ''}${e.prize && !e.paid_at ? ' <span class="small" style="color:var(--amber)">unpaid</span>' : ''}</td></tr>`).join('')}
+    </tbody></table></div></section>`;
+}
 async function viewReport(view) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const d = await api('/report?' + new URLSearchParams({ from: params.get('from') || today().slice(0, 8) + '01', to: params.get('to') || today() }));
