@@ -1204,14 +1204,14 @@ async function viewTourneyReport(view, arg) {
       ${ln('Earnings', T.earnings, { total: 1 })}
       <tr><td colspan="2" class="small muted" style="padding-top:12px">Fee waived ${T.waived} · free entries ${T.free} · tickets used ${T.tickets} (${peso(T.ticketValue)}, already a cost in Rewards)${T.bountyIn ? ` · bounties in ${peso(T.bountyIn)}, paid ${peso(T.bountyPaid)}` : ''}</td></tr>
     </tbody></table></div></section>
-    <section class="card"><h2>Leaderboard · ${esc(Q.quarter.replace('-', ' '))}</h2><p class="small muted">${esc(Q.from)} → ${esc(Q.to)} · ${Q.tournaments} tournament${Q.tournaments === 1 ? '' : 's'}. The leaderboard share of each tournament builds the quarter's prize pool.</p>
+    ${Q.collected || Q.guarantee ? `<section class="card"><h2>Leaderboard · ${esc(Q.quarter.replace('-', ' '))}</h2><p class="small muted">${esc(Q.from)} → ${esc(Q.to)} · ${Q.tournaments} tournament${Q.tournaments === 1 ? '' : 's'}. The leaderboard share of each tournament builds the quarter's prize pool.</p>
       <div class="tbl"><table><tbody>
       ${ln('Collected this quarter', Q.collected)}
-      ${ln('Guaranteed prize pool', Q.guarantee)}
-      ${Q.guarantee ? (Q.short ? ln('Still short of the guarantee', -Q.short, { total: 1 }) : ln('Above the guarantee', Q.collected - Q.guarantee, { total: 1, plus: 1 })) : '<tr><td colspan="2" class="small muted">No guarantee set for this quarter.</td></tr>'}
+      ${Q.guarantee ? ln('Guaranteed prize pool', Q.guarantee) : ''}
+      ${Q.guarantee ? (Q.short ? ln('Still short of the guarantee', -Q.short, { total: 1 }) : ln('Above the guarantee', Q.collected - Q.guarantee, { total: 1, plus: 1 })) : ''}
       </tbody></table></div>
       ${Q.guarantee ? `<div style="margin-top:8px;height:10px;border-radius:5px;background:var(--line);overflow:hidden"><div style="height:100%;width:${Math.min(100, Math.round(Q.collected / Q.guarantee * 100))}%;background:var(--gold)"></div></div><div class="small muted" style="margin-top:4px">${Math.round(Q.collected / Q.guarantee * 100)}% of the guarantee</div>` : ''}
-      <form id="lbF" class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><label class="f">Guarantee for ${esc(Q.quarter)} (₱)<input name="g" type="number" min="0" step="1000" value="${Q.guarantee || ''}" style="width:160px"></label><button class="btn sm">Save</button><span id="lbMsg" class="small"></span></form></section>
+      <form id="lbF" class="row" style="gap:8px;margin-top:10px;align-items:flex-end"><label class="f">Guarantee for ${esc(Q.quarter)} (₱, optional)<input name="g" type="number" min="0" step="1000" value="${Q.guarantee || ''}" style="width:160px"></label><button class="btn sm">Save</button><span id="lbMsg" class="small"></span></form></section>` : `<section class="card"><h2>Leaderboard</h2><p class="small muted">No tournament this quarter takes a leaderboard share, so there is no leaderboard pool.</p></section>`}
     </div>
     <section class="card"><h2>Tournaments <span class="small muted" style="font-weight:400">· click one for its details</span></h2><div class="tbl"><table><thead><tr>
       <th>Day</th><th>Tournament</th><th class="num">Buy-in</th><th class="num">Players</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Prize pool</th><th class="num">Overlay</th><th class="num">Reg fees</th><th class="num">Everest 70%</th><th class="num">Service</th><th class="num">Leaderboard</th><th class="num">Earnings</th></tr></thead><tbody>
@@ -1220,7 +1220,7 @@ async function viewTourneyReport(view, arg) {
     </tbody></table></div></section>`;
   view.querySelector('#trM').onchange = (e) => { if (e.target.value) location.hash = '#/tournamentreport?m=' + e.target.value; };
   view.querySelectorAll('tr[data-t]').forEach((tr) => { tr.onclick = (e) => { if (e.target.closest('a')) return; location.hash = '#/tournamentreport/' + tr.dataset.t; }; });
-  view.querySelector('#lbF').onsubmit = async (e) => { e.preventDefault(); const msg = view.querySelector('#lbMsg');
+  if (view.querySelector('#lbF')) view.querySelector('#lbF').onsubmit = async (e) => { e.preventDefault(); const msg = view.querySelector('#lbMsg');
     try { await api('/tournament/lb-guarantee', 'POST', { quarter: Q.quarter, guarantee: Number(e.target.g.value) || 0 }); viewTourneyReport(view, ''); } catch (er) { msg.textContent = er.message; msg.style.color = 'var(--red,#c0392b)'; } };
   view.querySelector('#trCsv').onclick = () => {
     const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings']];
