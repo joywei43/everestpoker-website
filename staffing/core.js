@@ -303,8 +303,9 @@ export function parseSheet(rows, people, templates, year) {
 // Idle = someone on duty while no table is open or being set up / closed. Extra dealer = more dealers on than
 // (tables needed + dealerExtra) while tables run. Absent people are left out.
 export const PREP = 30;
-export function usage(plan, ctx, runs, absent = []) {
-  const S = settingsOf(ctx.settings), M = 1440, extraRule = +S.dealerExtra || 0;
+// until (minutes after 10:00): for today, only the time up to now is judged; later hours have not happened yet.
+export function usage(plan, ctx, runs, absent = [], until = 1440) {
+  const S = settingsOf(ctx.settings), M = Math.max(0, Math.min(1440, Math.floor(until))), extraRule = +S.dealerExtra || 0;
   const open = new Uint8Array(M), need = new Uint8Array(M);
   // A table closed and reopened (PPM splits runs) is still one table: count each table once per minute.
   const byTable = new Map();
