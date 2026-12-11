@@ -205,3 +205,5 @@ console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clo
   c = C.clockAction(L, c, 'start', 10000); assert.equal(C.clockAt(L, c, 10000 + 4 * 60000 + l1 - 1).idx, 0); assert.equal(C.clockAt(L, c, 10000 + 4 * 60000 + l1 + 1).idx, 1);
   c = C.clockAction(L, c, 'next', 20000); at = C.clockAt(L, c, 20000); assert.ok(!at.pre); assert.equal(at.idx, 0); assert.equal(at.remaining, l1);
   assert.throws(() => C.clockAction(L, c, 'countdown', 30000, 5), /already started/); }
+
+assert.equal(C.cleanConfig({ preMinutes: 5 }).preMinutes, 5); assert.equal(C.cleanConfig({ preMinutes: -3 }).preMinutes, 0); assert.equal(C.cleanConfig({}).preMinutes, 0);
