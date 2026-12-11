@@ -400,6 +400,15 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.equal(hv.summary.waiting, 0); const p11 = hv.entries.find((e) => e.member_no === 'EV-000011'); assert.equal(p11.tbl, 'T3'); assert.equal(p11.seat, 5);
   assert.match((await call(`/tournament/${ht}/holdtable`, 'POST', { table: 'T5' }, maria)).body.error, /split or balance/);
 }
+// Countdown before Level 1 starts the tournament (status running) and is logged.
+{
+  const tc = (await call('/tournament/create', 'POST', { name: 'Countdown', day: C.manilaDay(Date.now()), config: C.defaultConfig() }, maria)).body.id;
+  assert.match((await call(`/tournament/${tc}/clock`, 'POST', { action: 'countdown', arg: 0 }, maria)).body.error, /minutes/);
+  assert.equal((await call(`/tournament/${tc}/clock`, 'POST', { action: 'countdown', arg: 5 }, maria)).status, 200);
+  const cv = (await call(`/tournament/${tc}`, 'GET', null, maria)).body;
+  assert.equal(cv.tourney.status, 'running'); assert.ok(cv.clock.preUntil > Date.now() + 4 * 60000);
+  assert.ok(cv.events.some((e) => /Countdown 05:00 · Level 1 starts at/.test(e.detail)), JSON.stringify(cv.events.map((e) => e.detail)));
+}
 // Floor plays T5 10-handed: the 10th player (alone at T3) moves to T5 Seat 10; back to 9 only when Seat 10 is empty.
 {
   const tt = (await call('/tournament/create', 'POST', { name: 'Ten test', day: C.manilaDay(Date.now()), config: C.defaultConfig() }, maria)).body.id;

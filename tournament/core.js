@@ -115,6 +115,8 @@ export function itemLabel(levels, idx) {
   const it = levels[idx];
   return !it ? '' : it.type === 'break' ? `Break ${br}` : `Level ${lv}`;
 }
+// Clock label: 'Starts in' during the countdown before Level 1.
+export const clockLabel = (levels, at) => (at && at.pre ? 'Starts in' : itemLabel(levels, at ? at.idx : 0));
 export const blindsText = (l) => !l ? '' : l.type === 'break' ? 'BREAK' : `${fmt(l.sb)} / ${fmt(l.bb)}${Number(l.ante) ? ' / ' + fmt(l.ante) : ''}`;
 
 // Where the clock is at `now`. A running clock moves on through the levels by itself, so the TV keeps going
@@ -125,6 +127,9 @@ export function clockAt(levels, clock, now) {
   let idx = Math.min(Math.max(0, Math.floor(Number(c.idx) || 0)), Math.max(0, L.length - 1));
   if (!L.length) return { idx: 0, remaining: 0, running: false, started: !!c.startedAt, ended: false };
   let remaining, running = !!c.running, ended = false;
+  // Countdown before Level 1 (pre: true): remaining is the countdown; Level 1 then runs in full by itself.
+  if (running && Number.isFinite(c.preUntil) && now < c.preUntil) return { idx: 0, remaining: c.preUntil - now, running: true, started: true, ended: false, pre: true };
+  if (!running && Number(c.preLeft) > 0) return { idx: 0, remaining: Number(c.preLeft), running: false, started: true, ended: false, pre: true };
   if (running && Number.isFinite(c.endsAt)) {
     remaining = c.endsAt - now;
     while (remaining <= 0 && idx < L.length - 1) { idx++; remaining += itemMs(L[idx]); }
@@ -145,6 +150,21 @@ export function clockAction(levels, clock, action, now, arg) {
     remaining: running ? null : remaining, endsAt: running ? now + remaining : null,
   });
   const dur = (i) => (L[i] ? itemMs(L[i]) : 0);
+  // Countdown before Level 1 (e.g. 5 minutes): only before the clock has started.
+  const pre = (left, running) => ({ idx: 0, running, startedAt: (clock && clock.startedAt) || now || 1, remaining: running ? null : dur(0), endsAt: running ? now + left + dur(0) : null, preUntil: running ? now + left : null, preLeft: running ? null : left });
+  if (action === 'countdown') {
+    if (at.started && !at.pre) throw new Error('The clock has already started.');
+    const m = Math.round(Number(arg) * 60) * 1000;
+    if (!(m >= 10000 && m <= 120 * 60000)) throw new Error('Countdown: type the minutes (e.g. 5).');
+    return pre(m, true);
+  }
+  if (at.pre) {
+    if (action === 'start') return pre(at.remaining, true);
+    if (action === 'pause') return pre(at.remaining, false);
+    if (action === 'add') return pre(Math.max(1000, at.remaining + Math.round(Number(arg) || 0) * 1000), at.running);
+    if (action === 'set') return pre(Math.max(1000, Math.round(Number(arg) || 0) * 1000), at.running);
+    if (action === 'next' || action === 'reset') return keep(0, dur(0), at.running); // skip the countdown: Level 1 now
+  }
   switch (action) {
     case 'start': return keep(at.idx, at.remaining > 0 ? at.remaining : dur(at.idx), true);
     case 'pause': return keep(at.idx, at.remaining, false);
@@ -169,7 +189,7 @@ export function clockAction(levels, clock, action, now, arg) {
 // Time until the next break starts (0 during a break, null when no break is left).
 export function nextBreakIn(levels, at) {
   if (!levels[at.idx] || levels[at.idx].type === 'break') return levels[at.idx] ? 0 : null;
-  let t = at.remaining;
+  let t = at.remaining + (at.pre ? itemMs(levels[0]) : 0);
   for (let i = at.idx + 1; i < levels.length; i++) { if (levels[i].type === 'break') return t; t += itemMs(levels[i]); }
   return null;
 }
@@ -177,7 +197,7 @@ export function nextBreakIn(levels, at) {
 // Late registration closes at the END of item lateRegIdx (-1 = closes when the clock starts).
 export function regOpen(levels, cfg, at) {
   if (cfg.regClosed) return false;
-  if (!at.started) return true;
+  if (!at.started || at.pre) return true;
   const L = Number.isInteger(cfg.lateRegIdx) ? cfg.lateRegIdx : -1;
   if (L < 0) return false;
   if (at.idx < L) return true;
@@ -273,7 +293,8 @@ export function lateRegLeft(levels, cfg, at) {
   if (!regOpen(levels, cfg, at)) return 0;
   const L = cfg.lateRegIdx;
   if (!at.started) { let t = 0; for (let i = 0; i <= L && i < levels.length; i++) t += itemMs(levels[i]); return L < 0 ? null : t; }
-  let t = at.remaining;
+  if (at.pre && L < 0) return at.remaining;
+  let t = at.remaining + (at.pre ? itemMs(levels[0]) : 0);
   for (let i = at.idx + 1; i <= L && i < levels.length; i++) t += itemMs(levels[i]);
   return t;
 }
