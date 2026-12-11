@@ -57,7 +57,7 @@ async function load(env, id) {
 
 export function summarize(s, nowMs) {
   const live = s.tx.filter((x) => !x.voided);
-  const count = (k) => live.filter((x) => x.kind === k).length;
+  const count = (k) => live.filter((x) => x.kind === k).reduce((a, x) => a + C.units(x), 0); // a Double counts as 2
   const buyins = count('buyin'), rebuys = count('rebuy'), addons = count('addon');
   const entriesN = buyins + rebuys;
   const money = live.filter((x) => x.kind !== 'payout' && x.kind !== 'bounty');
@@ -649,7 +649,7 @@ export async function handleTournamentNotify(req, env, now, reply) { return repl
 async function fullView(env, id, now) {
   const s = await load(env, id), sum = summarize(s, now * 1000);
   const events = await all(env.DB.prepare('SELECT id,at,actor,kind,detail FROM tourney_events WHERE tourney_id=? ORDER BY id DESC LIMIT 200').bind(id));
-  const counts = (eid, k) => s.tx.filter((x) => x.entry_id === eid && !x.voided && x.kind === k).length;
+  const counts = (eid, k) => s.tx.filter((x) => x.entry_id === eid && !x.voided && x.kind === k).reduce((a, x) => a + C.units(x), 0);
   return {
     serverNow: now * 1000,
     tourney: { id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, series_id: s.t.series_id, version: s.t.version, created_at: s.t.created_at, finished_at: s.t.finished_at },
@@ -716,8 +716,8 @@ async function memberHistory(env, no) {
     const placed = es.filter((e) => e.place).sort((a, b) => a.place - b.place)[0];
     const sr = s.t.series_id && series.get(s.t.series_id);
     out.push({ id: s.t.id, name: s.t.name, day: s.t.day, status: s.t.status, series: sr ? sr.name : '', field: sum.entries, paid_places: sum.payouts.places,
-      entries: s.tx.filter((x) => !x.voided && (x.kind === 'buyin' || x.kind === 'rebuy') && es.some((e) => e.id === x.entry_id)).length,
-      addons: s.tx.filter((x) => !x.voided && x.kind === 'addon' && es.some((e) => e.id === x.entry_id)).length,
+      entries: s.tx.filter((x) => !x.voided && (x.kind === 'buyin' || x.kind === 'rebuy') && es.some((e) => e.id === x.entry_id)).reduce((a, x) => a + C.units(x), 0),
+      addons: s.tx.filter((x) => !x.voided && x.kind === 'addon' && es.some((e) => e.id === x.entry_id)).reduce((a, x) => a + C.units(x), 0),
       spent: s.tx.filter((x) => !x.voided && x.kind !== 'payout' && es.some((e) => e.id === x.entry_id)).reduce((a, x) => a + x.amount, 0),
       place: placed ? placed.place : null, place_to: placed ? placed.place_to : null, prize: es.reduce((a, e) => a + (e.prize || 0), 0),
       points: placed && sr && s.t.status === 'finished' ? C.pointsFor(cleanPoints(JSON.parse(sr.points || '{}')), sum.entries, placed.place, sum.payouts.places) : 0 });
@@ -881,7 +881,7 @@ async function monthReport(env, month, now) {
       const p = P.get(k) || { key: k, member_id: e.member_id || null, member_no: e.member_no || '', name: e.nick || e.name || '', guest: !e.member_id, tournaments: new Set(), buyins: 0, rebuys: 0, addons: 0, spent: 0, won: 0, itm: 0 };
       p.tournaments.add(s.t.id);
       for (const x of live.filter((y) => y.entry_id === e.id)) {
-        if (x.kind === 'buyin' || x.kind === 'rebuy' || x.kind === 'addon') { p[x.kind + 's']++; p.spent += x.method === 'ticket' ? (x.ticket_value || x.amount || 0) : x.amount; }
+        if (x.kind === 'buyin' || x.kind === 'rebuy' || x.kind === 'addon') { p[x.kind + 's'] += C.units(x); p.spent += x.method === 'ticket' ? (x.ticket_value || x.amount || 0) : x.amount; }
         if (x.kind === 'bounty') p.won += x.amount;
       }
       const pr = e.place ? prizeOf(e, s.entries, sum.payouts.rows) : 0;
