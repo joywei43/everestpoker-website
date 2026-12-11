@@ -482,6 +482,10 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   await call(`/tournament/${rt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${rt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(rv.config) }, maria);
   x = await rr({ action: 'addon', member_no: '2', double: true }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.amount, 600);
   assert.match((await rr({ action: 'addon', member_no: '2' })).body.error, /already took 1 add-on/);
+  // A Double counts as 2 in the counts shown: 1 Re-Buy + 1 Double Re-Buy = 3 re-buys; 1 Double Add-on = 2 add-ons.
+  rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
+  assert.equal(rv.summary.rebuys, 3); assert.equal(rv.summary.addons, 2);
+  assert.equal(rv.entries.find((e) => e.member_no === 'EV-000002').addons, 2);
   // Re-Entry tournaments refuse a double unless it is on; a Re-Entry is a new entry with the fee again.
   const et = (await call('/tournament/create', 'POST', { name: 'Reentry test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 300, fee: 50, stack: 10000 } } }, maria)).body.id;
   const er = (b) => call(`/tournament/${et}/register`, 'POST', { method: 'cash', ...b }, maria);

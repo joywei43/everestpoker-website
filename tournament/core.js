@@ -255,6 +255,8 @@ export function entryNumbers(entries) {
 }
 // Re-Buys / Re-Entries and Add-ons per player (all their entries in this tournament), a Double counting as 2 — like the
 // ticks on the paper sheet. Returns entry id → { rb, ao } for every entry of that player.
+// A Double Re-Buy / Double Add-on counts as 2 in every count shown (summary, players, reports).
+export const units = (x) => (/^Double\b/.test((x && x.note) || '') ? 2 : 1);
 export function extrasByEntry(tx, entries) {
   const key = (e) => (e.member_id ? 'm' + e.member_id : e.member_no ? 'n' + e.member_no : 'g' + String(e.name || '').trim().toLowerCase());
   const keyOf = new Map((entries || []).map((e) => [e.id, key(e)])), per = new Map();
