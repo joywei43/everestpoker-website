@@ -31,6 +31,21 @@ function toast(text, bad) {
   const el = document.createElement('div'); el.className = 'toast' + (bad ? ' bad' : ''); el.textContent = text; document.body.appendChild(el);
   clearTimeout(toastT); toastT = setTimeout(() => el.remove(), bad ? 6000 : 3000);
 }
+// After a bust: a big UNDO bar for 60 seconds, in case the wrong player was tapped.
+let undoT;
+function offerUndo(r, ids) {
+  if (!r) return;
+  S.undo = { ids, until: Date.now() + 60000 }; render();
+  clearTimeout(undoT); undoT = setTimeout(() => { S.undo = null; render(); }, 60000);
+}
+function undoBar() {
+  const u = S.undo; if (!u || Date.now() > u.until || !S.data) return '';
+  const names = u.ids.map((id) => S.data.entries.find((e) => e.id === id)).filter((e) => e && e.status === 'busted');
+  if (!names.length) return '';
+  return `<div style="position:fixed;left:10px;right:10px;bottom:calc(140px + env(safe-area-inset-bottom));z-index:40;display:flex;gap:8px;align-items:center;background:#3a1418;border:2px solid #E5484D;border-radius:14px;padding:10px 12px;box-shadow:0 6px 24px rgba(0,0,0,.5)">
+    <div style="flex:1;font-size:15px"><b>${names.map((e) => esc(nick(e))).join(', ')} out</b><div class="sub" style="font-size:12px">Wrong player? UNDO puts them back in the same seat.</div></div>
+    <button class="btn" style="background:#E5484D;color:#fff;font-weight:800;font-size:17px;padding:12px 18px" data-act="undo-last">UNDO</button><button class="btn" style="padding:12px 10px" data-act="undo-x">✕</button></div>`;
+}
 async function act(sub, body, ok) {
   if (readOnly()) { toast('This account is read only.', true); return null; }
   try { const r = await api(`/tournament/${S.tid}/${sub}`, 'POST', body || {}); if (ok) toast(ok); await load(); return r; }
@@ -78,7 +93,7 @@ function render() {
   if (!S.tid) { root.innerHTML = pickView(); return; }
   if (!S.data) { root.innerHTML = '<div class="login sub">Loading…</div>'; return; }
   const d = S.data, act = d.entries.filter((e) => e.status === 'active'), live = alerts().filter((a) => a.kind !== 'seat');
-  root.innerHTML = `${topBar()}${d.config.test ? '<div style="background:#E8A317;color:#1a1200;font-weight:700;text-align:center;padding:4px;font-size:13px">TEST TOURNAMENT · practice 測試用</div>' : ''}<main>${S.tab === 'tables' ? tablesView(act, live) : S.tab === 'alerts' ? alertsView(live) : S.tab === 'out' ? outView() : playersView()}</main>
+  root.innerHTML = `${topBar()}${d.config.test ? '<div style="background:#E8A317;color:#1a1200;font-weight:700;text-align:center;padding:4px;font-size:13px">TEST TOURNAMENT · practice 測試用</div>' : ''}<main>${S.tab === 'tables' ? tablesView(act, live) : S.tab === 'alerts' ? alertsView(live) : S.tab === 'out' ? outView() : playersView()}</main>${undoBar()}
     <nav class="bot">${[['tables', '▦', 'Tables'], ['alerts', '!', 'Alerts'], ['out', '✕', 'Out'], ['players', '☰', 'Players']].map(([k, i, l]) => `<button data-act="tab" data-k="${k}" class="${S.tab === k ? 'on' : ''}"><b>${i}</b>${l}${k === 'alerts' && live.length ? `<span class="badge">${live.length}</span>` : ''}</button>`).join('')}</nav>
     ${sheetView()}${S.pop ? popView(S.pop) : ''}`;
   tick();
@@ -168,7 +183,7 @@ function tablesView(act, live) {
 }
 function outView() {
   const out = S.data.entries.filter((e) => e.status === 'busted').sort((a, b) => (b.busted_at || 0) - (a.busted_at || 0));
-  return out.map((e, i) => `<div class="out"><div style="flex:1"><b>${esc(nick(e))}</b> <span class="sub">${e.place ? (e.place_to && e.place_to !== e.place ? C.ordinal(e.place) + '–' + C.ordinal(e.place_to) : C.ordinal(e.place)) : 'during reg'} · ${esc(e.busted_level)}</span></div>${i < 5 && !e.paid_at ? `<button class="btn" data-act="unbust" data-id="${e.id}">Undo</button>` : ''}</div>`).join('') || '<div class="sub" style="padding:20px;text-align:center">Nobody is out yet.</div>';
+  return out.map((e, i) => `<div class="out"><div style="flex:1"><b>${esc(nick(e))}</b> <span class="sub">${e.place ? (e.place_to && e.place_to !== e.place ? C.ordinal(e.place) + '–' + C.ordinal(e.place_to) : C.ordinal(e.place)) : 'during reg'} · ${esc(e.tbl || '')} seat ${e.seat || ''} · ${esc(e.busted_level)}</span></div>${i < 5 && !e.paid_at ? `<button class="btn" data-act="unbust" data-id="${e.id}">Undo</button>` : ''}</div>`).join('') || '<div class="sub" style="padding:20px;text-align:center">Nobody is out yet.</div>';
 }
 function playersView() {
   const q = S.q.trim().toLowerCase();
@@ -238,14 +253,20 @@ const H = {
     await act('move', { moves: [{ id: e.id, table: b.dataset.t, seat: Number(b.dataset.s) }], why }, `${nick(e)} → ${b.dataset.t} seat ${b.dataset.s}`); },
   async bust() { const e = S.data.entries.find((x) => x.id === S.sheet.id);
     if (S.data.config.bounty && S.data.config.bounty.amount) { S.sheet = { id: e.id, step: 'ko', ids: [e.id], tie: false }; render(); return; }
-    if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.sheet = null; await act('bust', { entry_ids: [e.id] }, `${nick(e)} out`); },
-  async ko(b) { const sh = S.sheet; S.sheet = null; const by = Number(b.dataset.by) || undefined; await act('bust', { entry_ids: sh.ids, tie: sh.tie, by }, by ? 'Out · bounty to ' + nick(S.data.entries.find((x) => x.id === by)) : 'Out'); },
+    if (!confirm(`${nick(e)} (${e.tbl} seat ${e.seat}) is out?`)) return; S.sheet = null; offerUndo(await act('bust', { entry_ids: [e.id] }, `${nick(e)} out`), [e.id]); },
+  async ko(b) { const sh = S.sheet; S.sheet = null; const by = Number(b.dataset.by) || undefined; offerUndo(await act('bust', { entry_ids: sh.ids, tie: sh.tie, by }, by ? 'Out · bounty to ' + nick(S.data.entries.find((x) => x.id === by)) : 'Out'), sh.ids); },
   multi() { S.multi = !S.multi; S.picked = []; S.sheet = null; render(); },
   'multi-x'() { S.multi = false; S.picked = []; render(); },
   async 'bust-multi'(b) { const tie = b.dataset.tie === '1', names = S.picked.map((id) => nick(S.data.entries.find((e) => e.id === id))).join(', ');
     if (!confirm(`${names} out${tie ? ' in the same hand (share places)' : ' in this order'}?`)) return; const ids = S.picked; S.picked = []; S.multi = false;
     if (S.data.config.bounty && S.data.config.bounty.amount) { S.sheet = { id: ids[0], step: 'ko', ids, tie }; render(); return; }
-    await act('bust', { entry_ids: ids, tie }, 'Players out'); },
+    offerUndo(await act('bust', { entry_ids: ids, tie }, 'Players out'), ids); },
+  // One tap undo right after a bust (no question): the players go back to their seats.
+  async 'undo-last'() {
+    const u = S.undo; S.undo = null; render(); if (!u) return;
+    for (const id of [...u.ids].reverse()) { const e = S.data.entries.find((x) => x.id === id); if (e && e.status === 'busted') await act('unbust', { entry_id: id }, `${nick(e)} back in · ${e.tbl} seat ${e.seat}`); }
+  },
+  'undo-x'() { S.undo = null; render(); },
   async unbust(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (confirm(`Put ${nick(e)} back in at ${e.tbl} seat ${e.seat}?`)) await act('unbust', { entry_id: e.id }, `${nick(e)} back in`); },
   async 'move-bal'() { const e = S.data.entries.find((x) => x.id === S.sheet.id), mv = balanceMoves(S.balance, e); S.sheet = null; S.balance = null;
     await act('move', { moves: mv.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: 'balance' }, mv.length > 1 ? `${mv.length} players → ${mv[0].table}` : `${nick(e)} → ${mv[0].table} seat ${mv[0].seat}`); },
