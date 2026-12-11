@@ -280,7 +280,7 @@ function clockView() {
       <button class="big" data-act="clock" data-a="reset" ${fin ? 'disabled' : ''}>Reset level</button>
       <button data-act="clock" data-a="add" data-v="-300">−5 min</button><button data-act="clock" data-a="add" data-v="-60">−1 min</button><button data-act="clock" data-a="add" data-v="60">+1 min</button><button data-act="clock" data-a="add" data-v="300">+5 min</button>
     </div>
-    ${!fin && (!d.clock.startedAt || clockNow().pre) ? `<div class="row" style="margin-top:10px"><span class="sub">Countdown before Level 1</span><input id="premin" type="number" min="1" max="120" step="1" value="5" style="width:80px"><span class="sub">min</span><button class="gold" data-act="clock" data-a="countdown">${clockNow().pre ? 'Restart countdown' : 'Start countdown'}</button><span class="sub">The TV shows STARTS IN; Level 1 begins by itself at 0:00.</span></div>` : ''}
+    ${!fin && (!d.clock.startedAt || clockNow().pre) ? `<div class="row" style="margin-top:10px"><span class="sub">Countdown before Level 1</span> <input id="premin" type="number" min="1" max="120" step="0.5" value="${cfg.preMinutes || 5}" style="width:80px"><span class="sub">min</span><button class="gold" data-act="clock" data-a="countdown">${clockNow().pre ? 'Restart countdown' : 'Start countdown'}</button><span class="sub">The TV shows STARTS IN; Level 1 begins by itself at 0:00.</span></div>` : ''}
     <div class="row" style="margin-top:10px"><select id="goto" style="flex:1">${opts}</select><button data-act="goto">Go to</button><input id="settime" placeholder="mm:ss" style="width:100px"><button data-act="settime">Set time</button></div>
     <h2 style="margin-top:20px">Announcement (TV)</h2>
     <div class="row"><input id="ann" value="${esc(cfg.announcement)}" placeholder="e.g. Add-on at the break · Dinner break 20 min" style="flex:1"><button data-act="ann">Show</button><button data-act="ann-clear">Clear</button></div>
@@ -666,7 +666,7 @@ function settingsView() {
 `,
     blinds: `    <h2>Blind structure</h2>
       <div class="row" style="margin-bottom:8px"><label style="margin:0">BB ante</label><select data-d="config.anteMode" data-redraw="1" style="width:auto"><option value="bb" ${c.anteMode === 'bb' ? 'selected' : ''}>Same as the BB (fills in by itself)</option><option value="off" ${c.anteMode === 'off' ? 'selected' : ''}>Off · no BB ante</option><option value="manual" ${!['bb', 'off'].includes(c.anteMode) ? 'selected' : ''}>Type by hand</option></select></div>
-      <table><tr><th></th><th>Type</th><th>SB</th><th>BB</th><th>BB ante</th><th>Min</th><th title="Chip race during this break, e.g. 25">Chip race</th><th></th></tr>${L.map((l, i) => `<tr class="lv-row"><td class="sub mini" style="white-space:nowrap">${esc(C.itemLabel(L, i))}</td><td><select data-lv="${i}.type" style="min-width:86px"><option value="level" ${l.type !== 'break' ? 'selected' : ''}>Level</option><option value="break" ${l.type === 'break' ? 'selected' : ''}>Break</option></select></td>
+      <table><tr><th></th><th>Type</th><th>SB</th><th>BB</th><th>BB ante</th><th>Min</th><th title="Chip race during this break, e.g. 25">Chip race</th><th></th></tr><tr><td class="sub mini" style="white-space:nowrap">Countdown</td><td colspan="4" class="sub">Before Level 1 · the TV shows STARTS IN, then Level 1 starts by itself. Start begins with it. 0 = none.</td><td><input type="number" min="0" max="120" step="0.5" data-d="config.preMinutes" value="${c.preMinutes || 0}" style="width:70px"></td><td></td><td></td></tr>${L.map((l, i) => `<tr class="lv-row"><td class="sub mini" style="white-space:nowrap">${esc(C.itemLabel(L, i))}</td><td><select data-lv="${i}.type" style="min-width:86px"><option value="level" ${l.type !== 'break' ? 'selected' : ''}>Level</option><option value="break" ${l.type === 'break' ? 'selected' : ''}>Break</option></select></td>
         ${l.type === 'break' ? '<td colspan="3" class="sub">Break</td>' : `<td><input type="number" min="0" step="100" data-lv="${i}.sb" value="${l.sb}" class="${(l.sb < 0 || l.sb % 100) ? 'bad-in' : ''}"></td><td><input type="number" min="0" step="100" data-lv="${i}.bb" value="${l.bb}" class="${(l.bb < 0 || l.bb % 100) ? 'bad-in' : ''}"></td><td>${c.anteMode === 'off' ? '<span class="sub">—</span>' : c.anteMode === 'bb' ? `<input type="number" value="${l.bb}" disabled title="Same as the BB">` : `<input type="number" min="0" step="100" data-lv="${i}.ante" value="${l.ante}" class="${(l.ante < 0 || l.ante % 100) ? 'bad-in' : ''}">`}</td>`}
         <td><input type="number" step="0.5" data-lv="${i}.minutes" value="${l.minutes}" style="width:70px"></td><td>${l.type === 'break' ? `<input data-lv="${i}.chipRace" value="${esc(l.chipRace || '')}" placeholder="e.g. 25" style="width:80px">` : ''}</td><td class="r" style="white-space:nowrap"><button class="link" data-act="lv-up" data-i="${i}">↑</button><button class="link" data-act="lv-down" data-i="${i}">↓</button><button class="link" data-act="lv-ins" data-i="${i}">+</button><button class="link" data-act="lv-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>
       <div class="row" style="margin-top:8px"><button data-act="lv-add" data-k="level">+ Level</button><button data-act="lv-add" data-k="break">+ Break</button><button data-act="lv-mins">Set all level minutes…</button></div>
@@ -954,7 +954,7 @@ function tick() {
   const nb = C.nextBreakIn(L, at); set('brk', nb == null ? '—' : nb === 0 ? 'now' : C.mmss(nb));
   set('reg', reg.open ? (at.started ? C.mmss(reg.left) : 'open') : 'closed');
   document.querySelectorAll('[data-clk="time"]').forEach((el) => el.classList.toggle('paused', !at.running));
-  document.querySelectorAll('[data-clk="startbtn"]').forEach((el) => { el.textContent = at.running ? 'Pause' : at.started ? 'Resume' : 'Start'; el.className = (at.running ? 'bad' : 'go') + ' big'; });
+  document.querySelectorAll('[data-clk="startbtn"]').forEach((el) => { el.textContent = at.running ? 'Pause' : at.started ? 'Resume' : S.data.config.preMinutes > 0 ? `Start · ${S.data.config.preMinutes} min countdown` : 'Start'; el.className = (at.running ? 'bad' : 'go') + ' big'; });
 }
 setInterval(tick, 250);
 
@@ -1106,12 +1106,14 @@ const H = {
   async clock(b) {
     let a = b.dataset.a; if (a === 'toggle') a = clockNow().running ? 'pause' : 'start';
     const d = S.data;
-    if (a === 'countdown') b.dataset.v = Number(($('premin') || {}).value) || 0;
+    // Countdown set in the blind structure: Start begins with it (before the clock has ever started).
+    if (a === 'start' && !d.clock.startedAt && d.config.preMinutes > 0) { a = 'countdown'; b.dataset.v = d.config.preMinutes; }
+    if (b.dataset.a === 'countdown') b.dataset.v = Number(($('premin') || {}).value) || 0;
     if ((a === 'start' || a === 'countdown') && d.tourney.status === 'setup' && (d.config.minPlayers || 0) > d.summary.remaining) { S.startShort = true; render(); toast(`Only ${d.summary.remaining} of ${d.config.minPlayers} players: a supervisor must approve.`, true); return; }
     if (a === 'reset' && !confirm('Reset this level to its full time?')) return;
     await act('clock', { action: a, arg: Number(b.dataset.v) || 0 });
   },
-  async 'start-anyway'() { const by = $('stappr').value; if (!by) { toast('Choose the supervisor who approved it.', true); return; } if (await act('clock', { action: 'start', approved_by: by }, 'Clock started')) S.startShort = false; render(); },
+  async 'start-anyway'() { const by = $('stappr').value; if (!by) { toast('Choose the supervisor who approved it.', true); return; } if (await act('clock', S.data.config.preMinutes > 0 && !S.data.clock.startedAt ? { action: 'countdown', arg: S.data.config.preMinutes, approved_by: by } : { action: 'start', approved_by: by }, 'Clock started')) S.startShort = false; render(); },
   'start-x'() { S.startShort = false; render(); },
   async refundall() {
     const reason = $('rfreason').value.trim(), by = $('rfappr').value;
