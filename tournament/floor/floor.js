@@ -93,7 +93,7 @@ function tick() {
   if (!S.data) return;
   const L = S.data.config.levels, at = C.clockAt(L, S.data.clock, now()), it = L[at.idx], nx = L[at.idx + 1];
   const set = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { if (el.textContent !== v) el.textContent = v; });
-  set('lv', C.itemLabel(L, at.idx)); set('bl', it.type === 'break' ? (it.chipRace ? 'BREAK · race ' + it.chipRace : 'BREAK') : `${C.fmt(it.sb)}/${C.fmt(it.bb)}${it.ante ? '/' + C.fmt(it.ante) : ''}`);
+  set('lv', C.clockLabel(L, at)); set('bl', at.pre ? 'Level 1 · ' + C.blindsText(it) : it.type === 'break' ? (it.chipRace ? 'BREAK · race ' + it.chipRace : 'BREAK') : `${C.fmt(it.sb)}/${C.fmt(it.bb)}${it.ante ? '/' + C.fmt(it.ante) : ''}`);
   set('tm', S.data.tourney.status === 'finished' ? 'END' : C.mmss(at.remaining)); set('nx', nx ? (nx.type === 'break' ? `Break${nx.chipRace ? ' (race ' + nx.chipRace + ')' : ''}` : C.blindsText(nx)) : '—');
   const reg = S.data.tourney.status !== 'finished' && C.regOpen(L, S.data.config, at);
   set('reg', reg ? 'Reg ' + (at.started ? C.mmss(C.lateRegLeft(L, S.data.config, at)) : 'open') : 'Reg closed');

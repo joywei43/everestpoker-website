@@ -1003,12 +1003,13 @@ async function route(req, env, path, now, reply, user, role) {
     return reply(res);
   }
   if (act === 'clock') {
-    const approvers = b.action === 'start' && b.approved_by ? await approversOf(env) : [];
+    const starting = b.action === 'start' || b.action === 'countdown';
+    const approvers = starting && b.approved_by ? await approversOf(env) : [];
     return reply(await mutate(env, id, now, user, async (s) => {
       if (['finished', 'cancelled'].includes(s.t.status)) throw err('This tournament is ' + s.t.status + '.');
       // Minimum players: the tournament only starts when enough have bought in (or a supervisor starts it anyway).
       let short = '';
-      if (b.action === 'start' && s.t.status === 'setup' && s.cfg.minPlayers) {
+      if (starting && s.t.status === 'setup' && s.cfg.minPlayers) {
         const n = summarize(s, now * 1000).remaining;
         if (n < s.cfg.minPlayers) {
           const by = okApprover(approvers, b.approved_by);
@@ -1016,9 +1017,11 @@ async function route(req, env, path, now, reply, user, role) {
           short = ` with ${n} players (minimum ${s.cfg.minPlayers}) · approved by ${by}`;
         }
       }
-      const c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg);
+      let c; try { c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg); } catch (x) { throw err(x.message); }
       const stmts = [env.DB.prepare('UPDATE tourneys SET clock=? WHERE id=?').bind(JSON.stringify(c), id)];
-      if (b.action === 'start' && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id), event(env, id, now, user, 'clock', 'Clock started' + short));
+      if (starting && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
+      if (b.action === 'countdown') stmts.push(event(env, id, now, user, 'clock', `Countdown ${C.mmss(c.preUntil - now * 1000)} · Level 1 starts at ${C.manilaHM(c.preUntil)}` + short));
+      else if (b.action === 'start' && s.t.status === 'setup') stmts.push(event(env, id, now, user, 'clock', 'Clock started' + short));
       if (b.action === 'hand') stmts.push(event(env, id, now, user, 'clock', `Hand-for-hand: hand finished · −${s.cfg.h4hMinutes} min · ${C.itemLabel(s.cfg.levels, c.idx)} ${C.mmss(c.remaining)} left`));
       if (['next', 'prev', 'goto', 'restart'].includes(b.action)) stmts.push(event(env, id, now, user, 'clock', `${C.itemLabel(s.cfg.levels, c.idx)} (${C.blindsText(s.cfg.levels[c.idx])})`));
       return { stmts, result: { ok: true, clock: c } };

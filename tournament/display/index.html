@@ -131,17 +131,17 @@ function drawClock(at) {
 function clockBits(at) {
   const L = D.levels, it = L[at.idx] || {}, nx = L[at.idx + 1];
   const set = (k, v) => document.querySelectorAll(`[data-k="${k}"]`).forEach((el) => { if (el.innerHTML !== v) el.innerHTML = v; });
-  set('lv', esc(C.itemLabel(L, at.idx).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : !at.started && D.startTime ? ' · STARTS ' + esc(D.startTime) : ''));
-  set('bl', it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}`);
+  set('lv', esc(C.clockLabel(L, at).toUpperCase()) + (D.status === 'finished' ? ' · FINISHED' : !at.running && at.started && !at.ended ? ' · PAUSED' : !at.started && D.startTime ? ' · STARTS ' + esc(D.startTime) : ''));
+  set('bl', at.pre ? 'GET READY' : it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}`);
   const short = !at.started && D.minPlayers && D.stats.remaining < D.minPlayers;
-  set('ante', short ? `WAITING FOR PLAYERS · ${D.stats.remaining} / ${D.minPlayers}` : it.type === 'break' ? (it.chipRace ? `CHIP RACE · ${esc(it.chipRace)} CHIPS` : nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
+  set('ante', short ? `WAITING FOR PLAYERS · ${D.stats.remaining} / ${D.minPlayers}` : at.pre ? 'LEVEL 1 STARTS AT 0:00' : it.type === 'break' ? (it.chipRace ? `CHIP RACE · ${esc(it.chipRace)} CHIPS` : nx ? 'NEXT: ' + esc(C.blindsText(nx)) : '') : it.ante ? `BB ANTE ${C.fmt(it.ante)}` : '');
   if (D.status === 'finished') {
     set('lv', 'FINISHED'); set('bl', D.winner ? 'WINNER' : ''); set('ante', ''); set('next', '—'); set('brk', '—'); set('reg', 'CLOSED'); set('avgbb', '');
     document.querySelectorAll('[data-k="time"]').forEach((el) => { const v = esc(D.winner || 'FINISHED'); if (el.innerHTML !== v) { el.innerHTML = v; el.style.fontSize = '16vh'; } });
     return;
   }
   set('time', C.mmss(at.remaining));
-  set('next', nx ? (nx.type === 'break' ? `BREAK · ${nx.minutes} MIN${nx.chipRace ? ' · CHIP RACE ' + esc(nx.chipRace) : ''}` : esc(C.blindsText(nx))) : '—');
+  set('next', at.pre ? 'LEVEL 1 · ' + esc(C.blindsText(it)) : nx ? (nx.type === 'break' ? `BREAK · ${nx.minutes} MIN${nx.chipRace ? ' · CHIP RACE ' + esc(nx.chipRace) : ''}` : esc(C.blindsText(nx))) : '—');
   const nb = C.nextBreakIn(L, at); set('brk', nb == null ? '—' : C.mmss(nb));
   const reg = D.status !== 'finished' && C.regOpen(L, { lateRegIdx: D.lateRegIdx, regClosed: D.regClosed }, at);
   set('reg', reg ? (at.started ? C.mmss(C.lateRegLeft(L, { lateRegIdx: D.lateRegIdx, regClosed: D.regClosed }, at)) : 'OPEN') : 'CLOSED');

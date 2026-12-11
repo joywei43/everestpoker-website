@@ -280,6 +280,7 @@ function clockView() {
       <button class="big" data-act="clock" data-a="reset" ${fin ? 'disabled' : ''}>Reset level</button>
       <button data-act="clock" data-a="add" data-v="-300">−5 min</button><button data-act="clock" data-a="add" data-v="-60">−1 min</button><button data-act="clock" data-a="add" data-v="60">+1 min</button><button data-act="clock" data-a="add" data-v="300">+5 min</button>
     </div>
+    ${!fin && (!d.clock.startedAt || clockNow().pre) ? `<div class="row" style="margin-top:10px"><span class="sub">Countdown before Level 1</span><input id="premin" type="number" min="1" max="120" step="1" value="5" style="width:80px"><span class="sub">min</span><button class="gold" data-act="clock" data-a="countdown">${clockNow().pre ? 'Restart countdown' : 'Start countdown'}</button><span class="sub">The TV shows STARTS IN; Level 1 begins by itself at 0:00.</span></div>` : ''}
     <div class="row" style="margin-top:10px"><select id="goto" style="flex:1">${opts}</select><button data-act="goto">Go to</button><input id="settime" placeholder="mm:ss" style="width:100px"><button data-act="settime">Set time</button></div>
     <h2 style="margin-top:20px">Announcement (TV)</h2>
     <div class="row"><input id="ann" value="${esc(cfg.announcement)}" placeholder="e.g. Add-on at the break · Dinner break 20 min" style="flex:1"><button data-act="ann">Show</button><button data-act="ann-clear">Clear</button></div>
@@ -946,10 +947,10 @@ function tick() {
   const L = levels(); if (!L.length) return;
   const at = clockNow(), it = L[at.idx], nx = L[at.idx + 1], reg = regInfo(at);
   const set = (k, v) => document.querySelectorAll(`[data-clk="${k}"]`).forEach((el) => { if (el.textContent !== v) el.textContent = v; });
-  set('label', C.itemLabel(L, at.idx).toUpperCase());
-  set('blinds', it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}${it.ante ? ' · ante ' + C.fmt(it.ante) : ''}`);
+  set('label', C.clockLabel(L, at).toUpperCase());
+  set('blinds', at.pre ? `Level 1 · ${C.blindsText(it)}` : it.type === 'break' ? 'BREAK' : `${C.fmt(it.sb)} / ${C.fmt(it.bb)}${it.ante ? ' · ante ' + C.fmt(it.ante) : ''}`);
   set('time', C.mmss(at.remaining));
-  set('next', nx ? (nx.type === 'break' ? `Break ${nx.minutes} min` : C.blindsText(nx)) : 'last level');
+  set('next', at.pre ? C.blindsText(it) : nx ? (nx.type === 'break' ? `Break ${nx.minutes} min` : C.blindsText(nx)) : 'last level');
   const nb = C.nextBreakIn(L, at); set('brk', nb == null ? '—' : nb === 0 ? 'now' : C.mmss(nb));
   set('reg', reg.open ? (at.started ? C.mmss(reg.left) : 'open') : 'closed');
   document.querySelectorAll('[data-clk="time"]').forEach((el) => el.classList.toggle('paused', !at.running));
@@ -1105,7 +1106,8 @@ const H = {
   async clock(b) {
     let a = b.dataset.a; if (a === 'toggle') a = clockNow().running ? 'pause' : 'start';
     const d = S.data;
-    if (a === 'start' && d.tourney.status === 'setup' && (d.config.minPlayers || 0) > d.summary.remaining) { S.startShort = true; render(); toast(`Only ${d.summary.remaining} of ${d.config.minPlayers} players: a supervisor must approve.`, true); return; }
+    if (a === 'countdown') b.dataset.v = Number(($('premin') || {}).value) || 0;
+    if ((a === 'start' || a === 'countdown') && d.tourney.status === 'setup' && (d.config.minPlayers || 0) > d.summary.remaining) { S.startShort = true; render(); toast(`Only ${d.summary.remaining} of ${d.config.minPlayers} players: a supervisor must approve.`, true); return; }
     if (a === 'reset' && !confirm('Reset this level to its full time?')) return;
     await act('clock', { action: a, arg: Number(b.dataset.v) || 0 });
   },

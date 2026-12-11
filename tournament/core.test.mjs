@@ -193,3 +193,15 @@ assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [450
   for (let i = 10; i < 12; i++) { const s = C.assignSeat(dt, ps); ps.push({ id: i, ...s }); }
   const a2 = C.floorAdvice(dt, ps, { threshold: 2, regOpen: true })[0]; assert.equal(a2.count, 3); assert.deepEqual(a2.after, [6, 6]); }
 console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clock, late reg, seating, balance/break/final, points, config, Excel import');
+
+// Countdown before Level 1: STARTS IN, then Level 1 in full by itself; pause / +time / skip.
+{ const L = C.DEFAULT_LEVELS, l1 = L[0].minutes * 60000;
+  let c = C.clockAction(L, {}, 'countdown', 1000, 5);
+  let at = C.clockAt(L, c, 1000 + 60000); assert.ok(at.pre && at.running && at.started); assert.equal(at.remaining, 4 * 60000); assert.equal(C.clockLabel(L, at), 'Starts in');
+  assert.equal(C.regOpen(L, { lateRegIdx: -1 }, at), true); assert.equal(C.lateRegLeft(L, { lateRegIdx: -1 }, at), 4 * 60000);
+  at = C.clockAt(L, c, 1000 + 5 * 60000 + 1000); assert.ok(!at.pre); assert.equal(at.idx, 0); assert.equal(at.remaining, l1 - 1000);
+  c = C.clockAction(L, c, 'pause', 1000 + 120000); at = C.clockAt(L, c, 999999999); assert.ok(at.pre && !at.running); assert.equal(at.remaining, 3 * 60000);
+  c = C.clockAction(L, c, 'add', 5000, 60); assert.equal(C.clockAt(L, c, 5000).remaining, 4 * 60000);
+  c = C.clockAction(L, c, 'start', 10000); assert.equal(C.clockAt(L, c, 10000 + 4 * 60000 + l1 - 1).idx, 0); assert.equal(C.clockAt(L, c, 10000 + 4 * 60000 + l1 + 1).idx, 1);
+  c = C.clockAction(L, c, 'next', 20000); at = C.clockAt(L, c, 20000); assert.ok(!at.pre); assert.equal(at.idx, 0); assert.equal(at.remaining, l1);
+  assert.throws(() => C.clockAction(L, c, 'countdown', 30000, 5), /already started/); }
