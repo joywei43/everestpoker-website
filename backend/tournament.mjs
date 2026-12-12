@@ -1073,7 +1073,8 @@ async function route(req, env, path, now, reply, user, role) {
     return reply({ ok: true });
   }
   if (act === 'decide') {
-    if (!isManager(role)) throw err('Only an admin or the master can approve.', 403);
+    // Admins, the master, and the supervisors named in the Cage settings (their own login) can approve.
+    if (!isManager(role) && !okApprover(await approversOf(env), user)) throw err('Only a supervisor, an admin or the master can approve.', 403);
     const r = await env.DB.prepare('SELECT * FROM tourney_requests WHERE id=? AND tourney_id=?').bind(Number(b.request_id), id).first();
     if (!r) throw err('Request not found.', 404);
     if (r.status !== 'pending') throw err('This request is already ' + r.status + '.', 409);
