@@ -611,7 +611,13 @@ function vTipSchedule(days){const ts=tipStaff(),can=S.role&&S.role!=='staff',all
 function tipsRecParse(q){const rd=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const m=/^(.*?)[\s:=]+([\d,.]+)$/.exec(l);return m?{n:m[1].trim(),a:m[2].replace(/,/g,'')}:{n:l,a:''}});const dealers=rd(q.tdeal),personal=rd(q.tpers);const alloc=tipAlloc(dealers,personal);return {dealers,personal,alloc,tipT:round2(Object.values(alloc).reduce((s,v)=>s+v,0))}}
 function tipAlloc(dealers,personal){const out={};const tp=tipPeople(),dr=dealerRole();const rows=(dealers||[]).filter(r=>r.n.trim()&&num(r.a)>0);const pool=round2(rows.reduce((s,r)=>s+num(r.a),0));
  for(const [role,pc] of tipSplit()){if(role===dr){for(const r of rows){const n=r.n.trim();out[n]=round2((out[n]||0)+round2(num(r.a)*pc/100))}continue}const amt=round2(pool*pc/100);const names=(tp[role]&&tp[role].length)?tp[role]:[role];const each=Math.floor(amt/names.length*100)/100;names.forEach((n,i)=>{const v=i===names.length-1?round2(amt-each*(names.length-1)):each;out[n]=round2((out[n]||0)+v)})}
- for(const r of personal){const n=r.n.trim();if(n&&num(r.a)>0)out[n]=round2((out[n]||0)+num(r.a))}return out}
+ for(const r of personal){const n=r.n.trim();if(n&&num(r.a)>0)out[n]=round2((out[n]||0)+num(r.a))}
+ /* Tips are chips, so the shares must add up to exactly the chips handed in; the rounding cents of the % split go to the incentive fund (or the biggest share). */
+ const chips=round2(pool+(personal||[]).filter(r=>r.n.trim()&&num(r.a)>0).reduce((s,r)=>s+num(r.a),0)),res=round2(chips-Object.values(out).reduce((s,v)=>s+v,0));
+ if(Math.abs(res)>0.001&&Object.keys(out).length){const k=Object.keys(out).find(n=>/incentive/i.test(n))||Object.entries(out).sort((a,b)=>b[1]-a[1])[0][0];out[k]=round2(out[k]+res)}
+ return out}
+// Tip chips have no centavos: names of rows whose amount is not a whole number.
+function tipFrac(rows){return (rows||[]).filter(r=>String(r.a||'').trim()!==''&&Math.abs(num(r.a)-Math.round(num(r.a)))>0.0001).map(r=>(r.n||'?').trim()||'?')}
 function acctToday(day){const M=new Map(),g=id=>{if(!M.has(id)){const p=S.players.find(x=>x.id===id);M.set(id,{id,n:p?pLabel(p):playerName(id),take:0,back:0,dw:0,bal:0})}return M.get(id)};
  for(const e of liveEntries()){if(e.date!==day||!e.player)continue;const dep=(e.legs||[]).filter(l=>l.a==='dep').reduce((x,l)=>x+l.v,0);if(!dep)continue;const r=g(e.player);if(e.type==='buyin')r.take+=-dep;else if(e.type==='cashout')r.back+=dep;else r.dw+=dep}
  const b=balances();for(const r of M.values()){const p=S.players.find(x=>x.id===r.id);r.bal=p&&!isAcct(p)&&acctOf(p)?subNet(p):pBal(r.id,b)}return [...M.values()]}
@@ -620,6 +626,7 @@ function closeNumbers(){const d=S.flow.d,b=balances(),day=bizDay();const tourBoo
  const pbRes=round2(settled.reduce((s,p)=>s+p.net,0));const dl=d.dealers||[];const pool=round2(dl.filter(r=>num(r.a)>0).reduce((s,r)=>s+num(r.a),0));const alloc=tipAlloc(dl,d.personal);const tipT=round2(Object.values(alloc).reduce((s,v)=>s+v,0));
  const massBook=b.mass_chips||0,mass=massBook>0.001?(d.massCash===''||d.massCash==null?massBook:num(d.massCash)):0;
  return{insBook,insCnt,pb,settled,uns,pbRes,pool,alloc,tipT,mass,massBook,tourBook,tourCnt,net:round2(insCnt+pbRes)}}
+function tipFracNote(d){const fr=tipFrac([...(d.dealers||[]),...(d.personal||[])]);return fr.length?`<div class="note bad" style="margin-top:6px">Tip chips have no decimals: ${esc(fr.join(', '))}. Enter whole pesos (e.g. 333 / 333 / 334). 小費沒有小數，請輸入整數。</div>`:''}
 function allocTable(X){const al=Object.entries(X.alloc).filter(([,v])=>v);return al.length?`<table style="margin-top:8px"><tr><th>Goes to tip reserve of</th><th class="r">₱</th></tr>${al.map(([n,v])=>`<tr><td>${esc(n)}</td><td class="r num">${v.toLocaleString('en-US')}</td></tr>`).join('')}<tr><td><b>Total cashed out from chips</b></td><td class="r num"><b>${X.tipT.toLocaleString('en-US')}</b></td></tr></table>`:''}
 /* Cash today: the cash float (last close, MIDORI buyback, operation in / out) and the on-day buy-in drawer (buy-ins, cash-outs, cash out by chip), from today's records. Closing moves (insurance, tips, on-day → cash float, count) are left out. */
 function cashToday(day){const b=balances(day);const cf={openAdj:0,midori:0,buyback:0,opIn:0,opOut:0,pay:0,moveIn:0,moveOut:0,other:0},dy={buyin:0,cashout:0,chipPay:0,moveIn:0,moveOut:0,other:0},tr={in:0,out:0,moveIn:0,other:0};let cfT=0,dyT=0,trT=0,trAny=false;const CLOSE_T=['ins_settle','tips_out','day_close','count_adj','ins_move','mass_close','tour_close'];
@@ -662,7 +669,7 @@ function vCloseStep(){const f=S.flow,d=f.d,b=balances(),day=bizDay();const nav=(
   ${(d.dealers||[]).map((r,i)=>`<div class="flex" style="margin:6px 0"><input data-dt="${i}|n" value="${esc(r.n)}" placeholder="Dealer" style="max-width:200px"><input data-dt="${i}|a" inputmode="decimal" value="${esc(r.a)}" placeholder="₱" style="max-width:140px"><button class="link" data-dtdel="${i}">Remove</button></div>`).join('')}<button class="link" id="cw-adddt">+ Add dealer</button>
   <div class="row" style="max-width:420px"><span>Dealer tips total</span><b class="num" id="tip-pool">${pesoE(X.pool)}</b></div>
   <label style="margin-top:12px">Personal tips (kept in full) 個人小費 · ${esc(personalTips().join(', '))} · enter 0 if none</label>${d.personal.map((r,i)=>`<div class="flex" style="margin:6px 0"><input data-pt="${i}|n" value="${esc(r.n)}" placeholder="Name" style="max-width:200px" ${personalTips().includes(r.n)?'readonly':''}><input data-pt="${i}|a" inputmode="decimal" value="${esc(r.a)}" placeholder="₱" style="max-width:140px">${personalTips().includes(r.n)?'':`<button class="link" data-ptdel="${i}">Remove</button>`}</div>`).join('')}<button class="link" id="cw-addpt">+ Add another</button>
-  <div id="tip-alloc">${allocTable(X)}</div>
+  <div id="tip-frac">${tipFracNote(d)}</div><div id="tip-alloc">${allocTable(X)}</div>
   ${massB>0.001?`<h3 style="margin:16px 0 4px">Mass chips 大場碼 · ${pesoE(massB)}</h3><div class="hl"><b class="t">Change all mass chips into cash and return it 大場碼全部換成現金繳回</b>Change the mass chips at MIDORI before closing. The cash goes back into the <b>cash float</b>. 關帳前到 MIDORI 把大場碼全部換成現金，繳回現金流。
    <label>Cash received 換回現金 (₱)</label><input id="cs-masscash" inputmode="decimal" value="${esc(d.massCash==null||d.massCash===''?String(massB):d.massCash)}" style="max-width:220px">${Math.abs(X.mass-massB)>0.001?`<label>Why different? 差額原因 (required)</label><input id="cs-massr" value="${esc(d.massReason||'')}">`:''}</div>`:''}
   ${pbRows.length?`<h3 style="margin:16px 0 4px">Playing behind not paid back 代打未結</h3><table><tr><th>Who</th><th class="r">Net</th><th>Status</th></tr>${pbRows.map(p=>{const st=d.pb[p.who]||{};return `<tr><td>${esc(p.who)}</td><td class="r num neg">${sgnE(p.net)}</td><td>${seg('pbst_'+encodeURIComponent(p.who),[['open','Not settled'],['lost','Settled (lost)']],st.st||'open')}${(st.st||'open')==='open'?`<input data-pbr="${esc(p.who)}" value="${esc(st.r||'')}" placeholder="Why not settled?" style="margin-top:6px">`:''}</td></tr>`}).join('')}</table>`:''}
@@ -693,7 +700,7 @@ function vCloseStep(){const f=S.flow,d=f.d,b=balances(),day=bizDay();const nav=(
   ${(d.dealers||[]).map((r,i)=>`<div class="flex" style="margin:6px 0"><input data-dt="${i}|n" value="${esc(r.n)}" placeholder="Dealer" style="max-width:200px"><input data-dt="${i}|a" inputmode="decimal" value="${esc(r.a)}" placeholder="₱" style="max-width:140px"><button class="link" data-dtdel="${i}">Remove</button></div>`).join('')}<button class="link" id="cw-adddt">+ Add dealer</button>
   <div class="row" style="max-width:360px"><span>Total tips</span><b class="num" id="tip-pool">${pesoE(X.pool)}</b></div>
   <label>Personal tips kept in full (service and cage)</label>${d.personal.map((r,i)=>`<div class="flex" style="margin-bottom:6px"><input data-pt="${i}|n" value="${esc(r.n)}" placeholder="Name" style="max-width:200px"><input data-pt="${i}|a" inputmode="decimal" value="${esc(r.a)}" placeholder="₱" style="max-width:140px"><button class="link" data-ptdel="${i}">Remove</button></div>`).join('')}<button class="link" id="cw-addpt">+ Add personal tip</button>
-  <div id="tip-alloc">${allocTable(X)}</div>
+  <div id="tip-frac">${tipFracNote(d)}</div><div id="tip-alloc">${allocTable(X)}</div>
   <div class="hl"><b class="t">Do this now</b><ol><li>Put all tip chips into the <b>chip float</b> tray.</li><li>Take the same amount of cash from <b>on-day cash</b> and put it into the <b>tip envelope</b>.</li></ol>Each person's share is saved in their tip reserve. Pay it later with "Pay tips to staff".</div>${nav('ins','mass')}`)}
  if(f.step==='mass')return card(`<b>Step 4 · Change mass chips with MIDORI</b><div class="row"><span>Mass chips in the books</span><b class="num">${pesoE(b.mass_chips||0)}</b></div>
   <label>Cash received from MIDORI (₱)</label><input id="cs-mass" inputmode="decimal" value="${esc(d.mass===''?(b.mass_chips||0):d.mass)}" style="max-width:220px"><div class="hl"><b class="t">Do this now</b>Change the mass chips with MIDORI first. Enter the cash you actually <b>received</b>, and put it into the <b>cash float</b>. If you have not changed them yet, enter 0 and they stay as mass chips.</div>${nav('tips','pb')}`);
@@ -710,6 +717,7 @@ async function postClose(){const f=S.flow,d=f.d,X=closeNumbers(),day=bizDay(),no
  const base={date:day,time:now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),createdAt:now.toISOString(),voided:false,player:null,medium:null,note:''};
  if(Math.abs(X.insCnt-X.insBook)>0.001&&!d.insReason.trim())throw new Error('Go back to step 2 and write why the insurance chips are different.');
  for(const p of X.uns)if(!((d.pb[p.who]||{}).r||'').trim())throw new Error(`Go back to step 5 and write why ${p.who} is not settled.`);
+ {const fr=tipFrac([...(d.dealers||[]),...(d.personal||[])]);if(fr.length)throw new Error(`Go back to the tips: tip chips have no decimals (${fr.join(', ')}). 小費沒有小數，請輸入整數。`)}
  if(X.tourBook<-0.001)throw new Error(`Tournament cash is short ${pesoE(-X.tourBook)}. Move it from the cash float first (Cash today → Move from the cash float). 錦標賽現金不足，請先從現金流補入。`);
  if(Math.abs(X.tourCnt-X.tourBook)>0.001&&!String(d.tourReason||'').trim())throw new Error('Write why the tournament cash is different. 請寫錦標賽現金差額原因。');
  if(Math.abs(X.insBook)>0.001||Math.abs(X.insCnt)>0.001){const diff=round2(X.insCnt-X.insBook);await saveEntry({...base,type:'ins_settle',amount:Math.abs(X.insCnt),legs:[{a:'ins',m:'chips',v:-X.insBook},{a:'chip',m:'chips',v:X.insCnt},{a:'day',m:'cash',v:-X.insCnt},{a:'cf',m:'cash',v:X.insCnt}],pl:diff?{cat:'Count difference',v:diff}:null,note:diff?d.insReason:'',summary:`Close: insurance chips ${pesoE(X.insCnt)} → cash into Cash float`})}
@@ -1001,7 +1009,7 @@ function bindCounts(){const q=$;
  if(q('cs-players'))q('cs-players').onchange=()=>{d.players=q('cs-players').checked};
  if(q('cs-ins'))q('cs-ins').onchange=()=>{d.insCount=q('cs-ins').value;render()};
  if(q('cs-insr'))q('cs-insr').oninput=()=>{d.insReason=q('cs-insr').value};
- const ra=()=>{const el=q('tip-alloc');if(el)el.innerHTML=allocTable(closeNumbers());const dt=q('do-tip');if(dt)dt.textContent=pesoE(closeNumbers().tipT)};
+ const ra=()=>{const el=q('tip-alloc');if(el)el.innerHTML=allocTable(closeNumbers());const tf=q('tip-frac');if(tf)tf.innerHTML=tipFracNote(d);const dt=q('do-tip');if(dt)dt.textContent=pesoE(closeNumbers().tipT)};
  document.querySelectorAll('[data-dt]').forEach(i=>{i.oninput=()=>{const [ix,f]=i.dataset.dt.split('|');d.dealers[ix][f]=i.value;ra();const t=q('tip-pool');if(t)t.textContent=pesoE(closeNumbers().pool)}});
  document.querySelectorAll('[data-dtdel]').forEach(x=>x.onclick=()=>{d.dealers.splice(Number(x.dataset.dtdel),1);render()});
  if(q('cw-adddt'))q('cw-adddt').onclick=()=>{d.dealers=d.dealers||[];d.dealers.push({n:'',a:''});render()};
@@ -1032,6 +1040,7 @@ function bindCounts(){const q=$;
   const fwd=CLOSE_STEPS.findIndex(s=>s[0]===to)>CLOSE_STEPS.findIndex(s=>s[0]===S.flow.step)||to==='post';
   if(fwd&&S.flow.step==='chips'){const X=closeNumbers(),b=balances();
    if(!d.players){err.textContent='Tick the box when every player has cashed out. 請確認所有玩家都已結出。';return}
+   {const fr=tipFrac([...(d.dealers||[]),...(d.personal||[])]);if(fr.length){err.textContent=`Tip chips have no decimals — enter whole pesos (${fr.join(', ')}). If a group shares tips, split them like 333 / 333 / 334. 小費是籌碼，沒有小數，請輸入整數。`;return}}
    if(!insLive()){err.textContent='Insurance tickets are not loaded yet. Wait a moment and press again.';return}
    if(d.insCount!==''&&!Number.isFinite(num(d.insCount))){err.textContent='Enter the insurance chips counted.';return}
    if(Math.abs(X.insCnt-X.insBook)>0.001&&!d.insReason.trim()){err.textContent='Write why the insurance chips are different.';return}
@@ -1423,7 +1432,7 @@ function qaBuild(){const q=S.qa,a=num(q.amount),day=bizDay();const E={legs:[],su
    E.legs=[{a:'ins',m:'cash',v:-a},q.pouch==='chip'?{a:'chip',m:'chips',v:a}:{a:'cf',m:'cash',v:a}];E.summary=`Insurance → ${q.pouch==='chip'?'chips':'cash'} ${pesoE(a)} · approved by ${q.approver}`;break}
   case 'ins':{if(!q.dir)fail('Choose win or loss.');needAmt();const v=q.dir==='win'?a:-a;E.legs=[{a:'ins',m:'chips',v}];E.pl={cat:'Insurance win/loss',v};E.summary=`Insurance ${q.dir} ${pesoE(a)} · chips`;break}
   case 'pb':{if(!q.player.trim())fail('Enter who.');if(!q.dir)fail('Choose out or back.');needAmt();const P=q.pouch==='day'?'day':'cf',v=q.dir==='out'?-a:a;E.legs=[{a:P,m:'cash',v},{a:'behind',v}];E.who=q.player.trim();E.summary=`Playing behind · ${q.player.trim()} ${q.dir} ${pesoE(a)} · ${POUCH_EN[P]}`;E.typeOverride='behind';break}
-  case 'tips_rec':{const P=tipsRecParse(q),day=q.tday||prevBizDay();if(!(P.tipT>0))fail('Enter the tips: one line per person, name then amount.');
+  case 'tips_rec':{const P=tipsRecParse(q),day=q.tday||prevBizDay();if(!(P.tipT>0))fail('Enter the tips: one line per person, name then amount.');{const fr=tipFrac([...P.dealers,...P.personal]);if(fr.length)fail(`Tip chips have no decimals (${fr.join(', ')}). Enter whole pesos. 小費沒有小數，請輸入整數。`)}
    const legs=Object.entries(P.alloc).filter(([,v])=>v).map(([n,v])=>({a:'tipsheld',p:n,v}));if((q.dir||'kept')==='day')legs.push({a:'day',m:'cash',v:-P.tipT},{a:'cf',m:'cash',v:P.tipT});
    E.legs=legs;E.split=Object.entries(P.alloc).map(([who,v])=>({who,v}));E.tipsDay=day;E.dealerTips=P.dealers.filter(r=>num(r.a)>0).map(r=>({n:r.n,a:num(r.a)}));E.amountOverride=P.tipT;
    E.summary=`Tips of business day ${day}: ${pesoE(P.tipT)} owed to staff (${(q.dir||'kept')==='day'?'cash moved from on-day cash into the cash float':'cash already in the cash float'})`;break}
