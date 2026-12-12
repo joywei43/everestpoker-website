@@ -478,7 +478,7 @@ export function defaultConfig() {
   return {
     subtitle: '', startTime: '', minPlayers: 0,
     buyin: { contrib: 0, fee: 0, stack: 20000 },
-    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 0, fee: 0, stack: 20000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false, promoPct: 0, promoLabel: '' },
     addon: { enabled: false, contrib: 0, fee: 0, stack: 0, max: 1, double: false },
     lateRegIdx: 8, regClosed: false, anteMode: 'bb', preMinutes: 0,
     prize: { mode: 'normal', guarantee: 0, manual: 0, unit: 100, servicePct: 0, leaderboardPct: 0, tickets: [], gtdTable: [] },
@@ -501,7 +501,7 @@ export const STRUCTURE_TEMPLATES = [
   { id: 'gadgets', name: 'Gadgets Tournaments', config: () => ({
     ...defaultConfig(),
     buyin: { contrib: 1000, fee: 200, stack: 15000 },
-    rebuy: { enabled: true, label: 'Re-Entry', contrib: 1000, fee: 0, stack: 15000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 1000, fee: 0, stack: 15000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false, promoPct: 0, promoLabel: '' },
     // Add-on ₱600 → 15,000 · Double Add-on ₱1,000 → 30,000, only during Break 2 (the last buy-in time).
     addon: { enabled: true, contrib: 600, fee: 0, stack: 15000, max: 1, double: true, doubleContrib: 1000, doubleFee: 0 },
     anteMode: 'bb',
@@ -566,7 +566,7 @@ export function cleanConfig(input) {
     buyin: money(c.buyin, d.buyin),
     // mode 'reentry': a busted player buys a new entry (new seat, fee every time). mode 'rebuy': the same entry comes back
     // (same seat if free). double: Double Re-Buy = 2 × amount + one fee, 2 × chips.
-    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double, doubleFee: r.doubleFee == null || r.doubleFee === '' ? int(r.fee ?? d.rebuy.fee) : int(r.doubleFee) },
+    rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double, promoPct: int(r.promoPct, 0, 100), promoLabel: txt(r.promoLabel, 40), doubleFee: r.doubleFee == null || r.doubleFee === '' ? int(r.fee ?? d.rebuy.fee) : int(r.doubleFee) },
     // doubleFee: the registration fee taken once on a Double (Double Add-on 300 + 50 + 300 = ₱650 with no fee on a single add-on).
     addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double, doubleContrib: int(a.doubleContrib) || null /* blank / 0 = 2 × Add-on */, doubleFee: a.doubleFee == null || a.doubleFee === '' ? int(a.fee ?? d.addon.fee) : int(a.doubleFee) },
     lateRegIdx, regClosed: !!c.regClosed,
@@ -747,6 +747,7 @@ export function buildReport(view) {
     buyin: group('buyin'), rebuy: group('rebuy'), addon: group('addon'),
     feeWaived: { count: promos.filter((x) => x.promo === 'feewaived').length, amount: sum(promos.filter((x) => x.promo === 'feewaived'), 'discount') },
     special: { count: promos.filter((x) => x.promo === 'special').length, amount: sum(promos.filter((x) => x.promo === 'special'), 'discount') },
+    dress: { count: promos.filter((x) => x.promo === 'dress').length, offPool: promos.filter((x) => x.promo === 'dress').reduce((a, x) => a + (x.list_price - x.amount), 0) },
     tickets: { count: tickets.length, value: sum(tickets, 'ticket_value') },
     byMethod, promos, ticketList: tickets,
     collected: sum(money.filter((x) => x.method !== 'ticket'), 'amount'),

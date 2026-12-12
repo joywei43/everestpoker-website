@@ -219,9 +219,11 @@ async function register(env, id, now, user, b) {
   // (a player who was already sitting in but was not entered in time). Logged and audited.
   const lateBy = b.late_approved_by ? okApprover(await approversOf(env), b.late_approved_by) : '';
   if (b.late_approved_by && !lateBy) throw err('Choose the supervisor who approved the late entry.', 403);
-  const promo = ['feewaived', 'special'].includes(b.promo) ? b.promo : '';
-  const reason = str(b.reason, 120), approvedBy = promo ? okApprover(await approversOf(env), b.approved_by) : '';
-  if (promo) {
+  // 'dress': the tournament's own Re-Entry discount (e.g. Christmas red + green 50%), set in the tournament settings.
+  // Cage staff press it, no supervisor: the discount comes off the prize pool part, so it costs the house nothing.
+  const promo = ['feewaived', 'special', 'dress'].includes(b.promo) ? b.promo : '';
+  const reason = str(b.reason, 120), approvedBy = promo && promo !== 'dress' ? okApprover(await approversOf(env), b.approved_by) : '';
+  if (promo && promo !== 'dress') {
     if (!approvedBy) throw err('Choose the supervisor who approved it.');
     if (!reason) throw err('Write the reason (e.g. birthday promo, VIP, staff event).');
   }
@@ -237,7 +239,7 @@ async function register(env, id, now, user, b) {
     const double = !!b.double;
     if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
     const base0 = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
-    const part = double ? { ...base0, contrib: base0.doubleContrib ?? base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
+    let part = double ? { ...base0, contrib: base0.doubleContrib ?? base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
     const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
     const amount = part.contrib + part.fee + bountyPart; // list price
     let method = METHODS.includes(b.method) ? b.method : 'cash';
@@ -247,13 +249,19 @@ async function register(env, id, now, user, b) {
     if (promo && !amount) throw err('This is free already.');
     // paid = money actually taken; fee = the fee part of it; discount = list price − paid; a ticket is worth the list price.
     let paid = method === 'ticket' || method === 'free' ? 0 : amount;
+    if (promo === 'dress') {
+      const pct = cfg.rebuy.promoPct || 0;
+      if (action !== 'rebuy' || !pct) throw err(`No ${cfg.rebuy.label} discount is set for this tournament.`);
+      part = { ...part, contrib: Math.round(part.contrib * (100 - pct) / 100) };
+      paid = part.contrib + part.fee + bountyPart;
+    }
     if (promo === 'feewaived') { if (!part.fee) throw err('There is no fee to waive.'); paid = part.contrib + bountyPart; }
     if (promo === 'special') {
       paid = Math.floor(Number(b.price));
       if (!(paid >= 0 && paid < amount)) throw err(`Type the special price (less than ${C.peso(amount)}).`);
     }
     const fee = method === 'ticket' ? 0 : Math.max(0, paid - part.contrib - bountyPart);
-    const discount = method === 'ticket' ? 0 : amount - paid;
+    const discount = method === 'ticket' || promo === 'dress' ? 0 : amount - paid; // dress: off the prize pool, not a house cost
     const ticketValue = method === 'ticket' ? amount : 0;
     const stmts = [];
     let entryId = null, seat = null, newEntry = false, waitPos = 0, revive = null;
@@ -335,13 +343,13 @@ async function register(env, id, now, user, b) {
     const label = (double ? 'Double ' : '') + (action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action]);
     const cage = amount ? moneyIn(method, paid, part.contrib, bountyPart) : null;
     const lateTxt = late ? ` · LATE (approved by ${lateBy})` : '';
-    const special = lateTxt + (promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : '');
+    const special = lateTxt + (promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : promo === 'dress' ? ` · ${(cfg.rebuy.promoLabel || 'DISCOUNT').toUpperCase()} −${cfg.rebuy.promoPct}% ${C.peso(paid)} instead of ${C.peso(amount)} (prize pool gets ${C.peso(part.contrib)})` : '');
     const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_in', method, medium: cage.medium, amount: paid, legs: cage.legs, pl: cage.pl, tourney: id,
       summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${method === 'ticket' ? ` · paid with a ticket worth ${C.peso(ticketValue)}` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
     const cid = c ? c.cid : '';
     // The money record right after the new entry (it takes the entry's id), the cage record after that.
     stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, [double ? 'Double' : '', promo ? reason : ''].filter(Boolean).join(' · '), promo ? approvedBy : '', bountyPart, cardUid]));
+      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, [double ? 'Double' : '', promo === 'dress' ? `${cfg.rebuy.promoLabel || 'Discount'} −${cfg.rebuy.promoPct}%` : promo ? reason : ''].filter(Boolean).join(' · '), promo ? approvedBy : '', bountyPart, cardUid]));
     if (c) stmts.push(...c.stmts);
     if ((newEntry || revive) && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
     else if (newEntry || revive) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
