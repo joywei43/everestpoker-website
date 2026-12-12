@@ -21,7 +21,14 @@ for (const n of [1, 2, 3, 7, 10, 12, 15, 30, 45]) {
 assert.deepEqual(C.payoutPercents(7), [35, 22, 14, 10, 8, 6, 5]);
 for (let n = 1; n <= 10; n++) assert.equal(Math.round(C.PAYOUT_CHART[n].reduce((a, v) => a + v, 0) * 10) / 10, 100, 'chart ' + n + ' adds up');
 assert.equal(C.paidPlaces(100, { template: 'p8' }), 8); assert.equal(C.paidPlaces(30, { template: 'p8' }), 3);
-const p15 = C.payoutPercents(15); assert.equal(p15[0], 30); assert.equal(p15[9], p15[11]); assert.equal(p15[12], p15[14]);
+const p15 = C.payoutPercents(15); assert.equal(p15[0], 25.7); assert.equal(p15[9], p15[11]); assert.equal(p15[12], p15[14]);
+// Fixed chart 1–30: adds up to 100, never more than the place above, and from 11 on, one more paid place never raises any place.
+for (let n = 1; n <= 30; n++) {
+  const r = C.PAYOUT_CHART[n]; assert.equal(r.length, n); assert.equal(Math.round(r.reduce((a, v) => a + v, 0) * 10) / 10, 100, 'chart ' + n);
+  for (let i = 1; i < n; i++) assert.ok(r[i] <= r[i - 1], `chart ${n}: place ${i + 1}`);
+  if (n > 10) for (let i = 0; i < n - 1; i++) assert.ok(r[i] <= C.PAYOUT_CHART[n - 1][i], `chart ${n}: place ${i + 1} went up from ${n - 1} paid`);
+}
+assert.equal(C.payoutPercents(11)[0], 29, '11 paid: 1st is less than with 10 paid (30%)');
 
 // Amounts: rounded down to ₱100, leftover to first, total exact.
 const a = C.payoutAmounts(100000, 15);
@@ -171,6 +178,16 @@ const atG = C.payoutList(gb, 10, 10000); assert.equal(atG.gtd, true);
 const br = C.payoutList(gb, 40, 40000); assert.equal(br.brokenGtd, true); assert.equal(br.places, 4);
 assert.equal(br.rows.reduce((a, r) => a + r.amount, 0), 40000); assert.ok(br.rows[0].amount >= 6000 && br.rows[1].amount >= 4000 && br.rows[3].amount >= 4000, JSON.stringify(br.rows));
 const br2 = C.payoutList(gb, 12, 12000); assert.equal(br2.places, 2, '12 entries: 2 places (2nd at least ₱4,000)'); assert.equal(br2.rows[1].amount >= 4000, true);
+// Guarantee broken with no table typed: the ITM split of the guarantee is the floor.
+{ const ga = C.cleanConfig({ buyin: { contrib: 1000, fee: 200, stack: 1 }, itm: { template: 'p10' }, prize: { mode: 'guaranteed', guarantee: 50000, unit: 100 } });
+  const at = C.payoutList(ga, 50, 50000), up = C.payoutList(ga, 60, 60000);
+  const one = C.payoutList(ga, 51, 51000); assert.equal(one.places, 5, '6th place opens only when it can get the guaranteed minimum');
+  at.rows.forEach((r, i) => assert.ok(one.rows[i].amount >= r.amount));
+  assert.equal(at.places, 5); assert.equal(up.brokenGtd, true); assert.equal(up.places, 6);
+  assert.equal(up.rows.reduce((a, r) => a + r.amount, 0), 60000);
+  at.rows.forEach((r, i) => assert.ok(up.rows[i].amount >= r.amount, `place ${i + 1}: ${up.rows[i].amount} < ${r.amount}`));
+  assert.ok(up.rows[5].amount >= at.rows[4].amount, 'new place at least the guaranteed minimum');
+  const big = C.payoutList(ga, 120, 120000); assert.equal(big.places, 12); at.rows.forEach((r, i) => assert.ok(big.rows[i].amount >= r.amount)); }
 assert.deepEqual(C.keepFloors([5000, 3000, 2000], [4000, 4000, 1000], 100), [4500, 4000, 1500]);
 // Blinds in steps of 100, never negative.
 { const bad = (lv) => C.cleanConfig({ ...C.defaultConfig(), levels: lv });

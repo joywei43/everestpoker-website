@@ -2,7 +2,7 @@
 // Pure functions only: no DOM, no database. Money is whole pesos. Times are milliseconds.
 
 /* ---------------- ITM templates ---------------- */
-// The paid-places base is Buy-ins + Rebuys (add-ons do not count). Example: 15% of (50 buy-ins + 50 rebuys) = 15 places.
+// The paid-places base is Buy-ins + Re-Entries (add-ons do not count). Example: 15% of (50 buy-ins + 50 re-entries) = 15 places.
 export const ITM_TEMPLATES = [
   { id: 'p7', name: '7% · round up', pct: 7, round: 'up' },
   { id: 'p8', name: '8% · round up', pct: 8, round: 'up' },
@@ -23,25 +23,41 @@ export function paidPlaces(entries, itm = {}) {
   return Math.min(n, Math.max(min, p));
 }
 
-// Fixed payout chart (percent of the cash prize pool) for 1–10 paid places, used by every ITM template.
+// Fixed payout chart (percent of the cash prize pool) for 1–30 paid places, used by every ITM template.
+// 1–10 are set by hand. 11–30 keep the 1st–9th shape of the 10-place row; from 10th on, places go in groups of three
+// sharing one amount, each group 85% of the group above; the whole row is scaled to 100% (one decimal, the rounding
+// rest to 1st). So adding a paid place never raises any place's percent. Above 30 places the same rule continues.
 export const PAYOUT_CHART = {
   1: [100], 2: [65, 35], 3: [50, 30, 20], 4: [45, 27, 17, 11], 5: [40, 25, 16, 11, 8], 6: [37, 23, 15, 11, 8, 6],
   7: [35, 22, 14, 10, 8, 6, 5], 8: [33, 20, 13.5, 10, 8, 6.5, 5, 4], 9: [31, 19, 13, 10, 8, 6.5, 5, 4, 3.5],
   10: [30, 18, 12, 9.5, 7.5, 6, 5, 4.5, 4, 3.5],
+  11: [29, 17.4, 11.6, 9.2, 7.2, 5.8, 4.8, 4.3, 3.9, 3.4, 3.4],
+  12: [28, 16.8, 11.2, 8.9, 7, 5.6, 4.7, 4.2, 3.7, 3.3, 3.3, 3.3],
+  13: [27.3, 16.4, 10.9, 8.6, 6.8, 5.5, 4.5, 4.1, 3.6, 3.2, 3.2, 3.2, 2.7],
+  14: [26.8, 15.9, 10.6, 8.4, 6.6, 5.3, 4.4, 4, 3.5, 3.1, 3.1, 3.1, 2.6, 2.6],
+  15: [25.7, 15.5, 10.4, 8.2, 6.5, 5.2, 4.3, 3.9, 3.5, 3, 3, 3, 2.6, 2.6, 2.6],
+  16: [25.3, 15.2, 10.1, 8, 6.3, 5.1, 4.2, 3.8, 3.4, 3, 3, 3, 2.5, 2.5, 2.5, 2.1],
+  17: [24.6, 14.9, 9.9, 7.9, 6.2, 5, 4.1, 3.7, 3.3, 2.9, 2.9, 2.9, 2.5, 2.5, 2.5, 2.1, 2.1],
+  18: [24.6, 14.6, 9.7, 7.7, 6.1, 4.9, 4, 3.6, 3.2, 2.8, 2.8, 2.8, 2.4, 2.4, 2.4, 2, 2, 2],
+  19: [23.7, 14.3, 9.5, 7.6, 6, 4.8, 4, 3.6, 3.2, 2.8, 2.8, 2.8, 2.4, 2.4, 2.4, 2, 2, 2, 1.7],
+  20: [23.6, 14.1, 9.4, 7.4, 5.9, 4.7, 3.9, 3.5, 3.1, 2.7, 2.7, 2.7, 2.3, 2.3, 2.3, 2, 2, 2, 1.7, 1.7],
+  21: [23, 13.9, 9.2, 7.3, 5.8, 4.6, 3.8, 3.5, 3.1, 2.7, 2.7, 2.7, 2.3, 2.3, 2.3, 1.9, 1.9, 1.9, 1.7, 1.7, 1.7],
+  22: [22.6, 13.7, 9.1, 7.2, 5.7, 4.6, 3.8, 3.4, 3, 2.7, 2.7, 2.7, 2.3, 2.3, 2.3, 1.9, 1.9, 1.9, 1.6, 1.6, 1.6, 1.4],
+  23: [22.5, 13.5, 9, 7.1, 5.6, 4.5, 3.7, 3.4, 3, 2.6, 2.6, 2.6, 2.2, 2.2, 2.2, 1.9, 1.9, 1.9, 1.6, 1.6, 1.6, 1.4, 1.4],
+  24: [22.1, 13.3, 8.9, 7, 5.5, 4.4, 3.7, 3.3, 3, 2.6, 2.6, 2.6, 2.2, 2.2, 2.2, 1.9, 1.9, 1.9, 1.6, 1.6, 1.6, 1.3, 1.3, 1.3],
+  25: [21.9, 13.1, 8.8, 6.9, 5.5, 4.4, 3.6, 3.3, 2.9, 2.6, 2.6, 2.6, 2.2, 2.2, 2.2, 1.8, 1.8, 1.8, 1.6, 1.6, 1.6, 1.3, 1.3, 1.3, 1.1],
+  26: [21.9, 13, 8.7, 6.9, 5.4, 4.3, 3.6, 3.2, 2.9, 2.5, 2.5, 2.5, 2.1, 2.1, 2.1, 1.8, 1.8, 1.8, 1.6, 1.6, 1.6, 1.3, 1.3, 1.3, 1.1, 1.1],
+  27: [21.5, 12.8, 8.6, 6.8, 5.4, 4.3, 3.6, 3.2, 2.9, 2.5, 2.5, 2.5, 2.1, 2.1, 2.1, 1.8, 1.8, 1.8, 1.5, 1.5, 1.5, 1.3, 1.3, 1.3, 1.1, 1.1, 1.1],
+  28: [21.3, 12.7, 8.5, 6.7, 5.3, 4.2, 3.5, 3.2, 2.8, 2.5, 2.5, 2.5, 2.1, 2.1, 2.1, 1.8, 1.8, 1.8, 1.5, 1.5, 1.5, 1.3, 1.3, 1.3, 1.1, 1.1, 1.1, 0.9],
+  29: [20.6, 12.6, 8.4, 6.7, 5.3, 4.2, 3.5, 3.2, 2.8, 2.5, 2.5, 2.5, 2.1, 2.1, 2.1, 1.8, 1.8, 1.8, 1.5, 1.5, 1.5, 1.3, 1.3, 1.3, 1.1, 1.1, 1.1, 0.9, 0.9],
+  30: [20.5, 12.5, 8.3, 6.6, 5.2, 4.2, 3.5, 3.1, 2.8, 2.4, 2.4, 2.4, 2.1, 2.1, 2.1, 1.8, 1.8, 1.8, 1.5, 1.5, 1.5, 1.3, 1.3, 1.3, 1.1, 1.1, 1.1, 0.9, 0.9, 0.9],
 };
-// Percent of the prize pool per place: the fixed chart up to 10 places; above that weight 1/place, places 10+ in groups
-// of three that share one amount, one decimal, whatever the rounding leaves goes to first place. Always adds up to 100.
 export function payoutPercents(places) {
   const P = Math.max(0, Math.floor(Number(places) || 0));
   if (!P) return [];
   if (PAYOUT_CHART[P]) return PAYOUT_CHART[P].slice();
-  const w = Array.from({ length: P }, (_, i) => 1 / (i + 1));
-  for (let i = 9; i < P; i += 3) {
-    const g = [];
-    for (let j = i; j < Math.min(i + 3, P); j++) g.push(j);
-    const avg = g.reduce((s, j) => s + w[j], 0) / g.length;
-    for (const j of g) w[j] = avg;
-  }
+  const ten = PAYOUT_CHART[10], w = ten.slice(0, 9);
+  for (let i = 9; i < P; i++) w.push(ten[9] * Math.pow(0.85, Math.floor((i - 9) / 3)));
   const sum = w.reduce((s, v) => s + v, 0);
   const pct = w.map((v) => Math.round(v / sum * 1000) / 10);
   pct[0] = Math.round((pct[0] + 100 - pct.reduce((s, v) => s + v, 0)) * 10) / 10;
@@ -539,22 +555,30 @@ export function gtdCheck(cfg) {
 export function gtdFromTemplate(cfg) {
   const p = cfg.prize, per = cfg.buyin.contrib * (1 - ((p.servicePct || 0) + (p.leaderboardPct || 0)) / 100);
   const need = per > 0 ? Math.ceil(p.guarantee / per) : 0;
-  const list = payoutList({ ...cfg, payoutOverride: null, prize: { ...p, gtdTable: [] } }, need, p.guarantee);
+  const list = payoutList({ ...cfg, payoutOverride: null, prize: { ...p, gtdTable: [] } }, need, p.guarantee, true);
   return list.rows.map((r) => ({ amount: r.amount, note: '' }));
 }
 
 // The payout list shown everywhere: the director's own list when set, otherwise the ITM template.
-export function payoutList(cfg, entries, pool) {
+// noAuto: internal, skips the automatic guaranteed split (used while building it).
+export function payoutList(cfg, entries, pool, noAuto = false) {
   if (Array.isArray(cfg.payoutOverride) && cfg.payoutOverride.length) return { places: cfg.payoutOverride.length, rows: cfg.payoutOverride.map((r) => ({ ...r })), manual: true, tickets: 0, cash: cfg.payoutOverride.reduce((a, r) => a + r.amount, 0) };
-  const g = cfg.prize || {};
+  let g = cfg.prize || {};
   if (g.mode === 'guaranteed' && Array.isArray(g.gtdTable) && g.gtdTable.length && pool <= g.guarantee) {
     const tg = ticketPrizes(g, g.gtdTable.length), tt = tg.reduce((a, t) => a + (t ? t.value : 0), 0);
     return { places: g.gtdTable.length, rows: g.gtdTable.map((r, i) => ({ amount: r.amount, note: [r.note, tg[i] ? tg[i].note : ''].filter(Boolean).join(' + '), ticket: tg[i] ? tg[i].value : 0 })), manual: false, gtd: true, tickets: tt, cash: g.gtdTable.reduce((a, r) => a + r.amount, 0) };
   }
   let places = paidPlaces(entries, cfg.itm);
   // Guarantee broken (more money than guaranteed): split by the ITM template, but no place gets less than in the
-  // guaranteed table and every new paid place gets at least the guaranteed minimum cash.
-  const broken = g.mode === 'guaranteed' && Array.isArray(g.gtdTable) && g.gtdTable.length && pool > g.guarantee;
+  // guaranteed split and every new paid place gets at least the guaranteed minimum cash. The guaranteed split is the
+  // table typed by hand, or else the ITM template's split of the guarantee at the field size that reaches it.
+  let gt = g.mode === 'guaranteed' && pool > g.guarantee && g.guarantee > 0 ? (Array.isArray(g.gtdTable) && g.gtdTable.length ? g.gtdTable : null) : null;
+  if (!gt && !noAuto && g.mode === 'guaranteed' && pool > g.guarantee && g.guarantee > 0 && cfg.buyin && cfg.buyin.contrib > 0) {
+    const auto = gtdFromTemplate(cfg);
+    if (auto.length && auto[0].amount > 0) gt = auto;
+  }
+  const broken = !!gt;
+  if (broken) g = { ...g, gtdTable: gt };
   if (broken) places = Math.max(places, g.gtdTable.length);
   let tk = ticketPrizes(cfg.prize, places);
   let tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
