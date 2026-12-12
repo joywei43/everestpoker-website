@@ -661,4 +661,12 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.equal(dx.contrib, 500); assert.equal(dx.fee, 0); assert.equal(dx.discount, 0, 'not a house cost'); assert.equal(dx.list_price, 1000); assert.equal(dx.chips, 20000); assert.match(dx.note, /Christmas red \+ green −50%/);
   const ce1 = cageEntries()[before]; assert.deepEqual(ce1.legs, [{ a: 'tour', m: 'cash', v: 500 }]); assert.equal(ce1.pl, null, 'no P&L line');
 }
+// SuperSunday Jan 2027: the schema creates the first Sunday (3 Jan) once, only in a database that has run tournaments.
+{ const n = () => sql.prepare("SELECT COUNT(*) n FROM tourneys WHERE name='SuperSunday 100K GTD'").get().n;
+  assert.ok(sql.prepare("SELECT COUNT(*) n FROM tourneys WHERE status='finished'").get().n > 0);
+  sql.exec(schema); assert.equal(n(), 1); sql.exec(schema); assert.equal(n(), 1, 'only once');
+  const ss = sql.prepare("SELECT day,status,config FROM tourneys WHERE name='SuperSunday 100K GTD' ORDER BY day").all();
+  assert.deepEqual(ss.map((t) => [t.day, t.status]), [['2027-01-03', 'setup']]);
+  assert.deepEqual(C.cleanConfig(JSON.parse(ss[0].config)), C.templateConfig('supersunday'));
+  sql.prepare("DELETE FROM tourneys WHERE name='SuperSunday 100K GTD'").run(); sql.exec(schema); assert.equal(n(), 0, 'a deleted one stays deleted'); }
 console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history, paper sheet');

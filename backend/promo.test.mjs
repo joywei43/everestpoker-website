@@ -26,8 +26,13 @@ const mid = (n) => sql.prepare('SELECT id FROM members WHERE member_no=?').get('
 let r = await call('/promo-points', 'GET', null, maria);
 assert.equal(r.status, 200);
 assert.equal(r.body.campaigns.filter((c) => c.name === 'Christmas Cash Game Rewards').length, 1);
-assert.deepEqual(r.body.campaigns[0].options.map((o) => [o.points, o.value]), [[15, 600], [25, 1200]]);
+assert.deepEqual(r.body.campaigns.find((c) => c.name === 'Christmas Cash Game Rewards').options.map((o) => [o.points, o.value]), [[15, 600], [25, 1200]]);
 assert.ok(r.body.supervisors.includes('Phoebe'));
+// SuperSunday points: same rules, 25 points = ₱1,000 SuperSunday Ticket, 25 Dec 2026 – 24 Jan 2027.
+{ const ss = r.body.campaigns.filter((c) => c.name === 'SuperSunday Cash Game Rewards'); assert.equal(ss.length, 1);
+  assert.deepEqual([ss[0].from_day, ss[0].to_day, ss[0].rounding], ['2026-12-25', '2027-01-24', 'hour']);
+  assert.deepEqual(ss[0].rules.map((x) => [x.blinds, x.min_buy_in, x.rate]), [['25 / 50', 5000, 1], ['50 / 100', 10000, 2.5]]);
+  assert.deepEqual(ss[0].options.map((o) => [o.name, o.points, o.value]), [['SuperSunday Ticket', 25, 1000]]); }
 assert.equal(r.body.campaigns.find((c) => c.name === 'Christmas Cash Game Rewards').rounding, 'hour', 'Christmas: full hours only');
 // The full-hours change runs once: a manager's later choice is not undone by the next deploy.
 sql.prepare("UPDATE promo_campaigns SET rounding='minute' WHERE name='Christmas Cash Game Rewards'").run(); sql.exec(schema);

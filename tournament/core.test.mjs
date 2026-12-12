@@ -249,6 +249,20 @@ console.log('hold ok');
   assert.equal(g.levels.reduce((a, l) => a + l.minutes, 0), 6 * 20 + 10 + 3 * 20 + 10 + 6 * 20 + 10 + 8 * 15 + 10 + 4 * 15);
   assert.equal(C.cleanConfig({ ...g, addon: { ...g.addon, doubleContrib: '' } }).addon.doubleContrib, null);
   assert.equal(C.templateConfig('nope'), null); }
+// Template: SuperSunday 100K GTD
+{ const s = C.templateConfig('supersunday');
+  assert.deepEqual([s.buyin.contrib, s.buyin.fee, s.buyin.stack, s.rebuy.contrib, s.rebuy.fee, s.rebuy.stack], [800, 200, 20000, 800, 200, 20000]);
+  assert.deepEqual([s.addon.contrib, s.addon.fee, s.addon.stack, s.addon.doubleContrib, s.addon.doubleFee], [600, 0, 20000, 1000, 0]);
+  assert.equal(C.itemLabel(s.levels, s.lateRegIdx), 'Break 2'); assert.equal(C.addonBreak(s), s.lateRegIdx);
+  assert.equal(s.levels[s.lateRegIdx - 1].bb, 2000); assert.equal(s.levels[s.lateRegIdx + 1].bb, 3000);
+  assert.equal(s.levels.filter((l) => l.type !== 'break').length, 34); assert.equal(s.levels.filter((l) => l.type === 'break').length, 5);
+  assert.equal(s.levels.slice(0, s.lateRegIdx + 1).reduce((a, l) => a + l.minutes, 0), 240, 'Break 2 ends 4 h after 13:00 = 17:00');
+  assert.equal(s.itm.template, 'p12'); assert.equal(s.prize.servicePct, 5); assert.equal(s.prize.mode, 'guaranteed'); assert.equal(s.prize.guarantee, 100000);
+  assert.equal(s.prize.gtdTable[0].amount, 50000); assert.equal(s.prize.gtdTable.reduce((a, r) => a + r.amount, 0), 100000);
+  assert.equal(C.gtdCheck(s).errors.length, 0); assert.equal(s.startTime, '13:00');
+  assert.equal(C.payoutList(s, 40, C.prizePool(s.prize, 60000).pool).rows[0].amount, 50000, 'short field: champion still ₱50,000');
+  const big = C.payoutList(s, 150, C.prizePool(s.prize, 180000).pool);
+  assert.equal(big.places, 18); assert.ok(big.rows[0].amount >= 50000 && big.rows[17].amount >= 1300); }
 console.log('template ok');
 
 // Guarantee broken: the entries decide the paid places (ITM 7%); places past the table first, at least addMin; rest by ITM.

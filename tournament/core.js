@@ -517,6 +517,31 @@ export const STRUCTURE_TEMPLATES = [
     ],
     lateRegIdx: 10, // late registration / Re-Entry / Add-on until the end of Break 2
   }) },
+  // SuperSunday ₱100,000 GTD (champion ₱50,000): Sundays 13:00. 800+200 → 20,000; Re-Entry 800+200 → 20,000;
+  // Add-on ₱600 → 20,000 · Double Add-on ₱1,000 → 40,000, all into the prize pool. Late reg + add-on until the end of Break 2.
+  // Tickets (₱1,000) from the cash-game points promotion pay a Buy-in, Re-Entry or Add-on.
+  { id: 'supersunday', name: 'SuperSunday 100K GTD', config: () => ({
+    ...defaultConfig(),
+    subtitle: '₱100,000 Guaranteed · Champion ₱50,000', startTime: '13:00',
+    buyin: { contrib: 800, fee: 200, stack: 20000 },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 800, fee: 200, stack: 20000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false, promoPct: 0, promoLabel: '' },
+    addon: { enabled: true, contrib: 600, fee: 0, stack: 20000, max: 1, double: true, doubleContrib: 1000, doubleFee: 0 },
+    anteMode: 'bb',
+    itm: { template: 'p12', places: 0, min: 1 },
+    // Guaranteed table: 1st ₱50,000, 2nd–10th share ₱50,000 in the shape of the 10-place chart. Guarantee broken →
+    // ITM 12% decides the places; added places at least 1.25 buy-ins (₱1,250 → ₱1,300).
+    prize: { ...defaultConfig().prize, mode: 'guaranteed', guarantee: 100000, servicePct: 5, addMin: 1300,
+      gtdTable: [50000, 12800, 8600, 6800, 5300, 4300, 3600, 3200, 2900, 2500].map((amount) => ({ amount, note: '' })) },
+    levels: [
+      L20(100, 100), L20(100, 200), L20(200, 300), L20(200, 400), L20(300, 500), L20(300, 600), BRK(10),
+      L20(400, 800), L20(500, 1000), L20(600, 1200), L20(800, 1600), L20(1000, 2000), BRK(10, '100'),
+      L20(1500, 3000), L20(2000, 4000), L20(2500, 5000), L20(3000, 6000), L20(4000, 8000), L20(5000, 10000), BRK(10, '500'),
+      L15(6000, 12000), L15(8000, 16000), L15(10000, 20000), L15(15000, 30000), BRK(10, '1,000'),
+      L15(20000, 40000), L15(30000, 60000), L15(40000, 80000), L15(50000, 100000), L15(60000, 120000), L15(80000, 160000), L15(100000, 200000), L15(150000, 300000), BRK(10, '5,000'),
+      L15(200000, 400000), L15(300000, 600000), L15(400000, 800000), L15(500000, 1000000), L15(1000000, 2000000),
+    ],
+    lateRegIdx: 12, // late registration / Re-Entry / Add-on until the end of Break 2 (13:00 start → 17:00)
+  }) },
 ];
 export const templateConfig = (id) => { const t = STRUCTURE_TEMPLATES.find((x) => x.id === id); return t ? cleanConfig(t.config()) : null; };
 
