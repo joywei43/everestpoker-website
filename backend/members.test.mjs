@@ -26,8 +26,8 @@ const { body: { token } } = await call('/login', 'POST', { username: 'admin01', 
 
 // Groups are seeded.
 const groups = (await call('/groups', 'GET', null, token)).body.groups;
-assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Leo', 'Marco', 'Patrick', 'Dee', 'SK', 'JOY', 'JIN pogi', 'A.A', 'In-House'], 'junket: operator, secondary operator, then agents');
-assert.deepEqual(groups.filter((g) => g.parent_id === 'hee').map((g) => [g.id, g.role, g.label]), [['leo', 'operator', 'Secondary operator · Hee'], ['marco', 'agent', 'Agent · Hee'], ['patrick', 'agent', 'Agent · Hee']]);
+assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Leo (Pablo)', 'Cho Cap', 'Marco', 'Patrick', 'Dee', 'SK', 'JOY', 'JIN pogi', 'A.A', 'In-House'], 'junket: operator, secondary operator, then agents');
+assert.deepEqual(groups.filter((g) => g.parent_id === 'hee').map((g) => [g.id, g.role, g.label]), [['leo', 'operator', 'Secondary operator · Hee'], ['chocap', 'agent', 'Agent · Hee'], ['marco', 'agent', 'Agent · Hee'], ['patrick', 'agent', 'Agent · Hee']]);
 assert.equal(groups.find((g) => g.id === 'inhouse').owner, 'Marketing');
 
 // Create members.
@@ -635,7 +635,7 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   assert.equal(g('patrick').seconds, 12600, 'Patrick keeps all his own hours');
   assert.deepEqual(g('patrick').parent, { id: 'hee', name: 'Hee', role: 'agent', since: '2026-12-01' });
   const j = g('hee').junket;
-  assert.deepEqual(j.lines.map((l) => [l.id, l.role, l.seconds]), [['hee', 'direct', g('hee').seconds], ['leo', 'operator', 1800], ['marco', 'agent', 900], ['patrick', 'agent', 5400]], 'Patrick before 1 Dec stays out of the junket');
+  assert.deepEqual(j.lines.map((l) => [l.id, l.role, l.seconds]), [['hee', 'direct', g('hee').seconds], ['leo', 'operator', 1800], ['chocap', 'agent', 0], ['marco', 'agent', 900], ['patrick', 'agent', 5400]], 'Patrick before 1 Dec stays out of the junket');
   assert.equal(j.seconds, g('hee').seconds + 1800 + 900 + 5400);
   assert.equal(j.lines.find((l) => l.id === 'patrick').own_seconds, 12600);
   assert.equal(g('patrick').rewards, 5500); assert.equal(j.lines.find((l) => l.id === 'patrick').rewards, 1500, 'rewards count toward the junket from 1 Dec too');
