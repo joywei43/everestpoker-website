@@ -22,8 +22,8 @@ assert.deepEqual(C.payoutPercents(7), [35, 22, 14, 10, 8, 6, 5]);
 for (let n = 1; n <= 10; n++) assert.equal(Math.round(C.PAYOUT_CHART[n].reduce((a, v) => a + v, 0) * 10) / 10, 100, 'chart ' + n + ' adds up');
 assert.equal(C.paidPlaces(100, { template: 'p8' }), 8); assert.equal(C.paidPlaces(30, { template: 'p8' }), 3);
 const p15 = C.payoutPercents(15); assert.equal(p15[0], 25.7); assert.equal(p15[9], p15[11]); assert.equal(p15[12], p15[14]);
-// Fixed chart 1–30: adds up to 100, never more than the place above, and from 11 on, one more paid place never raises any place.
-for (let n = 1; n <= 30; n++) {
+// Fixed chart 1–60: adds up to 100, never more than the place above, and from 11 on, one more paid place never raises any place.
+for (let n = 1; n <= 60; n++) {
   const r = C.PAYOUT_CHART[n]; assert.equal(r.length, n); assert.equal(Math.round(r.reduce((a, v) => a + v, 0) * 10) / 10, 100, 'chart ' + n);
   for (let i = 1; i < n; i++) assert.ok(r[i] <= r[i - 1], `chart ${n}: place ${i + 1}`);
   if (n > 10) for (let i = 0; i < n - 1; i++) assert.ok(r[i] <= C.PAYOUT_CHART[n - 1][i], `chart ${n}: place ${i + 1} went up from ${n - 1} paid`);
