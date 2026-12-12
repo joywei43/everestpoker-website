@@ -1601,7 +1601,7 @@ async function viewPromotions(view) {
       <div class="row between"><div class="row"><h2>${esc(c.name)}</h2><span class="chip ${chip}">${st}</span><span class="chip">Points</span></div><span class="small muted">${esc(c.from_day)} – ${esc(c.to_day)}</span></div>
       <div class="small muted" style="margin-top:6px">Earn: ${c.rules.map((r) => `${esc(r.blinds)} (first buy-in ≥ ${peso(r.min_buy_in)}) ${ptsFmt(r.rate)} pt/h`).join(' · ')}${c.rounding === 'hour' ? ' · full hours per day' : ''}<br>Redeem: ${c.options.map((o) => `${ptsFmt(o.points)} pts → ${esc(o.name)} ${peso(o.value)}`).join(' · ')}</div>
       <div class="grid" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
-        ${tile('Players', b ? b.players.length : '—', 'with hours')}${tile('Ready to redeem', ready, over ? `<span style="color:var(--red)">${over} over-redeemed</span>` : '')}${tile('Given', given, peso(value))}
+        ${tile('Players', b ? b.players.filter(hasPts).length : '—', 'with points')}${tile('Ready to redeem', ready, over ? `<span style="color:var(--red)">${over} over-redeemed</span>` : '')}${tile('Given', given, peso(value))}
         ${b && b.unmatched.sessions ? tile('Not linked', b.unmatched.sessions, 'PPM sessions') : ''}</div>
       <div style="margin-top:10px;font-weight:600;color:var(--blue)">Open tracking →</div></a>`;
   };
@@ -1627,6 +1627,8 @@ async function viewPromotions(view) {
 // and redeem with a supervisor's OK; the ticket goes into the member's Rewards as Tournament Tickets.
 const PROMO_LEVELS = ['25 / 50', '50 / 50', '50 / 100', '100 / 100', '100 / 200'];
 const ptsFmt = (n) => (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-US', { maximumFractionDigits: 2 });
+// Players who never had a point (hours that did not qualify) are left off the standings and counts.
+const hasPts = (p) => p.earned > 0 || p.redeemed > 0 || p.available !== 0;
 const promoState = (c, t) => !c.active ? ['Off', ''] : t < c.from_day ? ['Not started', 'amber'] : t > c.to_day ? ['Ended', ''] : ['Running', 'green'];
 async function viewPromoPoints(view, arg) {
   const [cidArg, memberArg] = String(arg || '').split('/');
@@ -1639,6 +1641,7 @@ async function viewPromoPoints(view, arg) {
   const board = await api(`/promo-points/${c.id}/board`);
   const [stLabel, stChip] = promoState(c, t);
   const minPts = Math.min(...c.options.map((o) => o.points));
+  board.players = board.players.filter(hasPts);
   const ready = board.players.filter((p) => p.can_redeem);
   const hrs = (p, b) => p.hours[b] ? hm(p.hours[b]) : '—';
   const readyChip = (p) => { if (p.available < 0) return `<span class="chip red">Over-redeemed by ${ptsFmt(-p.available)}</span>`; const best = [...c.options].sort((a, b) => b.points - a.points).find((o) => p.available >= o.points); return best ? `<span class="chip green">Can redeem: ${esc(best.name)}</span>` : `<span class="chip">needs ${ptsFmt(minPts - p.available)} more</span>`; };
@@ -1656,7 +1659,7 @@ async function viewPromoPoints(view, arg) {
     <section class="card"><h2 style="margin-bottom:10px">Look up a player</h2>
       <div class="row"><div class="ac" style="position:relative;flex:1;max-width:420px"><input type="text" id="ppQ" placeholder="Member number or name" style="width:100%"></div></div>
       <div id="ppMember" style="margin-top:14px"></div></section>
-    <div class="grid">${tile('Players with hours', board.players.length, '')}${tile('Ready to redeem', ready.length, 'have ' + ptsFmt(minPts) + '+ points')}
+    <div class="grid">${tile('Players with points', board.players.length, '')}${tile('Ready to redeem', ready.length, 'have ' + ptsFmt(minPts) + '+ points')}
       ${board.by_option.map((o) => tile(esc(o.name), o.count, peso(o.value) + ' issued')).join('')}</div>
     ${board.unmatched.sessions ? `<div class="msg err">${board.unmatched.sessions} game session${board.unmatched.sessions > 1 ? 's' : ''} (${board.unmatched.hours} h) at these levels are not linked to a member, so they earn no points: ${board.unmatched.names.map(esc).join(', ')}. Link them in <a href="#/unmatchedppm">Unmatched PPM</a>.</div>` : ''}
     <section class="card"><div class="row between"><h2>Standings</h2><div class="row"><div class="seg" id="ppSeg"><button type="button" data-f="all" aria-pressed="true">All</button><button type="button" data-f="ready" aria-pressed="false">Ready to redeem</button></div><input type="search" id="ppFilter" placeholder="Filter"></div></div>
@@ -1669,7 +1672,7 @@ async function viewPromoPoints(view, arg) {
     const rows = board.players.filter((p) => (filter === 'all' || p.can_redeem) && (!q || [p.member_no, p.name, p.nickname].join(' ').toLowerCase().includes(q)));
     $('ppRows').innerHTML = rows.map((p) => `<tr class="click" data-no="${esc(p.member_no)}"><td><b>${esc(p.nickname || p.name)}</b> <span class="small muted">${esc(p.nationality || '')}</span><div class="small muted mono">${esc(p.member_no)}</div></td>
       ${c.rules.map((r) => `<td class="num">${hrs(p, r.blinds)}</td>`).join('')}<td class="num">${ptsFmt(p.earned)}${p.adjusted ? `<div class="small muted">${p.adjusted > 0 ? '+' : ''}${ptsFmt(p.adjusted)} adj.</div>` : ''}</td><td class="num">${p.redeemed ? ptsFmt(p.redeemed) : '—'}</td>
-      <td class="num"><b style="font-size:16px">${ptsFmt(p.available)}</b></td><td>${readyChip(p)}${p.not_counted ? `<div class="small muted" style="margin-top:3px">${p.not_counted} day(s) not counted</div>` : ''}</td></tr>`).join('') || `<tr><td colspan="${5 + c.rules.length}" class="muted">${filter === 'ready' ? 'Nobody has enough points yet.' : 'No qualifying hours yet.'}</td></tr>`;
+      <td class="num"><b style="font-size:16px">${ptsFmt(p.available)}</b></td><td>${readyChip(p)}${p.not_counted ? `<div class="small muted" style="margin-top:3px">${p.not_counted} day(s) not counted</div>` : ''}</td></tr>`).join('') || `<tr><td colspan="${5 + c.rules.length}" class="muted">${filter === 'ready' ? 'Nobody has enough points yet.' : 'Nobody has points yet.'}</td></tr>`;
     $('ppRows').querySelectorAll('tr[data-no]').forEach((tr) => tr.onclick = () => { go(c.id, tr.dataset.no); });
   };
   drawRows();
