@@ -48,6 +48,9 @@ jobs:
             echo ',"rewards":'; q "SELECT r.id, r.type, r.detail, r.amount, r.given_at, r.recorded_by, r.approved_by, r.approved_at, r.voided, m.member_no, m.surname AS name, m.nickname FROM rewards r LEFT JOIN members m ON m.id=r.member_id WHERE r.given_at >= 1790812800"
             echo ',"ppm":'; q "SELECT version, data FROM ppm WHERE id=1"
             echo ',"room":'; q "SELECT version, data FROM room WHERE id=1"
+            echo ',"sessions":'; q "SELECT ps.id, ps.member_ref, ps.table_name, ps.seat, datetime(ps.start_at,'unixepoch','+8 hours') st, datetime(ps.end_at,'unixepoch','+8 hours') en, ps.buy_in, ps.transfer_note, sr.cash_out, sr.busted, sr.entered_by FROM play_sessions ps LEFT JOIN session_results sr ON sr.session_id=ps.id WHERE ps.play_date BETWEEN date('$DAY','-$BACK day') AND date('$DAY','+1 day') ORDER BY ps.start_at"
+            echo ',"deleted_sessions":'; q "SELECT * FROM deleted_sessions ORDER BY rowid DESC LIMIT 40"
+            echo ',"table_runs":'; q "SELECT table_name, datetime(opened_at,'unixepoch','+8 hours') op, datetime(closed_at,'unixepoch','+8 hours') cl, blinds FROM table_runs WHERE opened_at >= unixepoch(date('$DAY','-$BACK day')) ORDER BY opened_at"
             echo ',"syncstats":'; q "SELECT (SELECT COUNT(*) FROM cage_docs WHERE coll<>'photos') AS docs, (SELECT rev FROM cage_meta WHERE id=1) AS meta_rev, (SELECT rev FROM cage_docs WHERE coll<>'photos' ORDER BY rev LIMIT 1 OFFSET 1999) AS rev_2000, (SELECT COUNT(*) FROM (SELECT rev FROM cage_docs WHERE coll<>'photos' GROUP BY rev HAVING COUNT(*)>1)) AS shared_revs, (SELECT MAX(c) FROM (SELECT COUNT(*) c FROM cage_docs WHERE coll<>'photos' GROUP BY rev)) AS biggest_group"
             echo '}'
           } > /tmp/out.json
