@@ -71,6 +71,29 @@ export async function businessDay(env, now, wanted) {
   return { day: d, start, end, is_today: now >= start && now < end };
 }
 
+// Cage buy-ins and cash-outs of business days (the money in the cage close report), by player.
+// Credit / account buy-ins and cash-outs back to an account count too; split out as credit / account.
+export async function cageMoney(env, fromDay, toDay) {
+  const players = new Map();
+  for (const r of await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players'"))) { try { players.set(r.id, JSON.parse(r.data) || {}); } catch {} }
+  const rows = await all(env.DB.prepare("SELECT data FROM cage_docs WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.date')>=? AND json_extract(data,'$.date')<=? AND json_extract(data,'$.type') IN ('buyin','cashout')").bind(fromDay, toDay));
+  const days = {};
+  for (const r of rows) {
+    let e; try { e = JSON.parse(r.data); } catch { continue; }
+    if (!e || e.voided || !Number.isFinite(e.amount)) continue;
+    const p = players.get(e.player) || {};
+    const no = p.no ? normNo(String(p.no)) : null, member = no && /^EV-\d{6}$/.test(no) ? no : null;
+    const key = member ? 'm:' + member : 'r:' + String(p.name || e.player || '').toLowerCase();
+    const d = (days[e.date] ||= { buy_in: 0, cash_out: 0, buy_cash: 0, buy_credit: 0, out_cash: 0, out_account: 0, players: new Map() });
+    if (!d.players.has(key)) d.players.set(key, { member_no: member, name: p.name || '', buy_in: 0, cash_out: 0, buys: 0, outs: 0, first_at: null, last_at: null });
+    const x = d.players.get(key), acct = e.method === 'account', at = Math.floor(Date.parse(e.createdAt) / 1000);
+    if (e.type === 'buyin') { x.buy_in += e.amount; x.buys++; d.buy_in += e.amount; if (acct) d.buy_credit += e.amount; else d.buy_cash += e.amount; }
+    else { x.cash_out += e.amount; x.outs++; d.cash_out += e.amount; if (acct) d.out_account += e.amount; else d.out_cash += e.amount; }
+    if (Number.isFinite(at)) { x.first_at = x.first_at == null ? at : Math.min(x.first_at, at); x.last_at = Math.max(x.last_at || 0, at); }
+  }
+  return days;
+}
+
 // Everyone signed in can see the operation report; corrections stay with managers.
 export async function handleOperation(req, env, now, reply, role) {
   const url = new URL(req.url);
@@ -145,7 +168,33 @@ export async function handleOperation(req, env, now, reply, role) {
     p.sessions++; p.segments.push({ table: x.table, seat: x.seat, start: x.started, end: null, active_seconds: x.active_seconds, rest_seconds: x.rest_seconds, buy_in: x.buy_in, cash_out: null, live: true });
     if (x.started != null) p.first_at = p.first_at == null ? x.started : Math.min(p.first_at, x.started);
   }
-  const visitorList = [...people.values()].map((p) => ({ ...p, tables: [...p.tables].sort(), win_loss: p.with_cash_out ? p.cash_out - p.cash_out_buy_in : null }))
+  // Money comes from the cage (the same numbers as the cage close report); PPM gives seats, tables and hours.
+  // Anyone with cage buy-ins or cash-outs but no PPM seat today is listed too, marked "not seated in PPM".
+  const cm = (await cageMoney(env, bd.day, bd.day))[bd.day] || null;
+  if (cm) {
+    const missingNos = [...cm.players.entries()].filter(([k, c]) => !people.has(k) && c.member_no).map(([, c]) => c.member_no);
+    const byNo = new Map();
+    if (missingNos.length) for (const m of await all(env.DB.prepare(`SELECT m.*, EXISTS(SELECT 1 FROM member_photos ph WHERE ph.member_id=m.id) has_photo FROM members m WHERE m.member_no IN (${missingNos.map(() => '?').join(',')})`).bind(...missingNos.slice(0, 90)))) byNo.set(m.member_no, m);
+    for (const [key, c] of cm.players) {
+      let p = people.get(key);
+      if (!p) {
+        const m = c.member_no ? byNo.get(c.member_no) : null;
+        p = person(key, { member_no: c.member_no || null, name: m ? displayName(m) : c.name, nickname: m ? m.nickname : c.name, ref: c.member_no || c.name, has_photo: !!(m && m.has_photo) });
+        p.no_ppm = true; p.first_at = c.first_at; p.last_at = c.last_at;
+      }
+      p.cage = c;
+    }
+  }
+  const visitorList = [...people.values()].map((p) => {
+    const out = { ...p, tables: [...p.tables].sort(), win_loss: p.with_cash_out ? p.cash_out - p.cash_out_buy_in : null };
+    if (!cm) return out;
+    out.money_source = 'cage'; out.ppm_buy_in = p.buy_in; out.ppm_cash_out = p.cash_out; delete out.cage;
+    if (!p.cage) { out.no_cage = p.buy_in > 0; return out; } // PPM only (e.g. a name the cage does not know): PPM numbers
+    const playing = !!p.playing_now, c = p.cage;
+    Object.assign(out, { buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, cage_buys: c.buys, cage_outs: c.outs,
+      with_cash_out: playing && !c.cash_out ? 0 : 1, busted: !playing && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: playing ? null : c.cash_out - c.buy_in });
+    return out;
+  })
     .sort((a, b) => (b.playing_now ? 1 : 0) - (a.playing_now ? 1 : 0) || (b.play_seconds - a.play_seconds));
 
   // Table hours: time tables were running inside the business day.
@@ -166,7 +215,11 @@ export async function handleOperation(req, env, now, reply, role) {
     play: { finished_seconds: fin.secs, live_seconds: bd.is_today ? Math.round(liveSeconds) : 0, rest_seconds: fin.rest_secs, live_rest_seconds: bd.is_today ? Math.round(liveRest) : 0, sessions: fin.sessions },
     // One person per member (whatever name PPM used for them), one per unmatched PPM name; the same people as the visitor list.
     visitors: { total: visitorList.length, members: visitorList.filter((p) => p.member_no).length, unmatched: visitorList.filter((p) => !p.member_no).length, at_table_now: bd.is_today ? livePlayers : 0, new_members: newMembers.n },
-    money: { buy_in_finished: fin.buy_in, buy_in_live: liveBuyIn, buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out, sessions_with_cash_out: fin.with_cash_out,
+    money: cm ? { source: 'cage', buy_in_total: cm.buy_in, cash_out: cm.cash_out, buy_cash: cm.buy_cash, buy_credit: cm.buy_credit, out_cash: cm.out_cash, out_account: cm.out_account,
+      buy_in_live: visitorList.filter((p) => p.playing_now).reduce((a, p) => a + (p.buy_in || 0), 0), playing: visitorList.filter((p) => p.playing_now).length,
+      busted: visitorList.reduce((a, p) => a + (p.busted || 0), 0), not_in_ppm: visitorList.filter((p) => p.no_ppm).length, not_in_cage: visitorList.filter((p) => p.no_cage).length,
+      ppm: { buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out } }
+      : { source: 'ppm', buy_in_finished: fin.buy_in, buy_in_live: liveBuyIn, buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out, sessions_with_cash_out: fin.with_cash_out,
       missing_cash_out: fin.missing_cash_out, buy_in_without_cash_out: fin.buy_in_without_cash_out, busted: fin.busted },
     history: [],
     visitor_list: visitorList

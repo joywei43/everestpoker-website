@@ -77,6 +77,27 @@ const bob = vl.find((v) => v.ref === 'Bob'); assert.equal(bob.busted, 1); assert
 assert.equal(vl.find((v) => v.member_no === 'EV-000002').missing_cash_out, 1);
 assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.deepEqual(vl[0].segments.map((x) => [x.table, x.seat, !!x.live]), [['T1', 1, false], ['T1', 1, true]]);
 
+// With cage records for the day, buy-in / cash-out / W/L come from the cage (same as the cage close report).
+{
+  const doc = (coll, id, data) => sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES(?,?,?,0,1,1,0,'t')").run(coll, id, JSON.stringify(data));
+  doc('players', 'pw', { name: 'Wei', no: '000001' }); doc('players', 'pb', { name: 'Bob' }); doc('players', 'pz', { name: 'Zed' });
+  const ent = (id, type, player, amount, method, time, extra = {}) => doc('entries', id, { date: '2026-11-02', time, createdAt: new Date(at('2026-11-02 ' + time + ':00')).toISOString(), type, player, amount, method, medium: method === 'account' ? 'chips' : 'cash', voided: false, ...extra });
+  ent('c1', 'buyin', 'pw', 20000, 'cash', '13:05'); ent('c2', 'buyin', 'pw', 15000, 'account', '17:55'); ent('c3', 'cashout', 'pw', 30000, 'cash', '17:10');
+  ent('c4', 'buyin', 'pb', 10000, 'cash', '13:58'); ent('c5', 'buyin', 'pz', 7000, 'cash', '21:00'); ent('c6', 'cashout', 'pz', 9000, 'cash', '23:00');
+  ent('c7', 'buyin', 'pz', 99999, 'cash', '21:30', { voided: true }); ent('c8', 'buyin', 'pz', 5000, 'cash', '21:40'); sql.prepare("UPDATE cage_docs SET deleted=1 WHERE id='c8'").run();
+  const oc = (await call('/operation', 'GET', null, boss)).body;
+  assert.equal(oc.money.source, 'cage'); assert.equal(oc.money.buy_in_total, 52000); assert.equal(oc.money.buy_credit, 15000); assert.equal(oc.money.buy_cash, 37000);
+  assert.equal(oc.money.cash_out, 39000); assert.equal(oc.money.not_in_ppm, 1); assert.equal(oc.money.ppm.buy_in_total, 58000, 'PPM numbers kept for reference');
+  const w = oc.visitor_list.find((v) => v.member_no === 'EV-000001'); assert.equal(w.buy_in, 35000); assert.equal(w.cash_out, 30000); assert.equal(w.win_loss, null, 'still playing: no W/L yet'); assert.equal(w.ppm_buy_in, 35000);
+  const b = oc.visitor_list.find((v) => v.ref === 'Bob'); assert.equal(b.buy_in, 10000); assert.equal(b.busted, 1); assert.equal(b.win_loss, -10000);
+  const z = oc.visitor_list.find((v) => v.name === 'Zed'); assert.equal(z.no_ppm, true, 'bought in at the cage, never seated in PPM'); assert.equal(z.win_loss, 2000); assert.equal(z.sessions, 0);
+  assert.equal(oc.visitor_list.find((v) => v.member_no === 'EV-000002').no_cage, true, 'PPM buy-in with no cage entry is flagged');
+  assert.equal(oc.visitors.total, 5, 'Zed counts as a visitor');
+  const rc = (await call('/report?from=2026-11-02&to=2026-11-02', 'GET', null, boss)).body.days[0];
+  assert.equal(rc.buy_in, 52000); assert.equal(rc.cash_out, 39000); assert.equal(rc.money_source, 'cage'); assert.equal(rc.ppm_buy_in, 58000);
+  sql.prepare("DELETE FROM cage_docs").run();
+}
+
 // Cross-night: T1 is still running at 07:00, so it is still business day 2026-11-02, even if someone sits down now.
 clock = at('2026-11-03 07:00:00'); await relogin();
 tables[0].sessions.push({ seatId: 3, memberId: 'Late', startTime: '2026-11-03 06:40:00', endTime: '2026-11-03 06:55:00', activeSeconds: 900, restSeconds: 0, buyInAmount: 1000 }); await save();
