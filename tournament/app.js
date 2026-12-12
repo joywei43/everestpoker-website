@@ -19,6 +19,8 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const now = () => Date.now() + S.skew;
 const readOnly = () => S.role === 'senior' || S.role === 'dealer';
 const isManager = () => S.role === 'admin' || S.role === 'master';
+// Supervisors named in the Cage settings approve too (from their own login).
+const canApprove = () => isManager() || (!readOnly() && ((S.data && S.data.approvers) || []).some((n) => n.toLowerCase() === String(S.user || '').trim().toLowerCase()));
 const plural = (w) => (/y$/i.test(w) ? w.slice(0, -1) + 'ies' : w + 's');
 const baseNick = (e) => e.nick || String(e.name || '').split(' ')[0] || 'Player';
 // 'Jonie (2nd Entry)' for a re-entry, so two bullets of one player never get mixed up.
@@ -136,7 +138,7 @@ function render() {
 // Practice tournament: the same screens, but nothing reaches the Cage books, leaderboards or player results.
 // Supervisors (admin / master) see the open requests and approve them from their own login.
 function approvalBanner() {
-  const d = S.data; if (!d || !isManager()) return '';
+  const d = S.data; if (!d || !canApprove()) return '';
   const P = (d.requests || []).filter((r) => r.status === 'pending');
   if (!P.length) return '';
   return `<div style="margin:10px 18px 0;padding:10px 14px;border:1px solid #E8A317;background:rgba(232,163,23,.12);border-radius:10px"><b style="color:#F2C14E">Approval needed · ${P.length}</b>
