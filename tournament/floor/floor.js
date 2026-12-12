@@ -135,6 +135,7 @@ function alertCard(a) {
     final: `<button class="btn gold wide" data-act="plan" data-k="final" data-t="${esc(a.data && a.data.table)}">Draw final table seats</button>`,
     close: `<button class="btn wide" data-act="close" data-t="${esc(a.data && a.data.table)}">Close ${esc(a.data && a.data.table)}</button>`,
     bubble: S.data.config.h4h ? '' : '<button class="btn red wide" data-act="h4h">Start hand-for-hand</button>',
+    hold: C.clockAt(S.data.config.levels, S.data.clock, now()).hold ? '<button class="btn gold wide" data-act="regresume">All done · Resume</button>' : '',
     itm: S.data.config.h4h ? '<button class="btn wide" data-act="h4h">Turn hand-for-hand off</button>' : '',
   }[a.kind] || '';
   return `<div class="alert ${a.level === 'act' ? 'act' : ''}"><b>${esc(a.title)}</b><p>${esc(a.text)}</p>${btn}</div>`;
@@ -290,6 +291,7 @@ const H = {
   async 'plan-go'() { const p = S.plan; S.plan = null; await act('move', { moves: p.moves.map((m) => ({ id: m.id, table: m.table, seat: m.seat })), why: p.why, table: p.table }, p.why === 'final' ? 'Final table seats drawn' : `${p.table} broken`); },
   async close(b) { S.pop = null; await saveCfg({ tables: S.data.config.tables.map((t) => (t.name === b.dataset.t ? { ...t, open: false } : t)) }, `${b.dataset.t} closed`); },
   async h4h() { S.pop = null; const on = !S.data.config.h4h; await saveCfg({ h4h: on }, on ? 'Hand-for-hand ON · clock stopped' : 'Hand-for-hand OFF · clock running'); },
+  async regresume() { S.pop = null; await act('clock', { action: 'start' }, 'Confirmed · clock running'); },
   async hand() { await act('clock', { action: 'hand', arg: Math.round(S.data.config.h4hMinutes * 60) }, `Hand finished · −${S.data.config.h4hMinutes} min`); },
   'pop-ok'() { S.pop = null; render(); },
   pick(b) { S.tid = Number(b.dataset.id); store.set('floor-tid', String(S.tid)); S.data = null; S.first = true; load().catch((e) => toast(e.message, true)); render(); },
