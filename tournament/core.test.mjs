@@ -250,3 +250,13 @@ console.log('hold ok');
   assert.equal(C.cleanConfig({ ...g, addon: { ...g.addon, doubleContrib: '' } }).addon.doubleContrib, null);
   assert.equal(C.templateConfig('nope'), null); }
 console.log('template ok');
+
+// Guarantee broken: the entries decide the paid places (ITM 7%); places past the table first, at least addMin; rest by ITM.
+{ const g = C.templateConfig('gadgets');
+  assert.equal(g.prize.servicePct, 5); assert.equal(g.itm.template, 'p7'); assert.equal(g.prize.addMin, 1500);
+  const cfg = C.cleanConfig({ ...g, prize: { ...g.prize, mode: 'guaranteed', guarantee: 78940, tickets: [{ from: 1, to: 1, value: 32990 }, { from: 2, to: 2, value: 17990 }, { from: 3, to: 4, value: 9490 }, { from: 5, to: 6, value: 4490 }], gtdTable: [1, 2, 3, 4, 5, 6].map(() => ({ amount: 0, note: '' })) } });
+  assert.equal(C.payoutList(cfg, 75, C.prizePool(cfg.prize, 90000).pool).places, 6, '75 entries: 7% = 6 places, extra goes to the top 6');
+  const p1 = C.payoutList(cfg, 90, C.prizePool(cfg.prize, 100000).pool); assert.equal(p1.places, 7); assert.ok(p1.rows[6].amount >= 1500);
+  const p2 = C.payoutList(cfg, 110, C.prizePool(cfg.prize, 125000).pool); assert.equal(p2.places, 8); assert.ok(p2.rows[7].amount >= 1500 && p2.rows[6].amount > p2.rows[7].amount);
+  assert.equal(p2.rows.reduce((a, r) => a + r.amount, 0) + 78940, C.prizePool(cfg.prize, 125000).pool); }
+console.log('gtd added places ok');

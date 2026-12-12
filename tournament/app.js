@@ -630,8 +630,9 @@ function gtdBox(c) {
   const rows = c.prize.gtdTable || [], chk = C.gtdCheck(c);
   const tk = C.ticketPrizes(c.prize, rows.length);
   return `<div class="card" style="margin:12px 0;background:#0e1d31"><b>Guaranteed payouts (optional)</b>
-    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee. When more money comes in, the pool is split by the ITM % — but no place gets less than here, and new paid places get at least the last place's amount.</div>
+    <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee. When more money comes in, the ITM % decides the paid places; places past this table are paid first, then the rest is split by the ITM % — no place gets less than here.</div>
     ${rows.length ? `<table style="margin-top:8px"><tr><th>Place</th><th>Cash ₱</th><th>Note</th><th></th></tr>${rows.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-d="config.prize.gtdTable.${i}.amount" value="${r.amount}" data-live="gtd"></td><td><input data-d="config.prize.gtdTable.${i}.note" value="${esc(r.note)}" placeholder="${tk[i] ? esc(tk[i].note) : ''}"></td><td><button class="link" data-act="gtd-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>` : ''}
+    <div class="f2" style="margin-top:8px"><div><label>Guarantee broken: each added place at least ₱</label>${num('config.prize.addMin', c.prize.addMin || 0)}<div class="sub">The ITM % of the entries decides how many places are paid. Places past this table are paid first (higher places more), then the rest is split by the ITM %. 0 = the last guaranteed place's cash.</div></div><div></div></div>
     <div class="row" style="margin-top:8px"><button data-act="gtd-add">+ Place</button><button data-act="gtd-fill">Fill from ITM template</button>${rows.length ? '<button data-act="gtd-clear">Clear</button>' : ''}</div>
     <div id="gtdcheck">${gtdCheckHtml(chk)}</div></div>`;
 }

@@ -505,6 +505,9 @@ export const STRUCTURE_TEMPLATES = [
     // Add-on ₱600 → 15,000 · Double Add-on ₱1,000 → 30,000, only during Break 2 (the last buy-in time).
     addon: { enabled: true, contrib: 600, fee: 0, stack: 15000, max: 1, double: true, doubleContrib: 1000, doubleFee: 0 },
     anteMode: 'bb',
+    itm: { template: 'p7', places: 0, min: 1 },
+    // Staff / Service fee 5%; guarantee broken → places past the guaranteed table (by ITM 7%) paid first, at least 1.25 buy-ins (₱1,500).
+    prize: { ...defaultConfig().prize, servicePct: 5, addMin: 1500 },
     levels: [
       L20(100, 100), L20(100, 200), L20(200, 300), L20(200, 400), L20(300, 500), L20(300, 600), BRK(10),
       L20(400, 800), L20(500, 1000), L20(600, 1200), BRK(10, '100'),
@@ -572,6 +575,7 @@ export function cleanConfig(input) {
     lateRegIdx, regClosed: !!c.regClosed,
     prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
+      addMin: int(p.addMin),
       gtdTable: (Array.isArray(p.gtdTable) ? p.gtdTable : []).slice(0, 300).map((r) => ({ amount: int(r && r.amount), note: txt(r && r.note, 60) })),
       tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 5).map((t) => ({ from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 40) })).filter((t) => t.value > 0) },
     regFee: { pagcorPct: 25, cdcPct: 5 }, // fixed: PAGCOR 25% and CDC 5% of the registration fees
@@ -648,17 +652,21 @@ export function payoutList(cfg, entries, pool, noAuto = false) {
   }
   const broken = !!gt;
   if (broken) g = { ...g, gtdTable: gt };
+  // The entries decide how many places are paid (ITM %, never fewer than the guaranteed table). Places beyond the
+  // guaranteed table (e.g. 7th, 8th) are paid first, each at least addMin (higher places scaled up by the ITM %);
+  // the rest is split by the ITM %.
   if (broken) places = Math.max(places, g.gtdTable.length);
   let tk = ticketPrizes(cfg.prize, places);
   let tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
   const cash = Math.max(0, pool - tickets);
   let amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit);
   if (broken) {
-    const minCash = g.gtdTable[g.gtdTable.length - 1].amount;
-    const floorOf = (i) => (i < g.gtdTable.length ? g.gtdTable[i].amount : minCash);
-    while (places > g.gtdTable.length && Array.from({ length: places }, (_, i) => floorOf(i)).reduce((a, v) => a + v, 0) > cash) places--;
+    const G = g.gtdTable.length, unit = Math.max(1, (cfg.prize && cfg.prize.unit) || 1);
+    const minCash = g.addMin || g.gtdTable[G - 1].amount;
+    const floorsFor = (n) => { const pc = payoutPercents(n); return Array.from({ length: n }, (_, i) => (i < G ? g.gtdTable[i].amount : g.addMin && pc[n - 1] ? Math.ceil(minCash * pc[i] / pc[n - 1] / unit) * unit : minCash)); };
+    while (places > G && floorsFor(places).reduce((a, v) => a + v, 0) > cash) places--;
     if (places !== amounts.length) { tk = ticketPrizes(cfg.prize, places); amounts = payoutAmounts(cash, places, cfg.prize && cfg.prize.unit); }
-    amounts = keepFloors(amounts, amounts.map((_, i) => floorOf(i)), cfg.prize && cfg.prize.unit);
+    amounts = keepFloors(amounts, floorsFor(places), cfg.prize && cfg.prize.unit);
   }
   const pct = payoutPercents(places);
   return { places, rows: amounts.map((amount, i) => ({ amount, pct: broken ? Math.round(amount / Math.max(1, cash) * 1000) / 10 : pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].value : 0 })), manual: false, tickets, cash, brokenGtd: !!broken };
