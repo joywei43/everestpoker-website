@@ -66,7 +66,7 @@ function publicMember(m, groups, dups) {
     passport_last4: m.passport_id ? m.passport_id.slice(-4) : '',
     email: m.email, phone: m.phone, whatsapp: m.whatsapp, telegram: m.telegram, line: m.line,
     referral_id: m.referral_id, language: m.language, status: m.status, staff_notes: m.staff_notes,
-    group_id: m.group_id, group_name: g ? g.name : null, group_owner: g ? g.owner : null,
+    group_id: m.group_id, group_name: g ? g.name : null, group_owner: g ? g.owner : null, group_role: g ? g.role || null : null, group_parent: g && g.parent_id ? g.parent_name : null,
     source: m.source, incomplete: isIncomplete(m), created_at: m.created_at, updated_at: m.updated_at, has_photo: !!m.has_photo, nick_label: nickLabel(m, dups)
   };
 }
@@ -74,10 +74,29 @@ const audit = (env, now, actor, action, memberId, detail) =>
   env.DB.prepare('INSERT INTO audit_log(at,actor,action,member_id,detail) VALUES(?,?,?,?,?)')
     .bind(now, str(actor, 60), action, memberId ?? null, str(detail, 500));
 
+// Groups in display order: each junket operator's group is followed by its secondary operators, then its agents.
+// A group under another carries parent_id, role ('operator' | 'agent') and since (first business day it counts toward the junket).
 async function loadGroups(env) {
-  const rows = await all(env.DB.prepare('SELECT g.id,g.name,g.kind,g.owner,g.sort,g.active,l.label FROM member_groups g LEFT JOIN group_labels l ON l.group_id=g.id ORDER BY g.sort,g.name'));
-  return new Map(rows.map((g) => [g.id, g]));
+  const rows = await all(env.DB.prepare('SELECT g.id,g.name,g.kind,g.owner,g.sort,g.active,l.label,p.parent_id,p.role,p.since_day FROM member_groups g LEFT JOIN group_labels l ON l.group_id=g.id LEFT JOIN group_parents p ON p.group_id=g.id ORDER BY g.sort,g.name'));
+  const byId = new Map(rows.map((g) => [g.id, g]));
+  const kids = (id) => rows.filter((g) => g.parent_id === id).sort((a, b) => (a.role === b.role ? 0 : a.role === 'operator' ? -1 : 1));
+  const out = [];
+  for (const g of rows) {
+    if (g.parent_id && byId.has(g.parent_id)) continue;
+    out.push(g);
+    for (const k of kids(g.id)) {
+      const parent = byId.get(g.id);
+      k.since = k.since_day; delete k.since_day;
+      k.parent_name = parent.name;
+      k.label = (k.role === 'operator' ? 'Secondary operator' : 'Agent') + ' · ' + parent.name;
+      out.push(k);
+    }
+  }
+  for (const g of out) { if (!g.parent_id || !byId.has(g.parent_id)) { g.parent_id = null; g.role = null; delete g.since_day; } }
+  return new Map(out.map((g) => [g.id, g]));
 }
+// Junket children of a group (active ones), in display order.
+const childrenOf = (groups, id) => [...groups.values()].filter((g) => g.parent_id === id && g.active !== 0);
 // Staff type just the six digits: 444444 or ev444444 → EV-444444. Anything else (e.g. VIP-007) is kept as typed.
 export function normNo(v) {
   const s = str(v, 60).toUpperCase();
@@ -431,10 +450,20 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
         m.member_no, m.surname, m.middle_name, m.family_name, m.nickname, m.nationality, m.group_id AS current_group
       FROM play_sessions ps JOIN members m ON m.id=ps.member_id
       WHERE ps.start_at>=? AND ps.start_at<? GROUP BY ps.group_id, ps.member_id`).bind(r.start, r.end));
+    // Hours of a secondary operator's or agent's players that count toward the junket: from the group's since day on.
+    const junketPart = new Map(); // child group id -> { seconds, rewards, playing_now, players:Set }
+    const countsForJunket = (gid, t, memberId, add) => {
+      const g = gid ? groups.get(gid) : null;
+      if (!g || !g.parent_id || !g.since) return;
+      const d = r.dayOf(t); if (!d || d < g.since) return;
+      if (!junketPart.has(gid)) junketPart.set(gid, { seconds: 0, rewards: 0, playing_now: 0, players: new Set() });
+      const j = junketPart.get(gid); add(j); if (memberId) j.players.add(memberId);
+    };
     const daysBy = new Map(); // visit days counted by business day, not calendar date
     {
-      for (const x of await all(env.DB.prepare('SELECT group_id, member_id, start_at FROM play_sessions WHERE member_id IS NOT NULL AND start_at>=? AND start_at<?').bind(r.start, r.end))) {
+      for (const x of await all(env.DB.prepare('SELECT group_id, member_id, start_at, active_seconds FROM play_sessions WHERE member_id IS NOT NULL AND start_at>=? AND start_at<?').bind(r.start, r.end))) {
         const k = (x.group_id || '') + '|' + x.member_id; if (!daysBy.has(k)) daysBy.set(k, new Set()); daysBy.get(k).add(r.dayOf(x.start_at));
+        countsForJunket(x.group_id, x.start_at, x.member_id, (j) => { j.seconds += x.active_seconds || 0; });
       }
       for (const p of play) { const set = daysBy.get((p.group_id || '') + '|' + p.member_id); if (set) p.days = set.size; }
     }
@@ -476,6 +505,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const gid = groupOfMember.get(x.member_id) || null;
       const b = bucket(gid);
       b.live_seconds = (b.live_seconds || 0) + x.active_seconds; b.playing_now = (b.playing_now || 0) + 1;
+      countsForJunket(gid, x.started, x.member_id, (j) => { j.seconds += x.active_seconds; j.playing_now += 1; });
       const p = b.players.get(x.member_id); if (!p) continue;
       p.playing_now = { table: x.table, seat: x.seat, seconds: x.active_seconds };
       p.seconds += x.active_seconds; p.sessions += 1; b.seconds += x.active_seconds;
@@ -485,11 +515,33 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       p.last = Math.max(p.last || 0, x.started);
     }
     for (const row of rw) { const b = bucket(row.group_id); const p = player(b, row); p.rewards += row.amt; b.rewards += row.amt; }
+    {
+      const kidIds = [...groups.values()].filter((g) => g.parent_id).map((g) => g.id);
+      if (kidIds.length) for (const x of await all(env.DB.prepare(`SELECT group_id, member_id, given_at, amount FROM rewards WHERE voided=0 AND approved_at IS NOT NULL AND given_at>=? AND given_at<? AND group_id IN (${marks(kidIds.length)})`).bind(r.start, r.end, ...kidIds)))
+        countsForJunket(x.group_id, x.given_at, null, (j) => { j.rewards += x.amount; });
+    }
     const list = [...buckets.values()].map((b) => {
       const players = [...b.players.values()].sort((x, y) => y.seconds - x.seconds || (y.playing_now ? 1 : 0) - (x.playing_now ? 1 : 0) || x.member_no.localeCompare(y.member_no));
       return { ...b, players, player_count: players.filter((p) => p.seconds > 0).length, member_count: current.filter((c) => (c.group_id || '') === (b.id || '')).length, live_seconds: b.live_seconds || 0, playing_now: b.playing_now || 0 };
     });
-    list.sort((a, b) => ((groups.get(a.id) || { sort: 99 }).sort - (groups.get(b.id) || { sort: 99 }).sort));
+    const order = [...groups.keys()];
+    const pos = (id) => { const i = order.indexOf(id); return i < 0 ? order.length : i; };
+    list.sort((a, b) => pos(a.id) - pos(b.id));
+    // Junket operator: total = own (direct) players + each secondary operator's and agent's players from their since day.
+    for (const b of list) {
+      const g = b.id ? groups.get(b.id) : null;
+      if (g && g.parent_id) b.parent = { id: g.parent_id, name: g.parent_name, role: g.role, since: g.since };
+      if (!g || g.parent_id) continue;
+      const kids = childrenOf(groups, g.id);
+      if (!kids.length) continue;
+      const lines = [{ id: g.id, name: g.name, role: 'direct', since: null, seconds: b.seconds, rewards: b.rewards, playing_now: b.playing_now, players: b.players.filter((p) => p.seconds > 0).length }];
+      for (const k of kids) {
+        const j = junketPart.get(k.id) || { seconds: 0, rewards: 0, playing_now: 0, players: new Set() };
+        const own = list.find((x) => x.id === k.id);
+        lines.push({ id: k.id, name: k.name, role: k.role, since: k.since, seconds: j.seconds, rewards: j.rewards, playing_now: j.playing_now, players: j.players.size, own_seconds: own ? own.seconds : 0 });
+      }
+      b.junket = { lines, seconds: lines.reduce((s, l) => s + l.seconds, 0), rewards: lines.reduce((s, l) => s + l.rewards, 0) };
+    }
     return reply({ from: r.from, to: r.to, groups: list, total_seconds: list.reduce((s, b) => s + b.seconds, 0), total_rewards: list.reduce((s, b) => s + b.rewards, 0),
       pending_rewards: pendingRw.n, pending_amount: pendingRw.amt,
       unassigned_members: unassigned.n, unmatched_sessions: unmatched.n, unmatched_seconds: unmatched.secs });

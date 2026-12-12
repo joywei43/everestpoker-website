@@ -26,7 +26,8 @@ const { body: { token } } = await call('/login', 'POST', { username: 'admin01', 
 
 // Groups are seeded.
 const groups = (await call('/groups', 'GET', null, token)).body.groups;
-assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Dee', 'SK', 'Patrick', 'JOY', 'JIN pogi', 'A.A', 'In-House']);
+assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Leo', 'Marco', 'Patrick', 'Dee', 'SK', 'JOY', 'JIN pogi', 'A.A', 'In-House'], 'junket: operator, secondary operator, then agents');
+assert.deepEqual(groups.filter((g) => g.parent_id === 'hee').map((g) => [g.id, g.role, g.label]), [['leo', 'operator', 'Secondary operator · Hee'], ['marco', 'agent', 'Agent · Hee'], ['patrick', 'agent', 'Agent · Hee']]);
 assert.equal(groups.find((g) => g.id === 'inhouse').owner, 'Marketing');
 
 // Create members.
@@ -616,5 +617,29 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   const one = (await call('/members/EV-000001?day=2026-10-05', 'GET', null, token)).body.stats.day;
   assert.equal(one.from, '2026-10-05'); assert.equal(one.to, '2026-10-05');
   assert.ok(r.rewards >= one.rewards);
+}
+{ // Junket: Hee is the operator; Leo (secondary operator), Patrick and Marco (agents) keep their own players; from 1 Dec their hours also count toward Hee's junket total.
+  const mk = async (nick, g) => (await call('/members', 'POST', { nickname: nick, nationality: 'Korea', group_id: g, confirm_duplicate: true }, token)).body.member_no;
+  const ids = {};
+  for (const [n, g] of [['JkHee', 'hee'], ['JkLeo', 'leo'], ['JkPat', 'patrick'], ['JkMarco', 'marco']]) ids[g] = sql.prepare('SELECT id FROM members WHERE member_no=?').get(await mk(n, g)).id;
+  const at = (s) => Date.parse(s + '+08:00') / 1000;
+  let k = 0;
+  const play = (g, start, secs) => sql.prepare('INSERT INTO play_sessions(session_key,member_id,member_ref,group_id,play_date,start_at,end_at,active_seconds,created_at) VALUES(?,?,?,?,?,?,?,?,?)')
+    .run('jk' + (k++), ids[g], 'x', g, start.slice(0, 10), at(start), at(start) + secs, secs, Math.floor(Date.now() / 1000));
+  play('hee', '2026-12-03T20:00:00', 3600); play('leo', '2026-12-03T20:00:00', 1800);
+  const rw = (g, when, amt) => sql.prepare("INSERT INTO rewards(member_id,group_id,type,amount,given_at,recorded_by,approved_at,created_at) VALUES(?,?,'hotel',?,?,'t',?,?)").run(ids[g], g, amt, at(when), at(when), at(when));
+  rw('patrick', '2026-11-25T20:00:00', 4000); rw('patrick', '2026-12-04T20:00:00', 1500);
+  play('patrick', '2026-11-20T20:00:00', 7200); play('patrick', '2026-12-04T20:00:00', 5400); play('marco', '2026-12-05T20:00:00', 900);
+  const s = (await call('/groups/summary?from=2026-11-15&to=2026-12-10', 'GET', null, token)).body;
+  const g = (id) => s.groups.find((x) => x.id === id);
+  assert.equal(g('patrick').seconds, 12600, 'Patrick keeps all his own hours');
+  assert.deepEqual(g('patrick').parent, { id: 'hee', name: 'Hee', role: 'agent', since: '2026-12-01' });
+  const j = g('hee').junket;
+  assert.deepEqual(j.lines.map((l) => [l.id, l.role, l.seconds]), [['hee', 'direct', g('hee').seconds], ['leo', 'operator', 1800], ['marco', 'agent', 900], ['patrick', 'agent', 5400]], 'Patrick before 1 Dec stays out of the junket');
+  assert.equal(j.seconds, g('hee').seconds + 1800 + 900 + 5400);
+  assert.equal(j.lines.find((l) => l.id === 'patrick').own_seconds, 12600);
+  assert.equal(g('patrick').rewards, 5500); assert.equal(j.lines.find((l) => l.id === 'patrick').rewards, 1500, 'rewards count toward the junket from 1 Dec too');
+  assert.equal(s.total_seconds, s.groups.reduce((a, x) => a + x.seconds, 0), 'room total counts each hour once');
+  assert.ok(!g('sk').junket && !g('leo').junket);
 }
 console.log('PASS members: auth, groups, create, import, PPM play time by number and nickname, no duplicates, group change keeps past hours, rewards by group at time, void, summary, unmatched link, audit, online registration closed, search, staff accounts, staff/manager roles with reward approval, photos, staff account management, master/manager/staff, member number change, six-digit numbers, link players still at the table, nationality, link guards and undo, cash-out and W/L, group members and corrections, nickname + nationality, smallest free number, remark on create, duplicate guard, merge, delete, delete session, edit session, sort by last play, move session, recover from PPM CSV, sync report + scheduled check, busy night (D1 100-parameter limit), retired group hidden, PPM name check, close-table check, manager edits need master approval, junket label, quick add from PPM');
