@@ -140,3 +140,12 @@ assert.equal((await call(`/promo-points/ledger?from=x&to=y`, 'GET', null, maria)
 sql.prepare("UPDATE promo_campaigns SET to_day=? WHERE id=?").run(ld(now - 86400), id);
 assert.match((await call(`/promo-points/${id}/member/1/redeem`, 'POST', { option: 'kob', approved_by: 'Phoebe' }, maria)).body.error, /closed/);
 console.log('promo tests passed');
+
+// Waiting-list page: public promotions, no sign-in.
+{
+  const pub = await call('/public/promotions');
+  assert.equal(pub.status, 200);
+  assert.ok(Array.isArray(pub.body.campaigns) && Array.isArray(pub.body.announcements));
+  for (const c of pub.body.campaigns) { assert.ok(c.from_day <= pub.body.today && c.to_day >= pub.body.today); assert.equal(c.id, undefined); for (const o of c.options) assert.equal(o.key, undefined); }
+  console.log('public promotions ok:', pub.body.campaigns.map((c) => c.name).join(', ') || '(none running today)');
+}

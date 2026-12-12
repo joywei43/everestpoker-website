@@ -186,6 +186,17 @@ async function liveAtLevels(env, c, memberId) {
   });
 }
 
+// Public list for the waiting-list page: running point promotions + live announcements. No player data, no stock or keys.
+export async function publicPromotions(env, now) {
+  const today = localDate(now);
+  const camps = (await all(env.DB.prepare('SELECT * FROM promo_campaigns WHERE active=1 AND from_day<=? AND to_day>=? ORDER BY to_day, id').bind(today, today))).map(parseCampaign);
+  const campaigns = camps.map((c) => ({ name: c.name, from_day: c.from_day, to_day: c.to_day, rounding: c.rounding, note: c.note, unlimited: c.options.every((o) => o.stock == null),
+    rules: c.rules.map((r) => ({ blinds: r.blinds, min_buy_in: r.min_buy_in, rate: r.rate })),
+    options: c.options.filter((o) => o.stock == null || o.stock > 0).map((o) => ({ name: o.name, points: o.points, value: o.value, kind: o.kind })) }));
+  const announcements = await all(env.DB.prepare("SELECT title,body,starts,ends FROM promotions WHERE active=1 AND (starts='' OR starts<=?) AND (ends='' OR ends>=?) ORDER BY sort, id").bind(today, today));
+  return { campaigns, announcements, today };
+}
+
 export const isPromoPath = (path) => path === '/promo-points' || path.startsWith('/promo-points/');
 
 export async function handlePromo(req, env, path, now, reply, user, role) {
