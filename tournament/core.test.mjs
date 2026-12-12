@@ -223,3 +223,13 @@ assert.equal(C.cleanConfig({ preMinutes: 5 }).preMinutes, 5); assert.equal(C.cle
   assert.ok(!C.clockAt(L, C.clockAction(L, { idx: 0, holdIdx: 1 }, 'goto', t0, 2), t0).hold);
   assert.equal(C.floorAlerts({ cfg: { ...C.defaultConfig(), levels: L, lateRegIdx: 1 }, status: 'running', remaining: 9, paid: 1, advice: [], events: [] }, C.clockAt(L, { ...C.clockAction(L, { idx: 0 }, 'start', t0), holdIdx: 1 }, t0 + 29.5 * 60000)).filter((a) => a.kind === 'hold').length, 1); }
 console.log('hold ok');
+// Template: Gadgets Tournaments
+{ const g = C.templateConfig('gadgets');
+  assert.deepEqual([g.buyin.contrib, g.buyin.fee, g.buyin.stack], [1000, 200, 15000]);
+  assert.deepEqual([g.rebuy.contrib, g.rebuy.stack, g.addon.contrib, g.addon.stack, g.addon.doubleContrib], [1000, 15000, 600, 15000, 1000]);
+  assert.equal(C.itemLabel(g.levels, g.lateRegIdx), 'Break 2'); assert.equal(C.addonBreak(g), g.lateRegIdx);
+  assert.equal(g.levels[g.lateRegIdx + 1].bb, 1500); assert.equal(g.levels.filter((l) => l.type !== 'break').length, 27);
+  assert.equal(g.levels.reduce((a, l) => a + l.minutes, 0), 6 * 20 + 10 + 3 * 20 + 10 + 6 * 20 + 10 + 8 * 15 + 10 + 4 * 15);
+  assert.equal(C.cleanConfig({ ...g, addon: { ...g.addon, doubleContrib: '' } }).addon.doubleContrib, null);
+  assert.equal(C.templateConfig('nope'), null); }
+console.log('template ok');

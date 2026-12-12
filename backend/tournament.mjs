@@ -237,7 +237,7 @@ async function register(env, id, now, user, b) {
     const double = !!b.double;
     if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
     const base0 = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
-    const part = double ? { ...base0, contrib: base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
+    const part = double ? { ...base0, contrib: base0.doubleContrib ?? base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
     const bountyPart = action === 'addon' ? 0 : cfg.bounty.amount;
     const amount = part.contrib + part.fee + bountyPart; // list price
     let method = METHODS.includes(b.method) ? b.method : 'cash';
@@ -954,7 +954,8 @@ async function route(req, env, path, now, reply, user, role) {
     if (!name) return reply({ error: 'Name the tournament.' }, 400);
     const day = DAY.test(b.day || '') ? b.day : manilaDay(now);
     let cfg = b.config;
-    if (b.copy_from) { const src = await env.DB.prepare('SELECT config FROM tourneys WHERE id=?').bind(Number(b.copy_from)).first(); if (src) cfg = { ...JSON.parse(src.config), payoutOverride: null, announcement: '', h4h: false, regClosed: false }; }
+    if (b.template) { cfg = C.templateConfig(String(b.template)); if (!cfg) return reply({ error: 'Template not found.' }, 400); }
+    else if (b.copy_from) { const src = await env.DB.prepare('SELECT config FROM tourneys WHERE id=?').bind(Number(b.copy_from)).first(); if (src) cfg = { ...JSON.parse(src.config), payoutOverride: null, announcement: '', h4h: false, regClosed: false }; }
     cfg = C.cleanConfig({ ...(cfg || C.defaultConfig()), test: !!b.test });
     const clock = { idx: 0, running: false, remaining: C.itemMs(cfg.levels[0]), endsAt: null, startedAt: null };
     const r = await env.DB.prepare("INSERT INTO tourneys(series_id,name,day,status,config,clock,version,created_at,created_by,updated_at) VALUES(?,?,?,'setup',?,?,1,?,?,?) RETURNING id")

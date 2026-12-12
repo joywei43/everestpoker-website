@@ -448,6 +448,28 @@ export function defaultConfig() {
   };
 }
 
+// Saved structure templates: pick one under "New tournament" (Copy the settings of → Templates).
+const L20 = (sb, bb) => LV(sb, bb, bb, 20), L15 = (sb, bb) => LV(sb, bb, bb, 15), BRK = (minutes, chipRace) => ({ ...BR(minutes), ...(chipRace ? { chipRace } : {}) });
+export const STRUCTURE_TEMPLATES = [
+  { id: 'gadgets', name: 'Gadgets Tournaments', config: () => ({
+    ...defaultConfig(),
+    buyin: { contrib: 1000, fee: 200, stack: 15000 },
+    rebuy: { enabled: true, label: 'Re-Entry', contrib: 1000, fee: 0, stack: 15000, max: 0, whileActive: false, sameSeat: false, mode: 'reentry', double: false },
+    // Add-on ₱600 → 15,000 · Double Add-on ₱1,000 → 30,000, only during Break 2 (the last buy-in time).
+    addon: { enabled: true, contrib: 600, fee: 0, stack: 15000, max: 1, double: true, doubleContrib: 1000, doubleFee: 0 },
+    anteMode: 'bb',
+    levels: [
+      L20(100, 100), L20(100, 200), L20(200, 300), L20(200, 400), L20(300, 500), L20(300, 600), BRK(10),
+      L20(400, 800), L20(500, 1000), L20(600, 1200), BRK(10, '100'),
+      L20(1000, 1500), L20(1000, 2000), L20(1500, 3000), L20(2000, 4000), L20(3000, 6000), L20(4000, 8000), BRK(10, '500'),
+      L15(5000, 10000), L15(6000, 12000), L15(8000, 16000), L15(10000, 20000), L15(20000, 40000), L15(30000, 60000), L15(40000, 80000), L15(50000, 100000), BRK(10, '1,000 / 5,000'),
+      L15(100000, 200000), L15(200000, 400000), L15(300000, 600000), L15(500000, 1000000),
+    ],
+    lateRegIdx: 10, // late registration / Re-Entry / Add-on until the end of Break 2
+  }) },
+];
+export const templateConfig = (id) => { const t = STRUCTURE_TEMPLATES.find((x) => x.id === id); return t ? cleanConfig(t.config()) : null; };
+
 const int = (v, min = 0, max = 1e12) => Math.min(max, Math.max(min, Math.floor(Number(v) || 0)));
 const txt = (v, max = 120) => (typeof v === 'string' || typeof v === 'number' ? String(v).trim().slice(0, max) : '');
 const pct = (v, max, what) => { const n = Math.round((Number(v) || 0) * 10) / 10; if (n < 0 || n > max) throw new Error(`${what} must be 0–${max}%.`); return n; };
@@ -499,7 +521,7 @@ export function cleanConfig(input) {
     // (same seat if free). double: Double Re-Buy = 2 × amount + one fee, 2 × chips.
     rebuy: { enabled: r.enabled !== false && !!(r.enabled ?? true), label: (() => { const l = txt(r.label, 20), def = r.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; return !l || ['Re-Buy', 'Re-Entry', 'Rebuy', 'Re-entry', 'Re-buy'].includes(l) && l !== def && (r.mode === 'rebuy' || l !== 'Rebuy') ? def : l; })(), ...money(r, d.rebuy), max: int(r.max, 0, 99), whileActive: !!r.whileActive, sameSeat: !!r.sameSeat, mode: r.mode === 'rebuy' ? 'rebuy' : 'reentry', double: !!r.double, doubleFee: r.doubleFee == null || r.doubleFee === '' ? int(r.fee ?? d.rebuy.fee) : int(r.doubleFee) },
     // doubleFee: the registration fee taken once on a Double (Double Add-on 300 + 50 + 300 = ₱650 with no fee on a single add-on).
-    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double, doubleFee: a.doubleFee == null || a.doubleFee === '' ? int(a.fee ?? d.addon.fee) : int(a.doubleFee) },
+    addon: { enabled: !!a.enabled, ...money(a, d.addon), max: int(a.max ?? 1, 1, 9), double: !!a.double, doubleContrib: int(a.doubleContrib) || null /* blank / 0 = 2 × Add-on */, doubleFee: a.doubleFee == null || a.doubleFee === '' ? int(a.fee ?? d.addon.fee) : int(a.doubleFee) },
     lateRegIdx, regClosed: !!c.regClosed,
     prize: { mode: ['normal', 'guaranteed', 'manual'].includes(p.mode) ? p.mode : 'normal', guarantee: int(p.guarantee), manual: int(p.manual), unit: [1, 10, 50, 100, 500, 1000].includes(Number(p.unit)) ? Number(p.unit) : 100,
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
@@ -742,6 +764,7 @@ function importSimple(sheets, cfg, out) {
       else if (k.startsWith('minimumplayers') || k.startsWith('minplayers')) { cfg.minPlayers = numOf(v) || 0; n++; }
       else if (k.startsWith('rebuytype') || k.startsWith('reentrytype') || k === 'rebuyorreentry') { cfg.rebuy.mode = /buy/i.test(String(v)) ? 'rebuy' : 'reentry'; cfg.rebuy.label = cfg.rebuy.mode === 'rebuy' ? 'Re-Buy' : 'Re-Entry'; n++; }
       else if (k.startsWith('doublerebuy')) { cfg.rebuy.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
+      else if (k.startsWith('doubleaddonprice') || k.startsWith('doubleaddonamount')) { cfg.addon.doubleContrib = numOf(v) || null; n++; }
       else if (k.startsWith('doubleaddonfee')) { cfg.addon.doubleFee = numOf(v) || 0; n++; }
       else if (k.startsWith('doublerebuyfee')) { cfg.rebuy.doubleFee = numOf(v) || 0; n++; }
       else if (k.startsWith('doubleaddon')) { cfg.addon.double = /^(y|yes|true|1|on)/i.test(String(v).trim()); n++; }
