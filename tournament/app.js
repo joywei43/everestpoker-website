@@ -956,9 +956,26 @@ function tick() {
   const nb = C.nextBreakIn(L, at); set('brk', nb == null ? '—' : nb === 0 ? 'now' : C.mmss(nb));
   set('reg', reg.open ? (at.started ? C.mmss(reg.left) : 'open') : 'closed');
   document.querySelectorAll('[data-clk="time"]').forEach((el) => el.classList.toggle('paused', !at.running));
+  holdPop(at);
   document.querySelectorAll('[data-clk="startbtn"]').forEach((el) => { el.textContent = at.running ? 'Pause' : at.started ? 'Resume' : S.data.config.preMinutes > 0 ? `Start · ${S.data.config.preMinutes} min countdown` : 'Start'; el.className = (at.running ? 'bad' : 'go') + ' big'; });
 }
 setInterval(tick, 250);
+// Last minute of late registration: the clock has paused by itself. Confirm every Re-Entry / Add-on is entered, then Resume.
+function holdPop(at) {
+  const show = at.hold && S.data && S.data.tourney.status === 'running' && !readOnly();
+  let el = $('holdpop');
+  if (!show) { if (el) el.remove(); return; }
+  if (el) return;
+  el = document.createElement('div'); el.id = 'holdpop';
+  el.style.cssText = 'position:fixed;inset:0;z-index:90;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;padding:20px';
+  el.innerHTML = `<div style="background:#0f2138;border:2px solid var(--gold,#E8A317);border-radius:16px;padding:22px 24px;max-width:460px;width:100%;box-shadow:0 10px 40px rgba(0,0,0,.6)">
+    <div class="cond" style="font-size:22px;color:var(--gold,#E8A317);font-weight:800">CLOCK PAUSED · LAST MINUTE OF LATE REGISTRATION</div>
+    <p style="font-size:17px;margin:12px 0 6px">Are all <b>Re-Entries</b> and <b>Add-ons</b> done?</p>
+    <div class="sub">Check the Cage has entered every one. Registration closes when this last minute runs out.</div>
+    <div class="row" style="margin-top:16px;justify-content:flex-end"><button class="go big" id="holdgo">All done · Resume</button></div></div>`;
+  document.body.appendChild(el);
+  $('holdgo').onclick = async (e) => { e.target.disabled = true; e.target.textContent = 'Resuming…'; await act('clock', { action: 'start' }, 'Confirmed · clock running'); const p = $('holdpop'); if (p && !clockNow().hold) p.remove(); else if (p) { e.target.disabled = false; e.target.textContent = 'All done · Resume'; } };
+}
 
 /* ---------------- member card reader & search ---------------- */
 // A USB reader types the card number very fast and presses Enter (same rule as the cage page).

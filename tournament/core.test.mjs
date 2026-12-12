@@ -207,3 +207,19 @@ console.log('PASS tournament core: ITM templates, payouts, ties, prize pool, clo
   assert.throws(() => C.clockAction(L, c, 'countdown', 30000, 5), /already started/); }
 
 assert.equal(C.cleanConfig({ preMinutes: 5 }).preMinutes, 5); assert.equal(C.cleanConfig({ preMinutes: -3 }).preMinutes, 0); assert.equal(C.cleanConfig({}).preMinutes, 0);
+
+// Late-registration hold: the clock pauses by itself 1 minute before late reg ends, until Resume.
+{ const L = [{ type: 'level', sb: 100, bb: 200, ante: 200, minutes: 20 }, { type: 'break', minutes: 10 }, { type: 'level', sb: 1000, bb: 1500, ante: 1500, minutes: 20 }];
+  const t0 = 1e9; let c = { ...C.clockAction(L, { idx: 0, holdIdx: 1 }, 'start', t0), holdIdx: 1 };
+  let at = C.clockAt(L, c, t0 + 28 * 60000); assert.ok(!at.hold && at.running && at.idx === 1);
+  at = C.clockAt(L, c, t0 + 29 * 60000 + 5000); assert.ok(at.hold && !at.running); assert.equal(at.idx, 1); assert.equal(at.remaining, 60000);
+  assert.ok(C.clockAt(L, c, t0 + 999 * 60000).hold, 'stays paused');
+  assert.ok(C.regOpen(L, { lateRegIdx: 1 }, at), 'registration still open during the hold');
+  c = C.clockAction(L, c, 'start', t0 + 40 * 60000); assert.equal(c.holdOk, 1);
+  at = C.clockAt(L, c, t0 + 40 * 60000 + 30000); assert.ok(at.running && !at.hold); assert.equal(at.remaining, 30000);
+  at = C.clockAt(L, c, t0 + 41 * 60000 + 1000); assert.equal(at.idx, 2); assert.equal(C.regOpen(L, { lateRegIdx: 1 }, at), false);
+  // no hold when late registration is off, or jumping past it
+  assert.ok(!C.clockAt(L, C.clockAction(L, { idx: 0, holdIdx: -1 }, 'start', t0), t0 + 29.5 * 60000).hold);
+  assert.ok(!C.clockAt(L, C.clockAction(L, { idx: 0, holdIdx: 1 }, 'goto', t0, 2), t0).hold);
+  assert.equal(C.floorAlerts({ cfg: { ...C.defaultConfig(), levels: L, lateRegIdx: 1 }, status: 'running', remaining: 9, paid: 1, advice: [], events: [] }, C.clockAt(L, { ...C.clockAction(L, { idx: 0 }, 'start', t0), holdIdx: 1 }, t0 + 29.5 * 60000)).filter((a) => a.kind === 'hold').length, 1); }
+console.log('hold ok');

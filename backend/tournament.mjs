@@ -52,7 +52,10 @@ async function load(env, id) {
   if (!t) throw err('Tournament not found.', 404);
   const entries = await all(env.DB.prepare('SELECT * FROM tourney_entries WHERE tourney_id=? ORDER BY id').bind(id));
   const tx = await all(env.DB.prepare('SELECT * FROM tourney_tx WHERE tourney_id=? ORDER BY id').bind(id));
-  return { t, cfg: C.cleanConfig(JSON.parse(t.config)), clock: JSON.parse(t.clock || '{}'), entries, tx };
+  const cfg = C.cleanConfig(JSON.parse(t.config)), clock = JSON.parse(t.clock || '{}');
+  // The clock pauses by itself in the last minute of late registration (see C.holdPending).
+  clock.holdIdx = !cfg.regClosed && Number.isInteger(cfg.lateRegIdx) && cfg.lateRegIdx >= 0 ? cfg.lateRegIdx : -1;
+  return { t, cfg, clock, entries, tx };
 }
 
 export function summarize(s, nowMs) {
@@ -1017,8 +1020,10 @@ async function route(req, env, path, now, reply, user, role) {
           short = ` with ${n} players (minimum ${s.cfg.minPlayers}) · approved by ${by}`;
         }
       }
+      const held = C.clockAt(s.cfg.levels, s.clock, now * 1000).hold;
       let c; try { c = C.clockAction(s.cfg.levels, s.clock, String(b.action || ''), now * 1000, b.arg); } catch (x) { throw err(x.message); }
       const stmts = [env.DB.prepare('UPDATE tourneys SET clock=? WHERE id=?').bind(JSON.stringify(c), id)];
+      if (held && b.action === 'start') stmts.push(event(env, id, now, user, 'clock', `Last minute of late registration: Re-Entries / Add-ons confirmed done · clock running`));
       if (starting && s.t.status === 'setup') stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
       if (b.action === 'countdown') stmts.push(event(env, id, now, user, 'clock', `Countdown ${C.mmss(c.preUntil - now * 1000)} · Level 1 starts at ${C.manilaHM(c.preUntil)}` + short));
       else if (b.action === 'start' && s.t.status === 'setup') stmts.push(event(env, id, now, user, 'clock', 'Clock started' + short));

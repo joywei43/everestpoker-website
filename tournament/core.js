@@ -132,6 +132,13 @@ export function clockAt(levels, clock, now) {
   if (!running && Number(c.preLeft) > 0) return { idx: 0, remaining: Number(c.preLeft), running: false, started: true, ended: false, pre: true };
   if (running && Number.isFinite(c.endsAt)) {
     remaining = c.endsAt - now;
+    // Auto-pause one minute before late registration closes, until someone confirms every Re-Entry / Add-on is done.
+    const H = holdPending(c);
+    if (H >= idx && H < L.length) {
+      let toEnd = remaining;
+      for (let i = idx + 1; i <= H; i++) toEnd += itemMs(L[i]);
+      if (toEnd <= HOLD_MS) return { idx: H, remaining: Math.min(HOLD_MS, itemMs(L[H])), running: false, started: true, ended: false, hold: true };
+    }
     while (remaining <= 0 && idx < L.length - 1) { idx++; remaining += itemMs(L[idx]); }
     if (remaining <= 0) { remaining = 0; running = false; ended = true; }
   } else {
@@ -141,17 +148,26 @@ export function clockAt(levels, clock, now) {
   return { idx, remaining, running, started: !!c.startedAt, ended };
 }
 
+// Late-registration hold: the clock stops by itself HOLD_MS before the end of item holdIdx (the late-registration item),
+// and the director confirms that every Re-Entry / Add-on is done before it runs on. The backend puts holdIdx on the
+// clock when it loads it; holdOk = the item already confirmed.
+export const HOLD_MS = 60000;
+export const holdPending = (c) => (c && Number.isInteger(c.holdIdx) && c.holdIdx >= 0 && c.holdOk !== c.holdIdx ? c.holdIdx : -1);
 // Director buttons. Returns the new stored clock.
 export function clockAction(levels, clock, action, now, arg) {
   const L = Array.isArray(levels) ? levels : [];
   const at = clockAt(L, clock, now), last = Math.max(0, L.length - 1);
+  const c0 = clock || {}, H = holdPending(c0);
+  const hk = { holdIdx: Number.isInteger(c0.holdIdx) ? c0.holdIdx : -1, holdOk: Number.isInteger(c0.holdOk) ? c0.holdOk : null };
   const keep = (idx, remaining, running) => ({
     idx, running, startedAt: (clock && clock.startedAt) || (running ? now || 1 : null),
     remaining: running ? null : remaining, endsAt: running ? now + remaining : null,
+    // Running on inside the last minute (Resume after the hold, or the director set the time there): confirmed.
+    ...hk, ...(running && H >= 0 && idx === H && remaining <= HOLD_MS ? { holdOk: H } : {}),
   });
   const dur = (i) => (L[i] ? itemMs(L[i]) : 0);
   // Countdown before Level 1 (e.g. 5 minutes): only before the clock has started.
-  const pre = (left, running) => ({ idx: 0, running, startedAt: (clock && clock.startedAt) || now || 1, remaining: running ? null : dur(0), endsAt: running ? now + left + dur(0) : null, preUntil: running ? now + left : null, preLeft: running ? null : left });
+  const pre = (left, running) => ({ ...hk, idx: 0, running, startedAt: (clock && clock.startedAt) || now || 1, remaining: running ? null : dur(0), endsAt: running ? now + left + dur(0) : null, preUntil: running ? now + left : null, preLeft: running ? null : left });
   if (action === 'countdown') {
     if (at.started && !at.pre) throw new Error('The clock has already started.');
     const m = Math.round(Number(arg) * 60) * 1000;
@@ -181,7 +197,7 @@ export function clockAction(levels, clock, action, now, arg) {
       while (rem <= 0 && i < last) { i++; rem += dur(i); }
       return keep(i, Math.max(rem, 1000), false);
     }
-    case 'restart': return { idx: 0, running: false, startedAt: null, remaining: dur(0), endsAt: null };
+    case 'restart': return { idx: 0, running: false, startedAt: null, remaining: dur(0), endsAt: null, holdIdx: hk.holdIdx, holdOk: null };
     default: throw new Error('Unknown clock action');
   }
 }
@@ -614,6 +630,7 @@ export function floorAlerts(d, at) {
   if (at.started && it && it.type === 'break' && it.chipRace) out.push({ id: `cr:${at.idx}`, kind: 'chiprace', level: 'act', title: `Chip race now: ${it.chipRace}`, text: `Colour up / race off the ${it.chipRace} chips at every table during this break.` });
   else if (at.started && nx && nx.chipRace && at.remaining <= 5 * 60000) out.push({ id: `crs:${at.idx + 1}`, kind: 'chiprace', level: 'info', title: `Chip race at the next break: ${nx.chipRace}`, text: `Prepare the higher chips for the ${nx.chipRace} race.` });
   if (at.started && d.cfg.addon.enabled && at.idx === addonBreak(d.cfg)) out.push({ id: `addon:${at.idx}`, kind: 'addon', level: 'info', title: 'Add-on break', text: 'Add-on is open only during this break. Players who want it go to the Cage with their member card.' });
+  if (at.hold) out.push({ id: `hold:${at.idx}:${d.day || ''}`, kind: 'hold', level: 'act', title: 'Clock paused · last minute of late registration', text: 'Are all Re-Entries / Add-ons done? When everything is entered, press Resume. Registration closes when this minute runs out.' });
   if (regOpen(L, d.cfg, at) && at.started) {
     const left = lateRegLeft(L, d.cfg, at);
     if (left != null && left <= 5 * 60000) out.push({ id: `reg:${d.cfg.lateRegIdx}`, kind: 'reg', level: 'info', title: 'Late registration closes soon', text: `Registration closes in ${mmss(left)}. Announce the last call.` });
