@@ -639,4 +639,26 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.equal(t.started, false); assert.equal(t.seated, 0); assert.equal(t.totalSeats, 12); assert.equal(t.buyin, 1000); assert.equal(t.stack, 20000); assert.equal(t.guarantee, 10000);
   assert.equal(t.lateRegLabel, 'Break 1'); assert.equal(t.levelNo, 1); assert.ok(t.startAt > 0 && t.regEndsAt > t.startAt);
 }
+// Re-Entry discount set on the tournament (e.g. Christmas red + green 50%): cage staff press it, no supervisor;
+// only the discounted amount goes into the prize pool, full chips, counts as an entry, no house cost.
+{ const xc = { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 20000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 1000, fee: 0, stack: 20000, promoPct: 50, promoLabel: 'Christmas red + green' },
+    tables: [{ name: 'T1', seats: 9, open: true }] };
+  const xid = (await call('/tournament/create', 'POST', { name: 'Christmas test', day: C.manilaDay(Date.now()), config: xc }, maria)).body.id;
+  const xr = (b) => call(`/tournament/${xid}/register`, 'POST', { method: 'cash', ...b }, maria);
+  for (const no of ['1', '2', '4', '5']) assert.equal((await xr({ action: 'buyin', member_no: no })).status, 200);
+  assert.match((await xr({ action: 'buyin', member_no: '3', promo: 'dress' })).body.error, /discount/, 'buy-in gets no discount');
+  let xv = (await call(`/tournament/${xid}`, 'GET', null, maria)).body;
+  assert.equal(xv.config.rebuy.promoPct, 50); assert.equal(xv.config.rebuy.promoLabel, 'Christmas red + green');
+  await call(`/tournament/${xid}/bust`, 'POST', { entry_ids: [xv.entries.find((e) => e.member_no === 'EV-000001').id] }, maria);
+  await call(`/tournament/${xid}/bust`, 'POST', { entry_ids: [xv.entries.find((e) => e.member_no === 'EV-000002').id] }, maria);
+  const before = cageEntries().length;
+  let y = await xr({ action: 'rebuy', member_no: '1', promo: 'dress' }); assert.equal(y.status, 200, JSON.stringify(y.body));
+  assert.equal(y.body.amount, 500);
+  const y2 = await xr({ action: 'rebuy', member_no: '2' }); assert.equal(y2.body.amount, 1000, 'not dressed: full price ' + JSON.stringify(y2.body));
+  xv = (await call(`/tournament/${xid}`, 'GET', null, maria)).body;
+  assert.equal(xv.summary.entries, 6, '4 buy-ins + 2 re-entries'); assert.equal(xv.summary.contributions, 4000 + 500 + 1000);
+  const dx = xv.tx.find((x) => x.promo === 'dress');
+  assert.equal(dx.contrib, 500); assert.equal(dx.fee, 0); assert.equal(dx.discount, 0, 'not a house cost'); assert.equal(dx.list_price, 1000); assert.equal(dx.chips, 20000); assert.match(dx.note, /Christmas red \+ green −50%/);
+  const ce1 = cageEntries()[before]; assert.deepEqual(ce1.legs, [{ a: 'tour', m: 'cash', v: 500 }]); assert.equal(ce1.pl, null, 'no P&L line');
+}
 console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history, paper sheet');
