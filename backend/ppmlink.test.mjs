@@ -139,4 +139,32 @@ assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tabl
   assert.equal(r.body.result.action, 'hold_settled');
   assert.ok(!(await call('/ppm/waiting', 'GET', null, mary)).body.waiting.some((x) => x.member_no === D));
 }
-console.log('PASS ppm link: add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');
+// Reset Table with a player still seated (the 12/11 case): the seat vanishes without a Leave row.
+// The server saves his game anyway, and the cage cash-out later lands on it.
+{
+  const E = await mk('Kyle');
+  let cur = (await call('/ppm', 'GET', null, mary)).body;
+  const tb = structuredClone(cur.tables); const sid = tb[1].seats.findIndex((x) => x.status === 'idle');
+  tb[1].isRunning = true;
+  tb[1].seats[sid] = seat(sid + 1, { memberId: E, status: 'rest', activeSeconds: 1800, restSeconds: 60, lastRestStart: Date.now() - 60e3, sessionStart: '2026-12-11 19:02:52', buyInAmount: 5000 });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: tb }, mary)).status, 200);
+  // A name corrected on the same seat (same start) is not a lost seat.
+  cur = (await call('/ppm', 'GET', null, mary)).body; const fix = structuredClone(cur.tables); fix[1].seats[sid].memberId = E.toLowerCase();
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: fix }, mary)).status, 200);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM play_sessions WHERE lower(member_ref)=lower(?)").get(E).n, 0, 'rename: nothing saved');
+  cur = (await call('/ppm', 'GET', null, mary)).body; const wiped = structuredClone(cur.tables);
+  wiped[1] = { ...wiped[1], isRunning: false, seats: wiped[1].seats.map((x) => seat(x.id)), sessions: [] };
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: wiped }, mary)).status, 200);
+  const ps = sql.prepare("SELECT * FROM play_sessions WHERE lower(member_ref)=lower(?)").all(E);
+  assert.equal(ps.length, 1, 'game saved although the seat was wiped'); assert.equal(ps[0].buy_in, 5000); assert.equal(ps[0].table_name, 'T2'); assert.ok(ps[0].member_id, 'linked to the member');
+  assert.ok(ps[0].active_seconds >= 1800 && ps[0].rest_seconds >= 120, 'play and break time kept');
+  assert.ok(sql.prepare("SELECT 1 FROM audit_log WHERE action='ppm.autosave'").get(), 'logged');
+  r = await call('/ppm/cage-event', 'POST', { key: 'kyle-co', kind: 'cashout', member_no: E, amount: 5700 }, mary);
+  assert.equal(r.body.result.action, 'session_updated', 'the cage cash-out lands on the saved game');
+  assert.equal(sql.prepare('SELECT cash_out FROM session_results WHERE session_id=?').get(ps[0].id).cash_out, 5700);
+  // Saving the same state again adds nothing.
+  cur = (await call('/ppm', 'GET', null, mary)).body;
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM play_sessions WHERE lower(member_ref)=lower(?)").get(E).n, 1);
+}
+console.log('PASS ppm link: reset with a player seated still saves his game (cage cash-out lands on it), add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');

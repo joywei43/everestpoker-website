@@ -28,6 +28,28 @@ function sessionRow(t, s, nowMs, cashOut) {
     transferNote: s.transferNote, cashOutAmount: cashOut, busted: cashOut === 0, closedBy: 'cage' };
 }
 
+// Safety net for a PPM save: a player who was sitting before (any table, any seat) and is gone afterwards
+// without a Leave row (Reset Table, a seat cleared by hand, an old screen overwriting the room) still gets
+// a game session, ending now. A later cage cash-out then lands on it (lastSession below).
+// Returns tables shaped for ingestPpm, plus who was saved (for the audit log).
+export function vanishedSessions(prev, next, nowMs) {
+  const keyOf = (ref, start) => `${String(ref || '').trim().toLowerCase()}|${start || ''}`;
+  const still = new Set(), rows = new Set(), sameSeat = new Set();
+  for (const t of next || []) {
+    for (const s of t.seats || []) if (s.status !== 'idle' && s.memberId) { still.add(keyOf(s.memberId, s.sessionStart)); sameSeat.add(`${t.id}|${s.id}|${s.sessionStart}`); } // same seat and start = the name was only corrected
+    for (const r of t.sessions || []) if (r && r.memberId) rows.add(keyOf(r.memberId, r.startTime));
+  }
+  const tables = [], saved = [];
+  for (const t of prev || []) {
+    const lost = (t.seats || []).filter((s) => s.status !== 'idle' && String(s.memberId || '').trim() && s.sessionStart
+      && !still.has(keyOf(s.memberId, s.sessionStart)) && !rows.has(keyOf(s.memberId, s.sessionStart)) && !sameSeat.has(`${t.id}|${s.id}|${s.sessionStart}`));
+    if (!lost.length) continue;
+    tables.push({ id: t.id, name: t.name, gameType: t.gameType, blinds: t.blinds, seats: [], sessions: lost.map((s) => sessionRow(t, s, nowMs, null)) });
+    for (const s of lost) saved.push({ table: t.name || 'T' + t.id, seat: s.id, ref: s.memberId, buy_in: Number(s.buyInAmount) || 0, start: s.sessionStart });
+  }
+  return { tables, saved };
+}
+
 // Change the PPM state on the server, with the same version check and public-room update as a PPM save.
 async function changePpm(env, now, user, mutate) {
   for (let attempt = 0; attempt < 8; attempt++) {

@@ -1,7 +1,7 @@
 // Operation Report: one row per business day over a date range, with totals.
 // Revenue and the Bad Beat Jackpot are entered by managers per day; everything else comes from PPM.
 import { str, localDate, dayStart, liveSeats, displayName } from './members.mjs';
-import { businessDay, dayOpenFromRuns, runsAround } from './operation.mjs';
+import { businessDay, dayOpenFromRuns, runsAround, cageMoney } from './operation.mjs';
 
 const HOUR = 3600, DAY = 86400, TZ = 8 * HOUR, MAX_DAYS = 120;
 const all = async (stmt) => (await stmt.all()).results || [];
@@ -204,6 +204,12 @@ export async function handleReport(req, env, path, now, reply, user, role) {
     const lv = level(row, levelOf(x.blinds, x.game_type)); lv.play_seconds += x.active_seconds; lv.sessions++;
   }
   for (const d of days) if (seen[d.day]) { rows[d.day].visitors = seen[d.day].all.size; rows[d.day].members = seen[d.day].members.size; }
+  // Buy-in and cash-out: the cage's numbers wherever the cage has that day (same as the cage close report); PPM before that.
+  const cage = await cageMoney(env, from, to);
+  for (const d of days) {
+    const c = cage[d.day], r = rows[d.day]; if (!c) continue;
+    Object.assign(r, { ppm_buy_in: r.buy_in, ppm_cash_out: r.cash_out, buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, money_source: 'cage' });
+  }
   // New = members whose first game ever falls on that business day (not when the record was created).
   const firstGame = new Map();
   for (const { member_id, first } of await all(env.DB.prepare('SELECT member_id, MIN(start_at) first FROM play_sessions WHERE member_id IS NOT NULL GROUP BY member_id HAVING MIN(start_at)<?').bind(end))) firstGame.set(member_id, first);

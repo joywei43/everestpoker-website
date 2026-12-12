@@ -827,7 +827,8 @@ function visitorsHtml(d) {
   const sum = (k) => rows.reduce((a, p) => a + (p[k] || 0), 0);
   const anyWl = rows.some((p) => p.win_loss != null), wl = rows.reduce((a, p) => a + (p.win_loss || 0), 0);
   const liveSegs = rows.flatMap((p) => p.segments.filter((g) => g.live)), live = liveSegs.length, liveBuy = liveSegs.reduce((a, g) => a + (g.buy_in || 0), 0);
-  return `    <section class="card" id="visCard"><div class="row between" style="margin-bottom:10px"><h2>${d.is_today ? "Today's visitors" : 'Visitors'} <span class="small muted" style="font-weight:400">· ${rows.length} players${vt ? ' at ' + esc(vt) : ''}</span></h2><span class="small muted">Playing hours and buy-in include players still at a table · cash-out is entered at Leave</span></div>
+  return `    <section class="card" id="visCard"><div class="row between" style="margin-bottom:10px"><h2>${d.is_today ? "Today's visitors" : 'Visitors'} <span class="small muted" style="font-weight:400">· ${rows.length} players${vt ? ' at ' + esc(vt) : ''}</span></h2><span class="small muted">${d.money.source === 'cage' ? 'Buy-in, cash-out and W/L from the cage (same as the cage close report) · hours and tables from PPM' : 'Playing hours and buy-in include players still at a table · cash-out is entered at Leave'}</span></div>
+      ${noPpmHtml(d)}
       ${tablesSeen.length > 1 ? `<div class="row" style="gap:8px;margin:-2px 0 12px;flex-wrap:wrap"><span class="small muted">Table</span><div class="seg" role="group" aria-label="Filter by table"><button type="button" data-vt="" aria-pressed="${!vt}">All</button>${tablesSeen.map((x) => `<button type="button" data-vt="${esc(x)}" aria-pressed="${vt === x}">${esc(x)}</button>`).join('')}</div>
         ${vt ? `<span class="small">Buy-in <b>${peso(sum('buy_in'))}</b> · Cash-out <b>${peso(sum('cash_out'))}</b> · Players W/L <b style="color:${wl >= 0 ? 'var(--green)' : 'var(--red)'}">${anyWl ? signedPeso(wl) : '—'}</b>${live ? ` · <span class="muted">${live} still playing (${peso(liveBuy)} buy-in, no cash-out yet)</span>` : ''}</span>` : ''}</div>` : ''}
       <div class="tbl"><table><thead><tr><th style="width:52px"><span class="sr">Photo</span></th><th>Member ID</th><th>Name</th><th>Sessions</th><th class="num">Playing hours</th><th class="num">Buy-in</th><th class="num">Cash-out</th><th class="num">W/L</th><th>Tables</th><th>Now</th></tr></thead><tbody>
@@ -838,9 +839,16 @@ function visitorsHtml(d) {
         <td class="num">${p.with_cash_out ? peso(p.cash_out) + (p.busted ? ' <span class="chip red">Busted</span>' : '') : '—'}${p.missing_cash_out ? `<div class="small" style="color:var(--amber)">${p.missing_cash_out} missing</div>` : ''}</td>
         <td class="num" style="font-weight:600;color:${p.win_loss == null ? 'inherit' : p.win_loss >= 0 ? 'var(--green)' : 'var(--red)'}">${p.win_loss == null ? '—' : signedPeso(p.win_loss)}</td>
         <td>${p.tables.map(esc).join(' ')}</td>
-        <td>${p.playing_now ? `<span class="chip ${p.playing_now.status === 'rest' ? 'amber' : 'green'}">${esc(p.playing_now.table)} #${p.playing_now.seat}${p.playing_now.status === 'rest' ? ' · break' : ''}</span>` : `<span class="small muted">Left ${p.last_at ? time(p.last_at) : ''}</span>`}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No visitors yet.</td></tr>'}
+        <td>${p.no_ppm ? '<span class="chip red" style="white-space:nowrap" title="Bought in at the cage but never seated in PPM">No PPM seat</span>' : p.playing_now ? `<span class="chip ${p.playing_now.status === 'rest' ? 'amber' : 'green'}">${esc(p.playing_now.table)} #${p.playing_now.seat}${p.playing_now.status === 'rest' ? ' · break' : ''}</span>` : `<span class="small muted">Left ${p.last_at ? time(p.last_at) : ''}</span>`}${p.no_cage ? '<div><span class="chip amber" title="PPM has a buy-in but the cage has no buy-in for this name today">No cage entry</span></div>' : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No visitors yet.</td></tr>'}
       </tbody>${rows.length ? `<tfoot><tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total · ${rows.length} players</td><td>${sum('sessions')}</td><td class="num">${playTime(sum('play_seconds'), sum('rest_seconds'))}</td><td class="num">${peso(sum('buy_in'))}</td><td class="num">${peso(sum('cash_out'))}</td><td class="num" style="color:${wl >= 0 ? 'var(--green)' : 'var(--red)'}">${anyWl ? signedPeso(wl) : '—'}</td><td></td><td></td></tr></tfoot>` : ''}</table></div>
-      <p class="small muted" style="margin:8px 0 0">W/L counts only sessions that have a cash-out. Click a member to open their profile.</p></section>`;
+      <p class="small muted" style="margin:8px 0 0">${d.money.source === 'cage' ? 'W/L shows once the player has left (cage cash-out − cage buy-in, credit included). With a table selected, the numbers are the PPM seat numbers for that table.' : 'W/L counts only sessions that have a cash-out.'} Click a member to open their profile.</p></section>`;
+}
+// Players with cage buy-ins or cash-outs today but no PPM seat: their hours and table are missing.
+function noPpmHtml(d) {
+  const list = (d.visitor_list || []).filter((p) => p.no_ppm);
+  if (!list.length) return '';
+  return `<div class="msg" style="border-color:var(--red);background:color-mix(in srgb,var(--red) 8%,transparent);margin:0 0 12px"><b style="color:var(--red)">${list.length} player${list.length > 1 ? 's' : ''} bought in at the cage but ${list.length > 1 ? 'were' : 'was'} never seated in PPM</b> — playing hours and table are missing. Ask the floor to seat them in PPM.
+    <div class="small" style="margin-top:4px">${list.map((p) => `${esc(p.nickname || p.name)}${p.member_no ? ' #' + esc(p.member_no) : ''} · buy-in ${peso(p.buy_in)}${p.cash_out ? ' · cash-out ' + peso(p.cash_out) : ''}`).join('<br>')}</div></div>`;
 }
 async function viewOperation(view) {
   clearTimeout(operationTimer);
@@ -871,8 +879,10 @@ async function viewOperation(view) {
     <div class="grid">
       ${big('Operating Hour / Table Hours', `${hm(o.seconds)} <span class="muted" style="font-weight:400">/</span> ${hm(o.table_seconds)}`, o.since ? `First Table Time ${time(o.since)}${o.until ? ' · last closed ' + time(o.until) : ' · still open'}` : 'No table has run yet')}
       ${big('Visitors', String(v.total), `${v.members} members · ${v.unmatched} not matched${v.at_table_now ? ' · ' + v.at_table_now + ' at a table now' : ''}${v.new_members ? ' · ' + v.new_members + ' first visit' : ''}`)}
-      ${big('Total buy-in', peso(mo.buy_in_total), d.is_today ? `${peso(mo.buy_in_finished)} finished + ${peso(mo.buy_in_live)} at tables now` : `${pl.sessions} sessions`)}
-      ${big('Total cash-out', peso(mo.cash_out), `${mo.sessions_with_cash_out} sessions${mo.busted ? ' · ' + mo.busted + ' busted' : ''}${mo.missing_cash_out ? ` · <span style="color:var(--amber);font-weight:600">${mo.missing_cash_out} missing (${peso(mo.buy_in_without_cash_out)} buy-in)</span>` : ''}`)}
+      ${mo.source === 'cage' ? big('Total buy-in', peso(mo.buy_in_total), `${peso(mo.buy_cash)} cash${mo.buy_credit ? ' + ' + peso(mo.buy_credit) + ' credit' : ''} · from the cage${mo.playing ? `<br>${peso(mo.buy_in_live)} with ${mo.playing} still at a table` : ''}`)
+        : big('Total buy-in', peso(mo.buy_in_total), d.is_today ? `${peso(mo.buy_in_finished)} finished + ${peso(mo.buy_in_live)} at tables now` : `${pl.sessions} sessions`)}
+      ${mo.source === 'cage' ? big('Total cash-out', peso(mo.cash_out), `${peso(mo.out_cash)} cash${mo.out_account ? ' + ' + peso(mo.out_account) + ' back to account' : ''} · from the cage${mo.busted ? ' · ' + mo.busted + ' busted' : ''}`)
+        : big('Total cash-out', peso(mo.cash_out), `${mo.sessions_with_cash_out} sessions${mo.busted ? ' · ' + mo.busted + ' busted' : ''}${mo.missing_cash_out ? ` · <span style="color:var(--amber);font-weight:600">${mo.missing_cash_out} missing (${peso(mo.buy_in_without_cash_out)} buy-in)</span>` : ''}`)}
       ${big('Playing hours', `<span class="mono">${hhmm(pl.finished_seconds + pl.live_seconds)}</span>`, `<span class="mono">${restLine(pl.finished_seconds + pl.live_seconds, pl.rest_seconds + (pl.live_rest_seconds || 0))}</span><br>${hhmm(pl.finished_seconds)} finished${pl.live_seconds ? ' + ' + hhmm(pl.live_seconds) + ' at a table now' : ''}`)}
     </div>
     ${visitorsHtml(d)}

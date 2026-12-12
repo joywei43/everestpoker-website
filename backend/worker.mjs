@@ -6,7 +6,7 @@ import { handleReport } from './report.mjs';
 import { handleInsurance } from './insurance.mjs';
 import { handleCage } from './cage.mjs';
 import { handleStaffing } from './staffing.mjs';
-import { handlePpmLink, isPpmLinkPath } from './ppmlink.mjs';
+import { handlePpmLink, isPpmLinkPath, vanishedSessions } from './ppmlink.mjs';
 import { auditStmt, ppmChanges, handleAudit } from './audit.mjs';
 import { handleTournament, handleTournamentPublic, handleTournamentNotify, isTournamentPath } from './tournament.mjs';
 import { handlePromo, isPromoPath } from './promo.mjs';
@@ -125,6 +125,8 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
    ]);
    if(!results[0].meta.changes)return reply({error:'Another staff member updated the room. Reload and retry.'},409);
    // Copy finished seat sessions into member play time. Never blocks the PPM save; missed rows are picked up on the next save.
+   // Seats that disappeared without a Leave row (Reset with players still seated, etc.): save their game anyway.
+   try{const lost=vanishedSessions(JSON.parse(row.data),ts,Date.now());if(lost.saved.length){await ingestPpm(env,lost.tables,now);await env.DB.batch(lost.saved.map(x=>auditStmt(env,now,user||'staff','ppm.autosave',`${x.ref} left ${x.table} #${x.seat} without Leave (seat cleared) · game saved automatically · buy-in ${x.buy_in.toLocaleString('en-US')} · cash-out comes from the cage`)));}}catch(e){try{await auditStmt(env,now,user||'staff','ppm.sync_error','Could not save a cleared seat: '+String(e&&e.message||e).slice(0,200)).run();}catch(e2){}}
    let sync={inserted:0};try{sync=await ingestPpm(env,ts,now);}catch(e){sync={error:String(e&&e.message||e).slice(0,200)};try{await auditStmt(env,now,user||'staff','ppm.sync_error','Could not copy finished PPM sessions: '+sync.error).run();}catch(e2){}}
    try{await recordTableRuns(env,ts,now);}catch(e){}
    try{const ch=ppmChanges(JSON.parse(row.data),ts);if(ch.length)await env.DB.batch(ch.slice(0,60).map(c=>auditStmt(env,now,user||'staff',c.action,c.detail)));}catch(e){}
