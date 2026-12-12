@@ -616,7 +616,7 @@ function payoutsView() {
       <div class="row" style="justify-content:space-between"><span class="sub">Fees (house income)</span><span class="num">${C.peso(s.fees)}</span></div>
       <div class="row" style="justify-content:space-between"><span class="sub">Paid out so far</span><span class="num">${C.peso(s.paidOut)}</span></div></div>
     <h2>ITM template</h2><div class="card">
-      <div class="sub">Paid places = (buy-ins + ${esc(plural(cfg.rebuy.label.toLowerCase()))}) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
+      <div class="sub">Paid places = (buy-ins + re-entries) × %. Add-ons do not count. Each place is rounded down to ${C.peso(cfg.prize.unit)}; the rest goes to 1st.</div>
       <div class="row" style="margin-top:8px">${C.ITM_TEMPLATES.map((t) => `<button data-act="itm" data-k="${t.id}" class="${cfg.itm.template === t.id ? 'pri' : ''}" ${readOnly() ? 'disabled' : ''}>${esc(t.name)}</button>`).join('')}</div>
       ${cfg.itm.template === 'custom' ? `<div class="row" style="margin-top:8px"><span class="sub">Places</span><input id="itmplaces" type="number" value="${cfg.itm.places || 1}" style="width:90px"><button data-act="itm-places">Save</button></div>` : ''}
       <table style="margin-top:10px"><tr><th>Entries</th>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<th class="r">${n}</th>`).join('')}</tr><tr><td class="sub">Paid</td>${[20, 40, 60, 80, 100, 150, 200].map((n) => `<td class="r">${C.paidPlaces(n, cfg.itm)}</td>`).join('')}</tr></table></div>
@@ -682,7 +682,7 @@ function settingsView() {
     <label>Ticket prizes (taken off the prize pool before the cash split)</label>
     ${c.prize.tickets.map((t, i) => `<div class="row" style="margin-bottom:6px"><span class="sub">Places</span><input type="number" data-d="config.prize.tickets.${i}.from" value="${t.from}" style="width:64px"><span class="sub">to</span><input type="number" data-d="config.prize.tickets.${i}.to" value="${t.to}" style="width:64px"><span class="sub">each ₱</span><input type="number" data-d="config.prize.tickets.${i}.value" value="${t.value}" style="width:100px"><input data-d="config.prize.tickets.${i}.note" value="${esc(t.note)}" placeholder="e.g. Main Event ticket" style="flex:1;min-width:120px"><button class="link" data-act="tk-del" data-i="${i}">✕</button></div>`).join('')}
     <button data-act="tk-add">+ Ticket prize</button>
-    <h2 style="margin-top:18px">Payout chart</h2><div class="sub">Percent of the cash prize pool, the same for every ITM template (the template only decides how many places are paid). Above 10 places the system continues the curve.</div>
+    <h2 style="margin-top:18px">Payout chart</h2><div class="sub">Percent of the cash prize pool, fixed and the same for every ITM template (the template only decides how many places are paid). Paid places = Buy-ins + Re-Entries × % (add-ons do not count). Guaranteed: once the guarantee is passed, no place gets less than its guaranteed amount, and a new place opens only when it can get at least the guaranteed minimum.</div>
     <table style="margin-top:6px">${Object.entries(C.PAYOUT_CHART).map(([n, l]) => `<tr><td class="sub" style="width:80px">${n} paid</td><td class="num">${l.map((v) => v + '%').join(' · ')}</td></tr>`).join('')}</table>
     <div class="sub" style="margin-top:14px">Registration fees: PAGCOR 25% · CDC 5% (fixed, shown in the report).</div>
 `,
