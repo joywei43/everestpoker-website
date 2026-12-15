@@ -365,3 +365,17 @@ UPDATE members SET group_id=(SELECT a.group_id FROM agent_moves a WHERE a.member
 INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797345000,'setup','agents.setup-2026-12',NULL,'Agents: Hee Primary Junket Operator; Patrick, Marco, CHO, Leo agents; Marco/CHO players from 1 Dec 2026'
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
 DROP TABLE IF EXISTS agent_moves;
+
+-- Dec 16, 2026: JOY = Junket Operator; MASARAP moves to SK (SK group active again) from business day 1 Dec 2026, earlier hours stay. Done once.
+UPDATE member_groups SET active=1 WHERE id='sk' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+INSERT OR REPLACE INTO group_labels(group_id,label) SELECT 'joy','Junket Operator' WHERE EXISTS (SELECT 1 FROM member_groups WHERE id='joy') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+UPDATE play_sessions SET group_id='sk' WHERE start_at>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-000011') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+UPDATE rewards SET group_id='sk' WHERE given_at>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-000011') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+DELETE FROM member_group_history WHERE effective_from>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-000011') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+INSERT INTO member_group_history(member_id,group_id,effective_from,changed_by,note,created_at)
+ SELECT id,'sk',1796083200,'setup','Under SK from business day 1 Dec 2026',1797356400 FROM members WHERE member_no='EV-000011' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT 1797356400,'setup','member.group',id,COALESCE(group_id,'none') || ' → sk · from 1 Dec 2026 (earlier hours stay)' FROM members WHERE member_no='EV-000011' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+UPDATE members SET group_id='sk', updated_at=1797356400 WHERE member_no='EV-000011' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797356400,'setup','agents.setup-2026-12-16',NULL,'JOY Junket Operator; MASARAP under SK from 1 Dec 2026'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
