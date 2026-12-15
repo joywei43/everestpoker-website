@@ -87,7 +87,8 @@ export async function cageMoney(env, fromDay, toDay) {
     const d = (days[e.date] ||= { buy_in: 0, cash_out: 0, buy_cash: 0, buy_credit: 0, out_cash: 0, out_account: 0, players: new Map() });
     if (!d.players.has(key)) d.players.set(key, { member_no: member, name: p.name || '', buy_in: 0, cash_out: 0, buys: 0, outs: 0, first_at: null, last_at: null });
     const x = d.players.get(key), acct = e.method === 'account', at = Math.floor(Date.parse(e.createdAt) / 1000);
-    if (e.type === 'buyin') { x.buy_in += e.amount; x.buys++; d.buy_in += e.amount; if (acct) d.buy_credit += e.amount; else d.buy_cash += e.amount; }
+    if (e.type === 'buyin') { x.buy_in += e.amount; x.buys++; d.buy_in += e.amount; // an account buy-in's deposit part is cash; only the rest is credit
+      const cr = acct ? (Number.isFinite(e.credit) ? e.credit : e.amount - (Number(e.fromDeposit) || 0)) : 0; d.buy_credit += cr; d.buy_cash += e.amount - cr; }
     else { x.cash_out += e.amount; x.outs++; d.cash_out += e.amount; if (acct) d.out_account += e.amount; else d.out_cash += e.amount; }
     if (Number.isFinite(at)) { x.first_at = x.first_at == null ? at : Math.min(x.first_at, at); x.last_at = Math.max(x.last_at || 0, at); }
   }
