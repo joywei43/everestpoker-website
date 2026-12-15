@@ -66,7 +66,7 @@ function publicMember(m, groups, dups) {
     passport_last4: m.passport_id ? m.passport_id.slice(-4) : '',
     email: m.email, phone: m.phone, whatsapp: m.whatsapp, telegram: m.telegram, line: m.line,
     referral_id: m.referral_id, language: m.language, status: m.status, staff_notes: m.staff_notes,
-    group_id: m.group_id, group_name: g ? g.name : null, group_owner: g ? g.owner : null,
+    group_id: m.group_id, group_name: g ? g.name : null, group_owner: g ? g.owner : null, group_label: g ? g.label || null : null,
     source: m.source, incomplete: isIncomplete(m), created_at: m.created_at, updated_at: m.updated_at, has_photo: !!m.has_photo, nick_label: nickLabel(m, dups)
   };
 }

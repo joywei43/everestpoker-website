@@ -26,7 +26,8 @@ const { body: { token } } = await call('/login', 'POST', { username: 'admin01', 
 
 // Groups are seeded.
 const groups = (await call('/groups', 'GET', null, token)).body.groups;
-assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Dee', 'SK', 'Patrick', 'JOY', 'JIN pogi', 'A.A', 'In-House']);
+assert.deepEqual(groups.map((g) => g.name), ['Hee', 'Dee', 'SK', 'Patrick', 'CHO', 'JOY', 'Marco', 'JIN pogi', 'A.A', 'In-House']);
+assert.equal(groups.find((g) => g.id === 'hee').label, 'Primary Junket Operator'); assert.equal(groups.find((g) => g.id === 'marco').label, 'Agent');
 assert.equal(groups.find((g) => g.id === 'inhouse').owner, 'Marketing');
 
 // Create members.

@@ -336,3 +336,32 @@ CREATE TABLE IF NOT EXISTS tourney_requests (
   decided_at INTEGER
 );
 CREATE INDEX IF NOT EXISTS tourney_requests_t ON tourney_requests(tourney_id, status);
+
+-- Dec 15, 2026: Player groups become Agents. Hee = Primary Junket Operator; Patrick, Marco, CHO and Leo (Pablo group renamed) are Agents,
+-- run jointly by the house / operator (not under Hee). Marco's and CHO's players move to their agent from business day 1 Dec 2026
+-- (sessions and rewards before then stay where they were). Done once; later changes are made in Admin.
+INSERT OR IGNORE INTO member_groups(id,name,kind,owner,sort) SELECT 'marco','Marco','host','Marco',5 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+INSERT OR IGNORE INTO member_groups(id,name,kind,owner,sort) SELECT 'cho','CHO','host','CHO CAP',5 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+UPDATE member_groups SET name='Leo', owner='Leo Pablo' WHERE id='pablo' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+INSERT OR REPLACE INTO group_labels(group_id,label) SELECT id, CASE id WHEN 'hee' THEN 'Primary Junket Operator' ELSE 'Agent' END FROM member_groups
+ WHERE id IN ('hee','patrick','marco','cho','pablo') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+CREATE TABLE IF NOT EXISTS agent_moves(member_no TEXT PRIMARY KEY, group_id TEXT NOT NULL);
+INSERT OR IGNORE INTO agent_moves(member_no,group_id) VALUES
+ ('EV-000167','marco'),('EV-000168','marco'),('EV-000165','marco'),('EV-000205','marco'),('EV-000166','marco'),
+ ('EV-000076','cho'),('EV-000217','cho'),('EV-000222','cho');
+UPDATE play_sessions SET group_id=(SELECT a.group_id FROM agent_moves a JOIN members m ON m.member_no=a.member_no WHERE m.id=play_sessions.member_id)
+ WHERE start_at>=1796083200 AND member_id IN (SELECT m.id FROM members m JOIN agent_moves a ON a.member_no=m.member_no) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+UPDATE rewards SET group_id=(SELECT a.group_id FROM agent_moves a JOIN members m ON m.member_no=a.member_no WHERE m.id=rewards.member_id)
+ WHERE given_at>=1796083200 AND member_id IN (SELECT m.id FROM members m JOIN agent_moves a ON a.member_no=m.member_no) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+DELETE FROM member_group_history WHERE effective_from>=1796083200 AND member_id IN (SELECT m.id FROM members m JOIN agent_moves a ON a.member_no=m.member_no) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+INSERT INTO member_group_history(member_id,group_id,effective_from,changed_by,note,created_at)
+ SELECT m.id, a.group_id, 1796083200, 'setup', 'Agent from business day 1 Dec 2026', 1797345000 FROM members m JOIN agent_moves a ON a.member_no=m.member_no
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT 1797345000, 'setup', 'member.group', m.id, COALESCE(m.group_id,'none') || ' → ' || a.group_id || ' · from 1 Dec 2026 (earlier hours stay)' FROM members m JOIN agent_moves a ON a.member_no=m.member_no
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+UPDATE members SET group_id=(SELECT a.group_id FROM agent_moves a WHERE a.member_no=members.member_no), updated_at=1797345000
+ WHERE member_no IN (SELECT member_no FROM agent_moves) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797345000,'setup','agents.setup-2026-12',NULL,'Agents: Hee Primary Junket Operator; Patrick, Marco, CHO, Leo agents; Marco/CHO players from 1 Dec 2026'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12');
+DROP TABLE IF EXISTS agent_moves;
