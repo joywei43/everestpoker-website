@@ -89,7 +89,7 @@ export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm
 
 // Cage business day turns at noon (Manila).
 const cageDay = (ms) => ppmLocal(ms - 12 * 3600e3).slice(0, 10);
-// The cage player for a member number, and whether Joy allows him to hold chips.
+// The cage player for a member number (any player may hold chips since 15 Dec 2026).
 async function cagePlayerOf(env, memberNo) {
   const rows = (await env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND deleted=0").all()).results || [];
   const want = normNo(memberNo).toLowerCase();
@@ -239,8 +239,13 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
     const mid = (await matchRefs(env, [s.memberId]))(s.memberId);
     const m = mid ? await env.DB.prepare('SELECT * FROM members WHERE id=?').bind(mid).first() : null;
     if (!m) return reply({ error: `${s.memberId} is not a member. Type the member number in the seat first.` }, 409);
-    const cp = await cagePlayerOf(env, m.member_no);
-    if (!cp || !cp.hold) return reply({ error: `Only players Joy allows can hold chips (${m.nickname || displayName(m)}). 只有 Joy 允許的玩家可以暫存籌碼。` }, 403);
+    let cp = await cagePlayerOf(env, m.member_no);
+    if (!cp) { // not in the cage yet: add him as a cage player, so the hold tray has his name
+      const id = 'm' + m.id, d = { name: m.nickname || displayName(m), no: m.member_no, nationality: m.nationality || '' };
+      await env.DB.batch([env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
+        env.DB.prepare("INSERT OR IGNORE INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('players',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind(id, JSON.stringify(d), nowSec, user || 'ppm')]);
+      cp = { id, name: d.name, hold: false };
+    }
     const result = await holdMember(env, nowSec, user, m, amount, cp, 'hold-' + nowSec + '-' + m.id, true);
     const ppm = await env.DB.prepare('SELECT version,data FROM ppm WHERE id=1').first();
     return reply({ ok: true, result, version: ppm.version, tables: JSON.parse(ppm.data) });

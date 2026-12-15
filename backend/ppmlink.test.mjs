@@ -108,7 +108,7 @@ assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tabl
   cur.tables[0].seats[1] = seat(2, { memberId: D, status: 'seated', lastActiveStart: Date.now() - 600e3, sessionStart: '2026-11-30 20:00:00', buyInAmount: 5000 });
   cur.tables[0].seats[2] = seat(3, { memberId: 'Patrick', status: 'seated', lastActiveStart: Date.now(), sessionStart: '2026-11-30 20:00:00', buyInAmount: 5000 });
   assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);
-  assert.equal((await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 3, amount: 4000 }, mary)).status, 403, 'only allowed players');
+  // Anyone may hold chips now: a member with no cage player yet gets one (named tray).
   assert.equal((await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 2, amount: 0 }, mary)).status, 400);
   r = await call('/ppm/hold', 'POST', { table_id: 1, seat_id: 2, amount: 7000 }, mary);
   assert.equal(r.status, 200); assert.equal(r.body.result.action, 'hold');
@@ -167,4 +167,15 @@ assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tabl
   assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);
   assert.equal(sql.prepare("SELECT COUNT(*) n FROM play_sessions WHERE lower(member_ref)=lower(?)").get(E).n, 1);
 }
-console.log('PASS ppm link: reset with a player seated still saves his game (cage cash-out lands on it), add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');
+// Any member may hold chips (not only Hee / Patrick); one the cage doesn't know yet is added as a cage player.
+{
+  const K = await mk('Kim');
+  let cur = (await call('/ppm', 'GET', null, mary)).body; const tb = structuredClone(cur.tables); const sid = tb[0].seats.findIndex((x) => x.status === 'idle');
+  tb[0].seats[sid] = seat(sid + 1, { memberId: K, status: 'seated', lastActiveStart: Date.now() - 600e3, sessionStart: '2026-12-15 20:00:00', buyInAmount: 5000 });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: tb }, mary)).status, 200);
+  const r2 = await call('/ppm/hold', 'POST', { table_id: tb[0].id, seat_id: sid + 1, amount: 3000 }, mary);
+  assert.equal(r2.status, 200, JSON.stringify(r2.body));
+  const cpRow = sql.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND json_extract(data,'$.no')=?").get(K);
+  assert.ok(cpRow, 'cage player created'); assert.ok(sql.prepare("SELECT 1 FROM cage_docs WHERE coll='entries' AND json_extract(data,'$.type')='chip_hold' AND json_extract(data,'$.player')=?").get(cpRow.id), 'hold recorded in the cage');
+}
+console.log('PASS ppm link: anyone can hold chips, reset with a player seated still saves his game (cage cash-out lands on it), add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');
