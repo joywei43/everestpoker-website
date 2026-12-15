@@ -379,3 +379,15 @@ INSERT INTO audit_log(at,actor,action,member_id,detail)
 UPDATE members SET group_id='sk', updated_at=1797356400 WHERE member_no='EV-000011' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
 INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797356400,'setup','agents.setup-2026-12-16',NULL,'JOY Junket Operator; MASARAP under SK from 1 Dec 2026'
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-16');
+
+-- Dec 16, 2026: SK himself (EV-222222) moves Hee → SK from business day 1 Dec 2026, earlier hours stay. Done once.
+UPDATE play_sessions SET group_id='sk' WHERE start_at>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-222222') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+UPDATE rewards SET group_id='sk' WHERE given_at>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-222222') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+DELETE FROM member_group_history WHERE effective_from>=1796083200 AND member_id=(SELECT id FROM members WHERE member_no='EV-222222') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+INSERT INTO member_group_history(member_id,group_id,effective_from,changed_by,note,created_at)
+ SELECT id,'sk',1796083200,'setup','SK group from business day 1 Dec 2026',1797357000 FROM members WHERE member_no='EV-222222' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT 1797357000,'setup','member.group',id,COALESCE(group_id,'none') || ' → sk · from 1 Dec 2026 (earlier hours stay)' FROM members WHERE member_no='EV-222222' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+UPDATE members SET group_id='sk', updated_at=1797357000 WHERE member_no='EV-222222' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797357000,'setup','agents.setup-sk-self',NULL,'SK (EV-222222) to SK group from 1 Dec 2026'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
