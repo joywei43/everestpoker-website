@@ -613,7 +613,7 @@ const parseRoles=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).m
 function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&S.role!=='staff',b=balances(),by=b.tipsBy||{};
  const today=bizDay(),wk=tipWeek(today),dflt=today===wk[0]?tipWeek(addDay(today,-1)):wk;/* a tip week runs Monday to Sunday; on Monday (payout day) show the week being paid */
  const from=S.tipFrom||dflt[0],to=S.tipTo||dflt[1];const days=[];{let d=new Date(from+'T00:00:00Z');const e=new Date(to+'T00:00:00Z');while(d<=e&&days.length<62){days.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}}
- const earn={},paid={};for(const e of liveEntries()){const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
+ const earn={},paid={};for(const e of liveEntries()){if(e.type==='tip_pay'&&(weeklyPaid(e)?e.date<=TIP_PAID_SET:e.date<=TIP_PAID_BASE))continue;/* payouts of the tips up to 11 Dec are not this period's */const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
   if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
  const listed=new Set([...ts.pool,...ts.personal].flatMap(([,n])=>n.map(x=>x.toLowerCase())));
  const others=[...new Set([...Object.keys(earn),...Object.keys(by).filter(n=>Math.abs(by[n])>.004)])].filter(n=>!listed.has(n.toLowerCase())).sort();
