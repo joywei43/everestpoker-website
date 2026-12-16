@@ -76,7 +76,7 @@ function renderLogin() {
     } catch (err) { document.getElementById('lm').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   };
 }
-const setupBanner = () => (!D.templates.length || !D.people.length) && isManager() ? `<div class="card note"><h2>Set up the staffing system</h2><p class="sub">${!D.people.length ? 'Add the staff (Staff tab → <b>Import from tip roster</b> brings in everyone from the cage tip list). ' : ''}${!D.templates.length ? 'Create the shifts (Shifts &amp; rules tab → <b>Add the standard shifts</b>: Operation team O, A, E, N and dealer codes DA–DE).' : ''}</p></div>` : '';
+const setupBanner = () => (!D.templates.length || !D.people.length) && isManager() ? `<div class="card note"><h2>Set up the staffing system</h2><p class="sub">${!D.people.length ? 'Add the staff (Staff tab → <b>Import from tip roster</b> brings in everyone from the cage tip list). ' : ''}${!D.templates.length ? 'Create the shifts (Shifts &amp; rules tab → <b>Add the standard shifts</b>: Operation team O, A, E, N and dealer codes D13–D21).' : ''}</p></div>` : '';
 
 // ---------- Hour-by-hour chart ----------
 const ROLE_COLOR = { floor: '#1F5FA8', reception: '#7A4FB5', cage: '#B7791F', service: '#1E6B43', dealer: '#2A3442' };
@@ -655,7 +655,8 @@ function switchCard() {
     <p class="sub">Operation team: ${C.SHIFT_CODES.filter((c) => c.team === 'ops').map((c) => `<b>${c.id}</b> ${esc(c.name)} ${c.start}–${c.end}`).join(' · ')}<br>Dealers: ${C.SHIFT_CODES.filter((c) => c.team === 'dealer').map((c) => `<b>${c.id}</b> ${c.start}–${c.end}`).join(' · ')}</p>
     <ul class="small">${ch.set.filter((c) => c.old).map((c) => ch.timeChanged.has(c.id) ? `<li><b>${c.id}</b> changes from ${esc(c.old.start)}–${esc(c.old.end)} to ${c.start}–${c.end} (days saved before ${fmtDay(C.SHIFT_CODES_FROM)} keep ${esc(c.old.start)}–${esc(c.old.end)})</li>` : `<li><b>${c.id}</b> keeps ${c.start}–${c.end}, named ${esc(c.name)}</li>`).join('')}
       ${ch.set.some((c) => !c.old) ? `<li>New: ${ch.set.filter((c) => !c.old).map((c) => `<b>${c.id}</b>`).join(', ')}</li>` : ''}
-      ${ch.retire.length ? `<li>Kept for past days only, no longer in the planner: ${ch.retire.map((t) => `<b>${esc(t.id)}</b>`).join(', ')}</li>` : ''}</ul>
+      ${ch.retire.length ? `<li>Kept for past days only, no longer in the planner: ${ch.retire.map((t) => `<b>${esc(t.id)}</b>`).join(', ')}</li>` : ''}
+      ${ch.retire.some((t) => C.CODE_RENAMES[t.id]) ? `<li>Days from ${fmtDay(C.SHIFT_CODES_FROM)} move to the new names: ${ch.retire.filter((t) => C.CODE_RENAMES[t.id]).map((t) => `<b>${esc(t.id)}</b> → <b>${C.CODE_RENAMES[t.id]}</b>`).join(', ')}</li>` : ''}</ul>
     <div class="row"><button class="btn primary" id="sw">Switch to the new codes</button><span class="small muted" id="swm"></span></div></section>`;
 }
 async function switchCodes(view, btn) {
@@ -678,10 +679,16 @@ async function switchCodes(view, btn) {
   for (const c of ch.set) { const { old, id, ...data } = c; try { await save('template', id, data, old ? old._v : 0); } catch (e) { errs.push(id + ': ' + e.message); } }
   for (const t of ch.retire) { const data = { ...t, retired: true }, v = t._v; for (const k of Object.keys(data)) if (k.startsWith('_') || k === 'id') delete data[k];
     try { await save('template', t.id, data, v); } catch (e) { errs.push(t.id + ': ' + e.message); } }
+  // Days from the start day that use a renamed code (DD → D19) move to the new code; other old codes need a new upload.
+  if (!errs.length) {
+    const rr = await api('/staffing?' + new URLSearchParams({ from: C.SHIFT_CODES_FROM, to: C.addDays(C.SHIFT_CODES_FROM, 120) }));
+    for (const d of rr.days) { const p = C.renameCodes(d); if (!p) continue; const v = p._v; for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k];
+      try { await save('day', d.id, p, v); kept++; } catch (e) { errs.push(d.id + ': ' + e.message); } }
+  }
   // Days from the start day that still use an old code: they need the new schedule uploaded.
   const r = await api('/staffing?' + new URLSearchParams({ from: C.SHIFT_CODES_FROM, to: C.addDays(C.SHIFT_CODES_FROM, 60) })), retired = new Set(ch.retire.map((t) => t.id));
   oldDays = r.days.filter((d) => (d.shifts || []).some((s) => retired.has(s.tpl) && Object.values(s.assign || {}).some((l) => (l || []).length))).length;
-  errs.length ? toast(errs.join(' · '), 'err') : toast(`New codes saved. ${kept} earlier day(s) keep their old times.${oldDays ? ` ${oldDays} day(s) from ${fmtDay(C.SHIFT_CODES_FROM)} still use old codes: upload the new schedule (Planner → Upload Excel).` : ''}`);
+  errs.length ? toast(errs.join(' · '), 'err') : toast(`New codes saved. ${kept} day(s) updated.${oldDays ? ` ${oldDays} day(s) from ${fmtDay(C.SHIFT_CODES_FROM)} still use old codes: upload the new schedule (Planner → Upload Excel).` : ''}`);
   vShifts(view);
 }
 
