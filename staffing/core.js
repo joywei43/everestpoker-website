@@ -332,8 +332,9 @@ export function parseSheet(rows, people, templates, year, today) {
 
 // ---------- Staff time vs tables open ----------
 // runs: [{table, from, to}] in minutes after 10:00. A table needs its dealers and the room needs its staff from
-// PREP minutes before it opens until PREP minutes after it closes (setting up and closing down are not idle).
-// Idle = someone on duty while no table is open or being set up / closed. Extra dealer = more dealers on than
+// the moment it opens until PREP minutes after it closes (closing down is not idle). There is no set-up time before
+// an opening, also when a table reopens after a pause (rule from 16 Dec 2026).
+// Idle = someone on duty while no table is open or closing down. Extra dealer = more dealers on than
 // (tables needed + dealerExtra) while tables run. Absent people are left out.
 export const PREP = 30;
 export function usage(plan, ctx, runs, absent = []) {
@@ -345,7 +346,7 @@ export function usage(plan, ctx, runs, absent = []) {
     const k = r.table || '?'; if (!byTable.has(k)) byTable.set(k, { open: new Uint8Array(M), need: new Uint8Array(M) });
     const t = byTable.get(k), a = Math.max(0, Math.floor(r.from)), b = Math.min(M, Math.ceil(r.to));
     for (let m = a; m < b; m++) t.open[m] = 1;
-    for (let m = Math.max(0, a - PREP); m < Math.min(M, b + PREP); m++) t.need[m] = 1;
+    for (let m = a; m < Math.min(M, b + PREP); m++) t.need[m] = 1;
   }
   for (const t of byTable.values()) for (let m = 0; m < M; m++) { open[m] += t.open[m]; need[m] += t.need[m]; }
   const out = new Set((absent || []).map(lc));
