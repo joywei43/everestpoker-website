@@ -1,6 +1,8 @@
 // Staffing rules shared by the page and its tests: what each shift needs, who can work it, coverage checks and auto-fill.
 // A day plan: { type, shifts:[{ tpl, start?, end?, tables?, need?:{role:n}, assign:{role:[names]} }], note }
 
+// The business day runs 12:00 → 11:59 the next day (Manila). Times inside a day count in minutes from 12:00.
+export const BIZ_START = 12, BIZ_MIN = BIZ_START * 60;
 export const DAY_TYPES = [
   { id: 'regular', name: 'Regular' },
   { id: 'busy', name: 'Busy (foreign players / event)' },
@@ -115,8 +117,8 @@ export function shiftInfo(shift, templates, settings, dayType = 'regular') {
   const open = !!t.open; // a time-slot code (E, N, DS…): no fixed headcount, coverage is checked hour by hour
   if (open && !shift.need) for (const k of Object.keys(need)) need[k] = 0;
   if (shift.need) for (const [k, v] of Object.entries(shift.need)) if (v !== '' && v != null) need[k] = Math.max(0, +v || 0);
-  // Mins and ends in minutes from the business day start (10:00), so 02:00 sorts after 18:00.
-  const rel = (m) => (m - 600 + 1440) % 1440;
+  // Mins and ends in minutes from the business day start (12:00), so 02:00 sorts after 18:00.
+  const rel = (m) => (m - BIZ_MIN + 1440) % 1440;
   const a = rel(toMin(start)), b = a + hoursOf(start, end) * 60;
   return { name: shift.name || t.name || shift.tpl || 'Shift', code: shift.tpl, start, end, tables, need, open, tbc: !!t.tbc, hours: hoursOf(start, end), from: a, to: b };
 }
@@ -125,7 +127,7 @@ export function shiftInfo(shift, templates, settings, dayType = 'regular') {
 export function newPlan(dayType, templates) {
   if (dayType === 'closed') return { type: 'closed', shifts: [] };
   const shifts = (templates || []).filter((t) => !t.open).filter((t) => t.tablesBy ? t.tablesBy[dayType] != null : (t.dayTypes || ['regular', 'busy', 'tournament']).includes(dayType))
-    .sort((a, b) => (toMin(a.start) - 600 + 1440) % 1440 - (toMin(b.start) - 600 + 1440) % 1440) // in time order from 10:00
+    .sort((a, b) => (toMin(a.start) - BIZ_MIN + 1440) % 1440 - (toMin(b.start) - BIZ_MIN + 1440) % 1440) // in time order from 12:00
     .map((t) => ({ tpl: t.id, assign: {} }));
   return { type: dayType, shifts };
 }
@@ -270,7 +272,7 @@ export function suggestTables(byWeekdayRow, startHour, info) {
 }
 
 // ---------- Hour by hour ----------
-export const hourLabel = (rel) => String((Math.floor(rel / 60) + 10) % 24).padStart(2, '0') + ':' + String(rel % 60).padStart(2, '0'); // minutes after 10:00 → clock
+export const hourLabel = (rel) => String((Math.floor(rel / 60) + BIZ_START) % 24).padStart(2, '0') + ':' + String(rel % 60).padStart(2, '0'); // minutes after 12:00 → clock
 // Everyone's bars for a day: [{name, role, code, from, to, start, end}] sorted by role order then start.
 export function timeline(plan, ctx) {
   const { templates, settings } = ctx, S = settingsOf(settings), out = [];
@@ -282,7 +284,7 @@ export function timeline(plan, ctx) {
   const order = (r) => { const i = S.roles.findIndex((x) => x.id === r); return i < 0 ? 99 : i; };
   return out.sort((a, b) => order(a.role) - order(b.role) || a.from - b.from || a.name.localeCompare(b.name));
 }
-// People of each role working in each hour (index 0 = 10:00–11:00). A person counts in an hour they work any part of.
+// People of each role working in each hour (index 0 = 12:00–11:00). A person counts in an hour they work any part of.
 export function coverage(plan, ctx) {
   const S = settingsOf(ctx.settings), cov = {};
   for (const r of S.roles) cov[r.id] = Array.from({ length: 24 }, () => []);
@@ -370,7 +372,7 @@ export function parseSheet(rows, people, templates, year, today) {
 }
 
 // ---------- Staff time vs tables open ----------
-// runs: [{table, from, to}] in minutes after 10:00. A table needs its dealers and the room needs its staff from
+// runs: [{table, from, to}] in minutes after 12:00. A table needs its dealers and the room needs its staff from
 // the moment it opens until PREP minutes after it closes (closing down is not idle). There is no set-up time before
 // an opening, also when a table reopens after a pause (rule from 16 Dec 2026).
 // Idle = someone on duty while no table is open or closing down. Extra dealer = more dealers on than
@@ -412,7 +414,7 @@ export function usage(plan, ctx, runs, absent = []) {
   return { open, need, dealersOn, extraDealer, extraSegs, person, tableMin, staffMin, idleMin, extraDealerMin,
     openSegs: segs((m) => open[m] > 0), prepSegs: segs((m) => need[m] > 0 && !open[m]) };
 }
-// Table runs from the API (unix seconds) → minutes after 10:00 of the business day.
+// Table runs from the API (unix seconds) → minutes after 12:00 of the business day.
 export const runsToMinutes = (runs, start, now) => (runs || []).map((r) => ({ table: r.table_name, from: (r.opened_at - start) / 60, to: ((r.closed_at == null ? now : r.closed_at) - start) / 60, live: r.closed_at == null }))
   .filter((r) => r.to > 0 && r.from < 1440).map((r) => ({ ...r, from: Math.max(0, r.from), to: Math.min(1440, r.to) }));
 
@@ -423,7 +425,7 @@ export const OT_APPROVERS = ['Geraldine', 'JOY'];
 export function overtimeOf(plan, ctx, name, until) {
   const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
   const u = toMin(until); if (!bars.length || u == null) return null;
-  const end = Math.max(...bars.map((b) => b.to)), to = (u - 600 + 1440) % 1440;
+  const end = Math.max(...bars.map((b) => b.to)), to = (u - BIZ_MIN + 1440) % 1440;
   return { from: end, to: Math.max(end, to), minutes: Math.max(0, to - end) };
 }
 
@@ -432,7 +434,7 @@ export function overtimeOf(plan, ctx, name, until) {
 export function lateOf(plan, ctx, name, arrived) {
   const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
   const a = toMin(arrived); if (!bars.length || a == null) return null;
-  const start = Math.min(...bars.map((b) => b.from)), at = (a - 600 + 1440) % 1440;
+  const start = Math.min(...bars.map((b) => b.from)), at = (a - BIZ_MIN + 1440) % 1440;
   return { start: bars.find((b) => b.from === start).start, minutes: Math.max(0, at - start) };
 }
 
@@ -442,7 +444,7 @@ export function lateOf(plan, ctx, name, arrived) {
 export function extraRuns(plan) {
   return ((plan && plan.extraTables) || []).map((t) => {
     const a = toMin(t.start), b = toMin(t.end); if (a == null || b == null) return null;
-    const from = (a - 600 + 1440) % 1440, to = from + (((b - a + 1440) % 1440) || 1440);
+    const from = (a - BIZ_MIN + 1440) % 1440, to = from + (((b - a + 1440) % 1440) || 1440);
     return { table: t.name || 'Tournament', from, to: Math.min(1440, to), extra: true };
   }).filter(Boolean);
 }

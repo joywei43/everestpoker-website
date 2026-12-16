@@ -12,7 +12,7 @@ const MANAGER_KINDS = ['settings', 'person', 'template', 'day'];
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const DAY = /^\d{4}-\d{2}-\d{2}$/;
 const MAX = 60000;
-const HOUR = 3600, TZ = 8 * HOUR, BIZ_START = 10; // business day runs 10:00 → 10:00 next day (Manila)
+const HOUR = 3600, TZ = 8 * HOUR, BIZ_START = 12; // business day runs 12:00 → 11:59 next day (Manila)
 
 const all = async (s) => (await s.all()).results || [];
 const isManager = (role) => role === 'admin' || role === 'master';
@@ -87,7 +87,7 @@ export async function syncTips(env, day, now, user) {
   return { synced: true, off: off.length, working: working.size };
 }
 
-// Table hours per business day and the average number of tables open per weekday and hour (10:00 … 09:00).
+// Table hours per business day and the average number of tables open per weekday and hour (12:00 … 11:00).
 async function stats(env, from, to, weeks) {
   const histFrom = addDays(to, -7 * weeks + 1);
   const lo = dayStart(from < histFrom ? from : histFrom) + BIZ_START * HOUR, hi = dayStart(addDays(to, 1)) + BIZ_START * HOUR;
@@ -169,7 +169,7 @@ export async function handleStaffing(req, env, path, now, reply, user, role) {
       leaves, tipRoster: await tipRoster(env, to),
     });
   }
-  // Table runs of one business day (10:00 → 10:00 Manila), for comparing staff hours with tables open.
+  // Table runs of one business day (12:00 → 11:59 Manila), for comparing staff hours with tables open.
   if (path === '/staffing/runs' && req.method === 'GET') {
     const day = new URL(req.url).searchParams.get('day');
     if (!DAY.test(day || '')) return reply({ error: 'Give a day.' }, 400);

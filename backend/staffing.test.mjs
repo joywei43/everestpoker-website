@@ -97,17 +97,17 @@ assert.equal(r.status, 200); assert.equal(r.body.days.length, 4); assert.equal(r
 assert.deepEqual(r.body.tipRoster.map((g) => g.role), ['Dealer', 'Floor Manager', 'Service (FnB)', 'Cage']);
 assert.ok(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action LIKE 'staffing.%'").get().n >= 8);
 
-// Stats: table hours per business day (10:00 → 10:00 Manila) and tables open by weekday/hour.
+// Stats: table hours per business day (12:00 → 11:59 Manila) and tables open by weekday/hour.
 const t = (iso) => Date.parse(iso) / 1000; // ISO with +08:00
 sql.prepare('INSERT INTO table_runs(run_key,table_name,opened_at,closed_at) VALUES(?,?,?,?)').run('a', 'T1', t('2026-12-01T18:00:00+08:00'), t('2026-12-02T02:00:00+08:00'));
 sql.prepare('INSERT INTO table_runs(run_key,table_name,opened_at,closed_at) VALUES(?,?,?,?)').run('b', 'T2', t('2026-12-01T20:00:00+08:00'), t('2026-12-01T23:00:00+08:00'));
 r = await call('/staffing/stats?from=2026-12-01&to=2026-12-02&weeks=1', 'GET', null, maria);
 assert.equal(r.status, 200); assert.equal(r.body.tableHours['2026-12-01'], 11); assert.equal(r.body.tableHours['2026-12-02'], 0);
-const tue = r.body.byWeekday[2]; // 2026-12-01 is a Tuesday; index 0 = 10:00
-assert.equal(tue[8], 1, '18:30 one table'); assert.equal(tue[10], 2, '20:30 two tables'); assert.equal(tue[16], 0, '02:30 closed');
+const tue = r.body.byWeekday[2]; // 2026-12-01 is a Tuesday; index 0 = 12:00
+assert.equal(tue[6], 1, '18:30 one table'); assert.equal(tue[8], 2, '20:30 two tables'); assert.equal(tue[14], 0, '02:30 closed');
 
 r = await call('/staffing/runs?day=2026-12-01', 'GET', null, maria);
-assert.equal(r.status, 200); assert.deepEqual(r.body.runs.map((x) => x.table_name), ['T1', 'T2']); assert.equal(r.body.start, t('2026-12-01T10:00:00+08:00'));
+assert.equal(r.status, 200); assert.deepEqual(r.body.runs.map((x) => x.table_name), ['T1', 'T2']); assert.equal(r.body.start, t('2026-12-01T12:00:00+08:00'));
 assert.equal((await call('/staffing/runs?day=2026-12-02', 'GET', null, maria)).body.runs.length, 0, 'the 02:00 close belongs to the 1st');
 // Tournament tables rebuilt from the tournament log (12/9-style wording).
 {
