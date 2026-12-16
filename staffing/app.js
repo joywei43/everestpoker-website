@@ -154,7 +154,7 @@ async function vToday(view) {
   const canMark = !readOnly();
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Today · ${fmtDay(day)} ${typeChip(plan.type)}</h1><p class="sub">Business day ${day} (10:00 → 10:00). ${saved ? '' : '<b>No plan saved for this day</b> — showing the standard shifts with nobody assigned.'}</p></div>
-    <div class="row noprint"><button class="btn sm" id="prev">‹ Prev</button><input type="date" id="dd" value="${day}"><button class="btn sm" id="next">Next ›</button>${isManager() ? `<a class="btn sm" href="#/planner?w=${C.mondayOf(day)}">Edit in planner</a>` : ''}</div></div>
+    <div class="row noprint"><button class="btn sm" id="prev">‹ Prev</button><input type="date" id="dd" value="${day}"><button class="btn sm" id="next">Next ›</button><button class="btn sm" id="daypdf">Day PDF</button>${isManager() ? `<a class="btn sm" href="#/planner?w=${C.mondayOf(day)}">Edit in planner</a>` : ''}</div></div>
     <div class="grid">
       <div class="tile"><div class="k">Working today</div><div class="v">${wm.size}</div></div>
       ${(() => { const gaps = shortages.reduce((a, x) => a + (+(x.text.match(/short (\d+)/) || [0, 0])[1]), 0) + absent.filter((n) => wm.has(C.lc(n))).length + hourGapN; return `<div class="tile"><div class="k">Gaps (missing, absent, uncovered hours)</div><div class="v" style="color:${gaps ? 'var(--red)' : 'var(--green)'}">${gaps}</div></div>`; })()}
@@ -185,6 +185,7 @@ async function vToday(view) {
   wireExtraTables(view, day);
   const go = (d) => { location.hash = '#/today?d=' + d; };
   document.getElementById('prev').onclick = () => go(C.addDays(day, -1));
+  document.getElementById('daypdf').onclick = async (e) => { e.target.disabled = true; try { await dayPdf(day); } catch (er) { toast(er.message, 'err'); } e.target.disabled = false; };
   document.getElementById('next').onclick = () => go(C.addDays(day, 1));
   document.getElementById('dd').onchange = (e) => e.target.value && go(e.target.value);
   view.querySelectorAll('[data-ot]').forEach((b) => b.onclick = () => overtimeDialog(view, day, plan, b.dataset.ot));
@@ -315,7 +316,7 @@ async function vGrid(view, mon, days) {
   let lastRole = null;
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
-      <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
+      <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button><button class="btn sm" id="halfpdf">Half-month PDF</button></div></div>
     ${edit ? `<div class="row noprint"><button class="btn primary" id="upr" title="The days in the file are replaced: anyone not in the file is OFF">Upload template (replace)</button><button class="btn" id="upx">Upload Excel (add / change)</button><button class="btn" id="tpl">Download Excel template</button><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button>${codeLegend()}</div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="card" style="padding:10px"><div class="tbl"><table class="pgrid"><thead><tr><th>Name</th>${days.map((d) => { const p = plans[d]; return `<th class="${p.type === 'tournament' ? 'tour' : p.type === 'closed' ? 'closed' : ''}"><div><a href="#/today?d=${d}" title="Open the hour-by-hour chart">${C.WD[C.weekday(d)]} ${+d.slice(5, 7)}/${+d.slice(8)}</a></div>${dirty[d] ? '<div><span class="chip blue">changed</span></div>' : D.days[d] ? '' : '<div><span class="chip amber">not saved</span></div>'}
         ${edit ? `<select data-type="${d}" aria-label="Day type ${d}">${C.DAY_TYPES.map((t) => `<option value="${t.id}" ${t.id === p.type ? 'selected' : ''}>${t.name.split(' ')[0]}</option>`).join('')}</select>` : `<div>${typeChip(p.type)}</div>`}</th>`; }).join('')}<th class="num">Days</th><th class="num">Hours</th></tr></thead><tbody>
@@ -334,6 +335,7 @@ async function vGrid(view, mon, days) {
   document.getElementById('nw').onclick = () => goWeek(C.addDays(mon, 7));
   document.getElementById('wd').onchange = (e) => e.target.value && goWeek(C.mondayOf(e.target.value));
   document.getElementById('print').onclick = () => window.print();
+  document.getElementById('halfpdf').onclick = () => halfMonthDialog(mon);
   if (!edit) return;
   view.querySelectorAll('select[data-d]').forEach((sel) => sel.onchange = () => { const d = sel.dataset.d, p = D.people.find((x) => x.id === sel.dataset.p); dirty[d] = C.setPersonShift(dirty[d] || plans[d], p, sel.value, D.templates); vGrid(view, mon, days); });
   view.querySelectorAll('select[data-type]').forEach((sel) => sel.onchange = () => { const d = sel.dataset.type, p = clone(dirty[d] || plans[d]);
@@ -776,3 +778,82 @@ async function vReports(view) {
 
 // Who is signed in decides what can be changed, so ask before the first screen.
 (async () => { if (token) { try { const r = await api('/me'); me = r.user || ''; role = r.role || 'staff'; } catch (e) {} } render(); })();
+
+// ---------- PDF (same tools as the cage close report: html2canvas + jsPDF, loaded on first use) ----------
+async function pdfLibs() {
+  for (const [ok, src] of [[() => window.html2canvas, 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js'], [() => window.jspdf, 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js']]) {
+    if (ok()) continue;
+    await new Promise((res, rej) => { const el = document.createElement('script'); el.src = src; el.onload = res; el.onerror = () => rej(new Error('Could not load the PDF tools. Check the connection and try again.')); document.head.appendChild(el); });
+  }
+}
+// One A4 page from HTML (shrunk to fit the page if needed), saved as a file.
+async function savePdf(html, file, landscape) {
+  await pdfLibs();
+  const host = document.createElement('div'), w = landscape ? 1120 : 780;
+  host.style.cssText = `position:absolute;left:-12000px;top:0;width:${w}px;background:#fff;color:#111;font:12px 'IBM Plex Sans',Arial,sans-serif;padding:24px;box-sizing:border-box`;
+  host.innerHTML = html; document.body.appendChild(host);
+  try {
+    const cv = await window.html2canvas(host, { scale: 2, backgroundColor: '#ffffff' });
+    const { jsPDF } = window.jspdf, pdf = new jsPDF({ unit: 'pt', format: 'a4', orientation: landscape ? 'landscape' : 'portrait' });
+    const W = pdf.internal.pageSize.getWidth(), H = pdf.internal.pageSize.getHeight(), k = W / host.offsetWidth, h = host.scrollHeight * k, f = Math.min(1, H / h);
+    pdf.addImage(cv.toDataURL('image/jpeg', 0.92), 'JPEG', (W - W * f) / 2, 0, W * f, h * f);
+    pdf.save(file);
+  } finally { host.remove(); }
+}
+const pdfCss = `<style>.pp h1{font-size:20px;margin:0 0 2px}.pp .sub{color:#555;margin:0 0 12px}.pp table{border-collapse:collapse;width:100%}.pp th,.pp td{border:1px solid #C9D1DC;padding:4px 6px;text-align:center}.pp th{background:#EEF2F6}.pp td.l,.pp th.l{text-align:left}.pp tr.g td{background:#F4F6F9;text-align:left;font-weight:700;color:#555}.pp .lg{margin-top:12px;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11px}.pp .lg span b{display:inline-block;min-width:30px;padding:1px 4px;border-radius:3px;text-align:center}.pp .foot{margin-top:10px;font-size:10px;color:#777}</style>`;
+const pdfFill = (c) => (C.CODE_FILL && C.CODE_FILL[c]) || codeBg(c);
+const pdfLegend = (ids) => { const t = D.templates.filter((x) => ids.has(x.id)).sort((a, b) => (C.toMin(a.start) - 600 + 1440) % 1440 - (C.toMin(b.start) - 600 + 1440) % 1440); return t.length ? `<div class="lg">${t.map((x) => `<span><b style="background:${pdfFill(x.id)}">${esc(x.id)}</b> ${esc(x.start)}–${esc(x.end)} ${esc(x.open ? x.name : '')}</span>`).join('')}</div>` : ''; };
+// Short hours for a cell: 15:00–23:00 → 15-23, 18:30–02:30 → 18:30-2:30.
+const shortT = (t) => { const h = +String(t).slice(0, 2), m = String(t).slice(3, 5); return m === '00' ? String(h) : `${h}:${m}`; };
+const roleRank = (r) => { const i = D.settings.roles.findIndex((x) => x.id === r); return i < 0 ? 99 : i; };
+
+// The day's schedule: who works, when, as what; who is off.
+async function dayPdf(day) {
+  const r = await api('/staffing?' + new URLSearchParams({ from: day, to: day })), plan = r.days.find((x) => x.id === day) || { type: 'regular', shifts: [] };
+  const rows = [];
+  for (const s of plan.shifts || []) { const i = C.shiftInfo(s, r.templates, r.settings, plan.type); for (const [role, l] of Object.entries(s.assign || {})) for (const n of l || []) rows.push({ n, role, code: s.tpl, start: i.start, end: i.end }); }
+  rows.sort((a, b) => (C.toMin(a.start) - 600 + 1440) % 1440 - (C.toMin(b.start) - 600 + 1440) % 1440 || roleRank(a.role) - roleRank(b.role) || a.n.localeCompare(b.n));
+  const on = new Set(rows.map((x) => C.lc(x.n))), off = r.people.filter((p) => C.staffOn(p, day) && !on.has(C.lc(p.name))).map((p) => p.name).sort();
+  const leave = (r.leaves || []).filter((l) => l.status === 'approved' && l.from <= day && l.to >= day).map((l) => l.name);
+  const type = (C.DAY_TYPES.find((t) => t.id === plan.type) || { name: plan.type }).name;
+  // Bars like Today's chart: one row per person, an hour grid from the first start to the last end.
+  const rel = (t) => (C.toMin(t) - 600 + 1440) % 1440, span = (x) => { const a = rel(x.start); let b = rel(x.end); if (b <= a) b += 1440; return [a, b]; };
+  const h0 = rows.length ? Math.floor(Math.min(...rows.map((x) => span(x)[0])) / 60) : 2, h1 = rows.length ? Math.ceil(Math.max(...rows.map((x) => span(x)[1])) / 60) : 18;
+  const hrs = []; for (let h = h0; h <= h1; h++) hrs.push(h);
+  const pct = (m) => ((m / 60 - h0) / (h1 - h0)) * 100, lab = (h) => String((h + 10) % 24).padStart(2, '0');
+  const grid = hrs.map((h) => `<div style="position:absolute;left:${pct(h * 60)}%;top:0;bottom:0;border-left:1px solid #E1E6EC"></div>`).join('');
+  let lastRole = null;
+  const axis = `<div style="display:flex"><div style="width:190px"></div><div style="position:relative;flex:1;height:16px">${hrs.map((h) => `<div style="position:absolute;left:${pct(h * 60)}%;transform:translateX(-50%);font-size:10px;color:#666">${lab(h)}</div>`).join('')}</div></div>`;
+  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDay(day))}</h1><p class="sub">${esc(type)} · business day ${day} (10:00 to 10:00) · ${rows.length} on duty</p>
+    ${plan.type === 'closed' ? '<p><b>Closed. Nobody is scheduled.</b></p>' : `${axis}${(() => { rows.sort((a, b) => roleRank(a.role) - roleRank(b.role) || span(a)[0] - span(b)[0] || a.n.localeCompare(b.n)); lastRole = null; return rows.map((x) => { const [a, b] = span(x), g = x.role !== lastRole ? `<div style="margin-top:8px;font-weight:700;color:#555;font-size:11px">${esc(roleName(x.role))}</div>` : ''; lastRole = x.role; return g + `<div style="display:flex;align-items:center;height:26px"><div style="width:190px;font-weight:600">${esc(x.n)}</div><div style="position:relative;flex:1;height:22px">${grid}<div style="position:absolute;left:${pct(a)}%;width:${pct(b) - pct(a)}%;top:2px;bottom:2px;background:${pdfFill(x.code)};border:1px solid rgba(0,0,0,.15);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;white-space:nowrap;overflow:hidden"><b>${esc(x.code)}</b>&nbsp;${esc(x.start)}–${esc(x.end)}</div></div></div>`; }).join(''); })()}${axis}`}
+    <p style="margin-top:12px"><b>Off:</b> ${off.map(esc).join(', ') || '—'}${leave.length ? `<br><b>On leave:</b> ${leave.map(esc).join(', ')}` : ''}</p>
+    ${pdfLegend(new Set(rows.map((x) => x.code)))}<div class="foot">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))} · Everest Poker Room staffing</div></div>`;
+  await savePdf(html, `Everest schedule ${day}.pdf`, false);
+}
+
+// Half a month: 1st–15th or 16th–end, one row per person, one column per day.
+function halfMonthDialog(mon) {
+  const base = mon.slice(0, 8), next = C.addDays(mon, 6).slice(0, 8), opts = [];
+  for (const m of [...new Set([base, next])]) { const end = new Date(Date.UTC(+m.slice(0, 4), +m.slice(5, 7), 0)).getUTCDate(); opts.push([m + '01', m + '15'], [m + '16', m + String(end).padStart(2, '0')]); }
+  const pick = opts.find(([a, b]) => mon >= a && mon <= b) || opts[0];
+  const dlg = document.getElementById('dlg');
+  dlg.innerHTML = `<form method="dialog"><h2>Half-month schedule PDF</h2><p class="sub">Everyone on the staff list, one column per day, with the codes and their hours. A4 landscape.</p>
+    <label class="f">Period<select name="per">${opts.map(([a, b]) => `<option value="${a}|${b}" ${a === pick[0] ? 'selected' : ''}>${fmtDay(a)} – ${fmtDay(b)}</option>`).join('')}</select></label><div id="hm"></div>
+    <div class="row between"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="hok">Download PDF</button></div></form>`;
+  dlg.showModal();
+  dlg.querySelector('#hok').onclick = async (e) => { const [a, b] = dlg.querySelector('[name=per]').value.split('|'); e.target.disabled = true; dlg.querySelector('#hm').innerHTML = '<p class="small muted">Making the PDF…</p>';
+    try { await halfPdf(a, b); dlg.close(); } catch (er) { e.target.disabled = false; dlg.querySelector('#hm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; } };
+}
+async function halfPdf(from, to) {
+  const r = await api('/staffing?' + new URLSearchParams({ from, to })), plans = Object.fromEntries(r.days.map((x) => [x.id, x])), days = range(from, to);
+  const people = r.people.filter((p) => C.staffOn(p, from) || days.some((d) => plans[d] && C.personCode(plans[d], p.name))).sort((a, b) => roleRank((a.roles || [])[0]) - roleRank((b.roles || [])[0]) || a.name.localeCompare(b.name));
+  const used = new Set(); let last = null;
+  const body = people.map((p) => { const role = (p.roles || [])[0], g = role !== last ? `<tr class="g"><td colspan="${days.length + 2}">${esc(roleName(role))}</td></tr>` : ''; last = role; let n = 0;
+    return g + `<tr><td class="l"><b>${esc(p.name)}</b></td>${days.map((d) => { const pl = plans[d]; if (pl && pl.type === 'closed') return '<td style="background:#E4E7EB;color:#777">—</td>'; const c = pl ? C.personCode(pl, p.name) : ''; if (c) { used.add(c); n++; } const t = c ? (pl.shifts || []).find((x) => x.tpl === c && Object.values(x.assign || {}).some((l) => (l || []).includes(p.name))) : null, i = t ? C.shiftInfo(t, r.templates, r.settings, pl.type) : null; return `<td style="background:${c ? pdfFill(c) : '#fff'};line-height:1.15">${c ? `<b>${esc(c)}</b>${i && i.start ? `<div style="font-size:9px;color:#333;white-space:nowrap">${esc(shortT(i.start))}-${esc(shortT(i.end))}</div>` : ''}` : '<span style="color:#999">OFF</span>'}</td>`; }).join('')}<td><b>${n}</b></td></tr>`; }).join('');
+  const head = days.map((d) => { const pl = plans[d], t = pl && pl.type !== 'regular' ? `<div style="font-size:9px;font-weight:500">${pl.type === 'closed' ? 'Closed' : esc((C.DAY_TYPES.find((x) => x.id === pl.type) || { name: pl.type }).name.split(' ')[0])}</div>` : ''; return `<th style="${pl && pl.type === 'tournament' ? 'background:#F9D7D3' : ''}">${C.WD[C.weekday(d)]}<br>${+d.slice(5, 7)}/${+d.slice(8)}${t}</th>`; }).join('');
+  const count = days.map((d) => `<td><b>${plans[d] && plans[d].type !== 'closed' ? C.workMap(plans[d], r.templates, r.settings).size : 0}</b></td>`).join('');
+  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDay(from))} – ${esc(fmtDay(to))}</h1><p class="sub">${people.length} staff · business days run 10:00 to 10:00${days.some((d) => !plans[d]) ? ' · days with no saved plan show as OFF' : ''}</p>
+    <table><tr><th class="l">Name</th>${head}<th>Days</th></tr>${body}<tr><td class="l"><b>Head count</b></td>${count}<td></td></tr></table>
+    ${pdfLegend(used)}<div class="foot">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))} · Everest Poker Room staffing</div></div>`;
+  await savePdf(html, `Everest schedule ${from} to ${to}.pdf`, true);
+}
