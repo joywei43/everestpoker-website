@@ -1,7 +1,7 @@
 // Excel template and upload: new shift codes, old codes kept for past days, write → read → parse round trip.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { SHIFT_CODES, CODE_RENAMES, renameCodes, codeChanges, keepTimes, codesFor, parseSheet, scheduleTemplate, setPersonShift, personCode, shiftInfo } from './core.js';
+import { staffOn, SHIFT_CODES, CODE_RENAMES, renameCodes, codeChanges, keepTimes, codesFor, parseSheet, scheduleTemplate, setPersonShift, personCode, shiftInfo } from './core.js';
 import { writeXlsx, readXlsx, isDateFormat, serialToDay } from './xlsx.js';
 
 // Switching from the old codes: A and E change times (N stays 20:00–04:00); B, DS, M, AF are kept for old days only.
@@ -71,6 +71,12 @@ sheets[0].rows[4][3] = { v: 'A', s: 3 }; sheets[0].rows[5][4] = { v: 'D17', s: 3
 const again = parseSheet(await readXlsx(writeXlsx(sheets)), people, after, 2026);
 assert.ok(again.entries.some((e) => e.person.name === 'Jhiana' && e.day === '2026-12-31' && e.code === 'A'));
 assert.ok(again.entries.some((e) => e.person.name === 'Naj' && e.day === '2027-01-01' && e.code === 'D17'));
+
+// Last day: Ysay (left 15 Dec) is on the list for the week of 14 Dec, gone from 21 Dec; the template leaves him out then.
+const ysay = { name: 'Ysay', roles: ['dealer'], lastDay: '2026-12-15' };
+assert.ok(staffOn(ysay, '2026-12-14') && staffOn(ysay, '2026-12-15') && !staffOn(ysay, '2026-12-16'));
+assert.equal(scheduleTemplate({ days: ['2026-12-21', '2026-12-22'], people: [...people, ysay], plans: {}, templates: after, settings: null })[0].rows.slice(3).some((r) => r && r[1] && r[1].v === 'Ysay'), false);
+assert.equal(scheduleTemplate({ days: ['2026-12-14', '2026-12-15'], people: [...people, ysay], plans: {}, templates: after, settings: null })[0].rows.slice(3).some((r) => r && r[1] && r[1].v === 'Ysay'), true);
 
 // Formats and serials as Excel writes them.
 assert.ok(isDateFormat(14) && isDateFormat(164, 'm/d') && isDateFormat(165, 'ddd m/d') && !isDateFormat(0) && !isDateFormat(164, '0.00') && !isDateFormat(165, 'h:mm'));

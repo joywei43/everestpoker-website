@@ -42,7 +42,8 @@ const ctx = () => ({ templates: D.templates, settings: D.settings, people: D.peo
 const roleName = (id) => (D.settings.roles.find((r) => r.id === id) || { name: id }).name;
 const tplName = (id) => (D.templates.find((t) => t.id === id) || { name: id }).name;
 const planOf = (d) => D.days[d] ? D.days[d] : C.newPlan('regular', D.templates);
-const activePeople = () => D.people.filter((p) => p.status !== 'inactive');
+// Staff on the list for a day (a person past their last day drops off from then on).
+const activePeople = (day) => D.people.filter((p) => day ? C.staffOn(p, day) : p.status !== 'inactive');
 
 // ---------- shell ----------
 const TABS = [['today', 'Today'], ['planner', 'Planner'], ['staff', 'Staff'], ['shifts', 'Shifts & rules'], ['leave', 'Leave'], ['reports', 'Reports']];
@@ -144,10 +145,10 @@ async function vToday(view) {
   const saved = !!D.days[day], plan = planOf(day), att = (D.attend[day] && D.attend[day].marks) || {}, issues = C.checkDay(day, plan, ctx());
   const wm = C.workMap(plan, D.templates, D.settings);
   const onLeave = D.leaves.filter((l) => l.status === 'approved' && l.from <= day && l.to >= day);
-  const offToday = activePeople().filter((p) => !wm.has(C.lc(p.name)));
+  const offToday = activePeople(day).filter((p) => !wm.has(C.lc(p.name)));
   const shortages = issues.filter((x) => x.level === 'error' && /short/.test(x.text)), hourGapN = C.hourGaps(plan, ctx()).length;
   const absent = Object.entries(att).filter(([, m]) => m.status === 'absent').map(([n]) => n);
-  const free = (roleId, info) => activePeople().filter((p) => C.canDo(p, roleId) && !C.availability(p, day, D.leaves).block && !(wm.get(C.lc(p.name)) || []).some((x) => x.from < info.to && info.from < x.to));
+  const free = (roleId, info) => activePeople(day).filter((p) => C.canDo(p, roleId) && !C.availability(p, day, D.leaves).block && !(wm.get(C.lc(p.name)) || []).some((x) => x.from < info.to && info.from < x.to));
   const canMark = !readOnly();
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Today · ${fmtDay(day)} ${typeChip(plan.type)}</h1><p class="sub">Business day ${day} (10:00 → 10:00). ${saved ? '' : '<b>No plan saved for this day</b> — showing the standard shifts with nobody assigned.'}</p></div>
@@ -297,7 +298,8 @@ async function vGrid(view, mon, days) {
   const plans = Object.fromEntries(days.map((d) => [d, dirty[d] || clone(planOf(d))]));
   const before = Object.fromEntries(range(C.addDays(mon, -7), C.addDays(mon, -1)).filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
   const totals = C.personTotals(days, plans, ctx(), before);
-  const people = activePeople().slice().sort((a, b) => D.settings.roles.findIndex((r) => r.id === a.roles[0]) - D.settings.roles.findIndex((r) => r.id === b.roles[0]) || a.name.localeCompare(b.name));
+  // The week's staff: on the list on Monday, or planned on a day of the week.
+  const people = D.people.filter((p) => C.staffOn(p, mon) || days.some((d) => C.personCode(plans[d], p.name))).slice().sort((a, b) => D.settings.roles.findIndex((r) => r.id === a.roles[0]) - D.settings.roles.findIndex((r) => r.id === b.roles[0]) || a.name.localeCompare(b.name));
   // Each person gets their team's codes (dealer codes for anyone who can deal); an old code stays only where it is already set.
   const byTime = (a, b) => (C.toMin(a.start) - 600 + 1440) % 1440 - (C.toMin(b.start) - 600 + 1440) % 1440;
   const opt = (cur, p) => { const list = hasCodes() ? C.codesFor(p, D.templates).sort((a, b) => ['floor', 'ops', 'dealer'].indexOf(a.team) - ['floor', 'ops', 'dealer'].indexOf(b.team) || byTime(a, b)) : D.templates.filter((t) => !t.retired);
@@ -455,7 +457,7 @@ async function vSlots(view, mon, days) {
     }).join('')}</div>
     <section class="card"><h2>This week per person</h2><div class="tbl"><table><tr><th>Name</th><th class="num">Days</th><th class="num">Hours</th><th>Roles</th><th>Days off</th><th>Check</th></tr>
       ${totals.map((p) => `<tr><td>${esc(p.name)}</td><td class="num">${p.days}</td><td class="num">${p.hours}</td><td>${Object.entries(p.byRole).map(([r, n]) => `<span class="chip">${esc(roleName(r))} ×${n}</span>`).join('')}</td><td class="small">${days.filter((d) => !p.worked.includes(d)).map((d) => C.WD[C.weekday(d)]).join(', ') || '<span style="color:var(--red)">none</span>'}</td><td>${p.warn.map((w) => `<span class="chip red">${esc(w)}</span>`).join('')}</td></tr>`).join('') || '<tr><td colspan="6" class="muted">Nobody planned yet.</td></tr>'}
-      ${activePeople().filter((p) => !totals.some((t) => t.name === p.name)).length ? `<tr><td colspan="6" class="small muted">Not planned this week: ${activePeople().filter((p) => !totals.some((t) => t.name === p.name)).map((p) => esc(p.name)).join(', ')}</td></tr>` : ''}</table></div></section>
+      ${activePeople(mon).filter((p) => !totals.some((t) => t.name === p.name)).length ? `<tr><td colspan="6" class="small muted">Not planned this week: ${activePeople(mon).filter((p) => !totals.some((t) => t.name === p.name)).map((p) => esc(p.name)).join(', ')}</td></tr>` : ''}</table></div></section>
     ${edit ? `<div class="sticky-save"><button class="btn primary" id="saveAll" ${Object.keys(dirty).length ? '' : 'disabled'}>Save ${Object.keys(dirty).length || ''} changed day(s)</button><button class="btn" id="saveWeek">Save the whole week</button>${Object.keys(dirty).length ? '<button class="btn" id="undo">Undo changes</button>' : ''}<span class="small muted">Unsaved days are not used by Today or the cage.</span></div>` : ''}`;
 
   const goWeek = (w) => { if (Object.keys(dirty).length && !confirm('Changes on this week are not saved. Leave them?')) return; dirty = {}; location.hash = '#/planner?w=' + w + '&m=shift'; };
@@ -544,7 +546,7 @@ async function vStaff(view) {
     ${D.people.map((p) => `<tr ${edit ? `class="click" data-id="${esc(p.id)}" style="cursor:pointer"` : ''}><td><b>${esc(p.name)}</b>${p.tipName && p.tipName !== p.name ? `<div class="small muted">tips as ${esc(p.tipName)}</div>` : ''}${p.noAllowance ? '<div><span class="chip amber">No allowance</span></div>' : ''}${p.flexible ? '<div><span class="chip blue">Flexible</span></div>' : ''}</td>
       <td>${(p.roles || []).map((r, k) => `<span class="chip ${k === 0 ? 'dark' : ''}">${esc(roleName(r))}</span>`).join('')}</td><td>${esc(p.employer || 'Everest')}</td>
       <td>${(p.fixedOff || []).map((w) => C.WD[w]).join(', ') || '—'}</td><td>${rosterNames.some((n) => C.lc(n) === C.lc(p.tipName || p.name)) ? '<span class="chip green">✓</span>' : '<span class="chip">not on it</span>'}</td>
-      <td>${p.status === 'inactive' ? '<span class="chip red">inactive</span>' : '<span class="chip green">active</span>'}</td><td class="small">${esc(p.note || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No staff yet.</td></tr>'}</table></div></section>
+      <td>${p.status === 'inactive' ? '<span class="chip red">inactive</span>' : p.lastDay && p.lastDay < bizToday() ? `<span class="chip">left ${esc(fmtDay(p.lastDay))}</span>` : '<span class="chip green">active</span>'}${p.lastDay && p.lastDay >= bizToday() ? `<div class="small muted">last day ${esc(fmtDay(p.lastDay))}</div>` : ''}</td><td class="small">${esc(p.note || '')}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No staff yet.</td></tr>'}</table></div></section>
     <dialog id="dlg"></dialog>`;
   if (!edit) return;
   const dlg = document.getElementById('dlg');
@@ -559,7 +561,8 @@ async function vStaff(view) {
       <fieldset style="border:1px solid var(--line);border-radius:10px"><legend class="small">Usual day off (auto-fill avoids it)</legend><div class="row">${C.WD.map((w, k) => `<label><input type="checkbox" name="off" value="${k}" ${(p.fixedOff || []).includes(k) ? 'checked' : ''}> ${w}</label>`).join('')}</div></fieldset>
       <label><input type="checkbox" name="flexible" ${p.flexible ? 'checked' : ''}> Flexible: not counted in staff usage <span class="small muted">(e.g. a manager who comes and goes as needed; no idle time is counted for them)</span></label>
       <label><input type="checkbox" name="noAllow" ${p.noAllowance ? 'checked' : ''}> No daily allowance 不拿津貼 <span class="small muted">(still on the schedule; Reports shows 0 allowance days)</span></label>
-      <div class="form"><label class="f">Status<select name="status"><option value="active">Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive (left / not scheduled)</option></select></label>
+      <div class="form"><label class="f">Last day 最後上班日 <span class="small muted">(after this week they no longer show in the planner)</span><input type="date" name="lastDay" value="${esc(p.lastDay || '')}"></label>
+      <label class="f">Status<select name="status"><option value="active">Active</option><option value="inactive" ${p.status === 'inactive' ? 'selected' : ''}>Inactive (left / not scheduled)</option></select></label>
       <label class="f">Other spellings (for Excel paste, comma separated)<input type="text" name="aliases" value="${esc((p.aliases || []).join(', '))}" maxlength="120" placeholder="e.g. PB, Pheobe"></label>
       <label class="f">Note<input type="text" name="note" value="${esc(p.note || '')}" maxlength="200"></label></div>
       <div id="dm"></div><div class="row between">${isNew ? '<span></span>' : '<button class="btn danger" value="del" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" id="ok" type="button">Save</button></div></div></form>`;
@@ -568,7 +571,7 @@ async function vStaff(view) {
     dlg.querySelector('#ok').onclick = async () => {
       if (!f.reportValidity()) return;
       const main = f.main.value, others = [...f.querySelectorAll('[name=role]:checked')].map((x) => x.value).filter((x) => x !== main);
-      const data = { name: f.name.value.trim(), tipName: f.tipName.value.trim(), roles: [main, ...others], employer: f.employer.value, fixedOff: [...f.querySelectorAll('[name=off]:checked')].map((x) => +x.value), status: f.status.value, note: f.note.value.trim(), aliases: f.aliases.value.split(',').map((x) => x.trim()).filter(Boolean), ...(f.noAllow.checked ? { noAllowance: true } : {}), ...(f.flexible.checked ? { flexible: true } : {}) };
+      const data = { name: f.name.value.trim(), tipName: f.tipName.value.trim(), roles: [main, ...others], employer: f.employer.value, fixedOff: [...f.querySelectorAll('[name=off]:checked')].map((x) => +x.value), status: f.status.value, lastDay: f.lastDay.value || undefined, note: f.note.value.trim(), aliases: f.aliases.value.split(',').map((x) => x.trim()).filter(Boolean), ...(f.noAllow.checked ? { noAllowance: true } : {}), ...(f.flexible.checked ? { flexible: true } : {}) };
       const id = isNew ? slug(data.name) : p.id;
       if (isNew && D.people.some((x) => x.id === id || C.lc(x.name) === C.lc(data.name))) { dlg.querySelector('#dm').innerHTML = '<div class="msg err">That name is already in the list.</div>'; return; }
       try { await save('person', id, data, isNew ? 0 : p._v); dlg.close(); toast('Saved'); vStaff(view); } catch (e) { dlg.querySelector('#dm').innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
