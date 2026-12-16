@@ -591,13 +591,14 @@ const tipPolicyFrom=()=>settings().tipPolicyFrom||'2026-12-16';
 const SHARE_ON_DAY_OFF=/cage|cashier|service|f&b|fnb/i;
 const groupOn=(n,day)=>{const ts=tipStaffAt(day);for(const [r,x] of [...ts.pool,...ts.personal])if(x.includes(n))return r;return ''};
 function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day);
- const gets=n=>!ab.includes(n)&&(!offOn(day).includes(n)||SHARE_ON_DAY_OFF.test(groupOn(n,day)));
+ /* Service / Cage go by the tip line (Cashier, FnB Service…) or the person's group, since the Cage line may be split among a group with another name. */
+ const gets=(n,share)=>!ab.includes(n)&&(!offOn(day).includes(n)||share||SHARE_ON_DAY_OFF.test(groupOn(n,day)));
  const actors=g=>Object.keys(act).filter(n=>act[n]===g&&!ab.includes(n));
  const split=(amt,ppl)=>{const each=Math.floor(amt/ppl.length*100)/100;return ppl.map((n,i)=>[n,i===ppl.length-1?round2(amt-each*(ppl.length-1)):each])};
  const plusActors=(out,g,each)=>{for(const a of actors(g))if(!out.some(([n])=>n===a))out.push([a,each],[FUND,-each]);return out};
  const person=n=>{if(!onRoster(n,day))return [[n,v]];const g=groupOn(n,day);if(gets(n))return plusActors([[n,v]],g,v);const a=actors(g);return a.length?split(v,a):[[FUND,v]]};
  if(fx.alias[p])return person(fx.alias[p]);const r=fx.group[p];if(!r)return person(p);
- const ppl=roleMembers(r,day).filter(gets);if(!ppl.length){const a=actors(r);return a.length?split(v,a):[[FUND,v]]}
+ const share=SHARE_ON_DAY_OFF.test(p)||SHARE_ON_DAY_OFF.test(r),ppl=roleMembers(r,day).filter(n=>gets(n,share));if(!ppl.length){const a=actors(r);return a.length?split(v,a):[[FUND,v]]}
  const out=split(v,ppl);return plusActors(out,r,Math.floor(v/ppl.length*100)/100)}
 const roleOf=n=>{const ts=tipStaff();for(const [r,x] of [...ts.pool,...ts.personal])if(x.some(y=>y.toLowerCase()===String(n).toLowerCase()))return r;return ''};
 const parseRoles=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(':');return i<0?null:[l.slice(0,i).trim(),l.slice(i+1).split(',').map(x=>x.trim()).filter(Boolean)]}).filter(x=>x&&x[0]);
