@@ -11,6 +11,8 @@ r=await req('/state','PUT',{version:0,state},token);assert.equal(r.status,200);a
 assert.equal((await req('/state','PUT',{version:0,state},token)).status,409);
 const data=await (await req('/state')).json();assert.equal(data.state.queue[0].name,'Tester');
 assert.equal((await req('/state','PUT',{version:1,state:{...state,occupied:[]}},token)).status,400);
+// A room saved before Badugi was added (no Badugi counters) still loads with Badugi lists and still saves.
+{const old=structuredClone(state);for(const k of Object.keys(old.counters))if(k.endsWith(' Badugi'))delete old.counters[k];memory.state=old;const got=await (await req('/state')).json();assert.equal(got.state.counters['50 / 100 Badugi'],1);r=await req('/state','PUT',{version:1,state:old},token);assert.equal(r.status,200);memory.version=1;memory.state=state;}
 assert.equal((await worker.fetch(new Request('https://worker.test/state',{headers:{Origin:'https://evil.test'}}),env)).status,403);
 assert.equal((await req('/logout','POST',{},token)).status,200);assert.equal((await req('/state','PUT',{version:1,state},token)).status,401);
 console.log('PASS: bad login, login, unauthenticated write blocked, authenticated write, shared read, concurrency conflict, validation, CORS, logout revocation');
