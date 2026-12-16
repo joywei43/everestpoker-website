@@ -91,7 +91,7 @@ export async function syncTips(env, day, now, user) {
 async function stats(env, from, to, weeks) {
   const histFrom = addDays(to, -7 * weeks + 1);
   const lo = dayStart(from < histFrom ? from : histFrom) + BIZ_START * HOUR, hi = dayStart(addDays(to, 1)) + BIZ_START * HOUR;
-  const runs = await all(env.DB.prepare('SELECT opened_at,closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?)').bind(hi, lo));
+  const runs = await all(env.DB.prepare('SELECT opened_at,closed_at FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>?').bind(hi, lo));
   const nowS = Math.floor(Date.now() / 1000), end = (r) => Math.min(r.closed_at == null ? nowS : r.closed_at, nowS);
   const tableHours = {};
   for (let d = from; d <= to; d = addDays(d, 1)) {
@@ -174,7 +174,7 @@ export async function handleStaffing(req, env, path, now, reply, user, role) {
     const day = new URL(req.url).searchParams.get('day');
     if (!DAY.test(day || '')) return reply({ error: 'Give a day.' }, 400);
     const a = dayStart(day) + BIZ_START * HOUR, b = a + 24 * HOUR;
-    const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?) ORDER BY table_name,opened_at').bind(b, a));
+    const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>? ORDER BY table_name,opened_at').bind(b, a));
     let tourney = []; try { tourney = await tourneyRuns(env, day, now); } catch (e) { tourney = []; }
     return reply({ day, start: a, end: b, now, runs, tourney });
   }

@@ -154,7 +154,7 @@ export async function handleReport(req, env, path, now, reply, user, role) {
   };
 
   // Table time, split by business day and level.
-  const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at,game_type,blinds FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?)').bind(end, start));
+  const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at,game_type,blinds FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>?').bind(end, start));
   const span = {}, used = {}, tableLevels = {};
   for (const r of runs) {
     const runEnd = Math.min(r.closed_at == null ? now : r.closed_at, now);
@@ -315,7 +315,7 @@ async function tableReport(env, url, now, reply, today, from, to) {
   const days = []; for (let d = from; d <= to; d = addDays(d, 1)) days.push({ day: d, start: opens[d], end: opens[addDays(d, 1)] });
   const start = opens[from], end = Math.min(opens[after], now);
   // Table time.
-  const runs = await all(env.DB.prepare('SELECT opened_at,closed_at,game_type,blinds FROM table_runs WHERE table_name=? AND opened_at<? AND (closed_at IS NULL OR closed_at>?) ORDER BY opened_at').bind(table, end, start));
+  const runs = await all(env.DB.prepare('SELECT opened_at,closed_at,game_type,blinds FROM table_runs WHERE table_name=? AND opened_at<? AND ifnull(closed_at,9223372036854775807)>? ORDER BY opened_at').bind(table, end, start));
   let tableSeconds = 0, first = null, last = null, open = false; const lv = {}, secsByDay = {};
   for (const r of runs) {
     const s0 = Math.max(r.opened_at, start), e0 = Math.min(r.closed_at == null ? now : r.closed_at, end);
