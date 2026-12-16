@@ -30,13 +30,17 @@ export const SHIFT_CODES = [
   { id: 'A', name: 'Afternoon', start: '15:00', end: '23:00', open: true, team: 'ops' },
   { id: 'E', name: 'Evening (cash open)', start: '18:30', end: '02:30', open: true, team: 'ops' },
   { id: 'N', name: 'Night', start: '20:00', end: '04:00', open: true, team: 'ops' },
-  { id: 'DA', name: 'Dealer A', start: '13:00', end: '21:00', open: true, team: 'dealer', role: 'dealer' },
-  { id: 'DB', name: 'Dealer B', start: '15:00', end: '23:00', open: true, team: 'dealer', role: 'dealer' },
-  { id: 'DC', name: 'Dealer C', start: '17:00', end: '01:00', open: true, team: 'dealer', role: 'dealer' },
-  { id: 'DD', name: 'Dealer D', start: '19:00', end: '03:00', open: true, team: 'dealer', role: 'dealer' },
-  { id: 'DE', name: 'Dealer E', start: '21:00', end: '05:00', open: true, team: 'dealer', role: 'dealer' },
+  // Dealer codes are named by their start hour (17 Dec 2026): D13 and D15 for tournaments, D17–D21 for the cash game.
+  { id: 'D13', name: 'Dealer 13:00', start: '13:00', end: '21:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D15', name: 'Dealer 15:00', start: '15:00', end: '23:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D17', name: 'Dealer 17:00', start: '17:00', end: '01:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D18', name: 'Dealer 18:00', start: '18:00', end: '02:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D19', name: 'Dealer 19:00', start: '19:00', end: '03:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D20', name: 'Dealer 20:00', start: '20:00', end: '04:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'D21', name: 'Dealer 21:00', start: '21:00', end: '05:00', open: true, team: 'dealer', role: 'dealer' },
 ];
-// The first business day these codes are used. Saved days before it keep the times their codes had.
+// Codes replaced by another code with the same hours: days from SHIFT_CODES_FROM that use them are moved to the new code.
+export const CODE_RENAMES = { DA: 'D13', DB: 'D15', DC: 'D17', DD: 'D19', DE: 'D21' };
 export const SHIFT_CODES_FROM = '2026-12-16';
 export const TEAMS = [{ id: 'ops', name: 'Operation team' }, { id: 'dealer', name: 'Dealers' }];
 // What switching to SHIFT_CODES changes: codes to add or change, and other shift codes to keep for old days only.
@@ -55,6 +59,18 @@ export function keepTimes(plan, timeChanged) {
   let changed = false;
   const shifts = plan.shifts.map((s) => { const t = timeChanged.get(s.tpl); if (!t || s.start || s.end) return s; changed = true; return { ...s, start: t.start, end: t.end }; });
   return changed ? { ...plan, shifts } : null;
+}
+// A saved plan with renamed codes moved to their new code (CODE_RENAMES); shifts that end up on the same code are merged.
+// Returns null when nothing changes.
+export function renameCodes(plan, renames = CODE_RENAMES) {
+  if (!plan || !Array.isArray(plan.shifts) || !plan.shifts.some((s) => renames[s.tpl])) return null;
+  const out = [];
+  for (const s of plan.shifts) {
+    const tpl = renames[s.tpl] || s.tpl, same = out.find((x) => x.tpl === tpl && !x.start && !x.end && !s.start && !s.end);
+    if (!same) { out.push({ ...s, tpl, assign: JSON.parse(JSON.stringify(s.assign || {})) }); continue; }
+    for (const [r, l] of Object.entries(s.assign || {})) same.assign[r] = [...new Set([...(same.assign[r] || []), ...(l || [])])];
+  }
+  return { ...plan, shifts: out };
 }
 // Codes a person may be given in the planner: their team's codes (dealer codes for anyone who can deal), never retired ones.
 export function codesFor(person, templates) {
@@ -320,6 +336,8 @@ export function parseSheet(rows, people, templates, year, today) {
   const cols = rows[hi].map(dateOf), days = cols.filter(Boolean);
   const names = new Map(); for (const p of people) for (const n of [p.name, ...(p.aliases || [])]) if (n) names.set(lc(n), p);
   const codes = new Map((templates || []).map((t) => [lc(t.id), t.id]));
+  // An old code that was renamed (DD → D19) reads as its new code once the new one exists.
+  for (const [o, n] of Object.entries(CODE_RENAMES)) if ((templates || []).some((t) => t.id === n) && (!codes.has(lc(o)) || (templates || []).some((t) => t.id === o && t.retired))) codes.set(lc(o), n);
   const retired = new Set((templates || []).filter((t) => t.retired).map((t) => t.id));
   const entries = [], unknownNames = [], unknownRows = [], unknownCodes = new Set(), oldCodes = new Set();
   for (const r of rows.slice(hi + 1)) {
@@ -416,7 +434,7 @@ export const extraHours = (plan) => Math.round(extraRuns(plan).reduce((s, r) => 
 // ---------- Excel template ----------
 // The schedule as rows for xlsx.js writeXlsx: title, weekday row, date row, one row per person (Dept, Name, a code per day),
 // a head count, and a second sheet with the codes. Days already planned show OFF for whoever is not working. The planner's Excel upload reads the same layout back.
-export const CODE_FILL = { O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', DA: '#C6E9CF', DB: '#BFE0F7', DC: '#FDE9B0', DD: '#E3D3F2', DE: '#F6C8B5' };
+export const CODE_FILL = { O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', D13: '#C6E9CF', D15: '#BFE0F7', D17: '#FDE9B0', D18: '#F3E2C7', D19: '#E3D3F2', D20: '#D9D2F0', D21: '#F6C8B5' };
 export function scheduleTemplate({ days, people, plans, templates, settings }) {
   const S = settingsOf(settings), codes = (templates || []).filter((t) => t.open && !t.retired);
   const roleOrder = (p) => { const r = (p.roles || [])[0]; return r === 'dealer' ? 100 : Math.max(0, S.roles.findIndex((x) => x.id === r)); };
