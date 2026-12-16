@@ -81,3 +81,22 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   assert.deepEqual(tipWeek('2027-01-01'), ['2026-12-28', '2027-01-03']);
   console.log('PASS cage tip week: Sat–Fri to 11 Dec, 12–20 Dec, then Mon–Sun');
 }
+
+// Tips per person count only unpaid days: up to 11 Dec all paid; a weekly payout after 17 Dec moves the line to the end of its period.
+{
+  let E = [], SET = {};
+  const f = new Function('liveEntries', 'settings', [take("const TIP_PAID_BASE="), take('const weeklyPaid='), take('function tipsPaidThrough('), take('function tipCounts(')].join('\n') + '\nreturn {tipsPaidThrough,tipCounts};');
+  const X = f(() => E, () => SET);
+  const earn = (date) => ({ type: 'close_day', date }), week = (date, from, to) => ({ type: 'tip_pay', date, period: { from, to } }), one = (date) => ({ type: 'tip_pay', date });
+  // The clearing of old tips (whatever day it was keyed) and every day up to 11 Dec are left out; 12 Dec on counts.
+  E = [week('2026-12-14', '2026-12-05', '2026-12-13')];
+  let t = X.tipsPaidThrough(); assert.equal(t, '2026-12-11');
+  assert.equal(X.tipCounts(earn('2026-12-11'), t), false); assert.equal(X.tipCounts(earn('2026-12-12'), t), true);
+  assert.equal(X.tipCounts(E[0], t), false, 'old clearing payout no longer comes off group lines');
+  assert.equal(X.tipCounts(one('2026-12-18'), t), true, 'an advance paid this week still comes off the person');
+  // 21 Dec payout for 12–20 Dec: those days and the payout drop out; 21 Dec on counts.
+  E.push(week('2026-12-21', '2026-12-12', '2026-12-20')); t = X.tipsPaidThrough(); assert.equal(t, '2026-12-20');
+  assert.equal(X.tipCounts(earn('2026-12-20'), t), false); assert.equal(X.tipCounts(earn('2026-12-21'), t), true);
+  assert.equal(X.tipCounts(one('2026-12-18'), t), false); assert.equal(X.tipCounts(E[1], t), false);
+  console.log('PASS cage tips held: only unpaid days count per person (paid through 11 Dec, then each weekly payout)');
+}

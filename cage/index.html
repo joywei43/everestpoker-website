@@ -154,6 +154,7 @@ function balances(upTo){
  /* Insurance chips are changed to cash at every close, so the pouch starts from 0 after the last close: only the business days after it count. */
  const lastClose=liveEntries().filter(e=>e.type==='close_day'&&e.date>=st.openDate&&(!upTo||e.date<=upTo)).reduce((m,e)=>e.date>m?e.date:m,'');
  if(lastClose)b.ins_chips=0;
+ const tpt=tipsPaidThrough();
  for(const e of liveEntries()){
   if(upTo&&e.date>upTo)continue;if(e.date<st.openDate)continue;if(e.type==='ins'&&e.date>=INS_LINK)continue;
   for(const g of e.legs||[]){
@@ -166,7 +167,7 @@ function balances(upTo){
    else if(g.a==='box')b.box+=g.v;
    else if(g.a==='prepaid')b.prepaid[g.p]=round2((b.prepaid[g.p]||0)+g.v);
    else if(g.a==='fx'){const f=b.fx[g.cur]=b.fx[g.cur]||{amt:0,php:0};f.amt=round2(f.amt+g.fv);f.php=round2(f.php+g.v)}
-   else if(g.a==='tipsheld'){b.tipsheld=(b.tipsheld||0)+g.v;if(g.p){b.tipsBy=b.tipsBy||{};/* Tips earned are split by who worked that day; tips paid out come off the person named, as they are. */for(const [n,v] of (e.type==='tip_pay'?[[g.p,g.v]]:tipTo(g.p,g.v,e.date)))b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)}}
+   else if(g.a==='tipsheld'){b.tipsheld=(b.tipsheld||0)+g.v;if(g.p&&tipCounts(e,tpt)){b.tipsBy=b.tipsBy||{};/* Tips earned are split by who worked that day; tips paid out come off the person named, as they are. */for(const [n,v] of (e.type==='tip_pay'?[[g.p,g.v]]:tipTo(g.p,g.v,e.date)))b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)}}
    else{const k=g.a+'_'+g.m;b[k]=(b[k]||0)+chipLegV(e,g)}
   }}
  const il=insLive();if(il)for(const [d,x] of Object.entries(il.days)){if(d<st.openDate||d<INS_LINK||(upTo&&d>upTo)||(lastClose&&d<=lastClose))continue;b.ins_chips=round2((b.ins_chips||0)+x.net)}
@@ -321,7 +322,7 @@ function vOverview(){
  ${(()=>{const pp=Object.entries(b.prepaid||{}).filter(([,v])=>Math.abs(v)>0.001);return pp.length?card('Prepaid with partners 預付款',pp.reduce((s,[,v])=>s+v,0),'Paid ahead from the cash float, used for rooms. Not counted at close. 已預付，不用點數。',pp.map(([n,v])=>`<div class="row"><span class="sub">${esc(n)}</span><span class="num">${peso(v)}</span></div>`).join('')):''})()}
  ${card('Foreign cash held',FX_CUR.reduce((s,c)=>s+((b.fx||{})[c]||{php:0}).php,0),'Company advance at locked rates: '+fxLine(b.fx||{}))}
  ${(()=>{const u=payrollUnpaid();return u.length?card('Payroll not paid yet 待付薪資',u.reduce((x,b)=>x+b.net,0),'Manpower agency bills, already in the month\'s cost. Pay in Manpower. 已計入成本，付款請到 Manpower。',u.map(b=>`<div class="row"><span class="sub">${esc(b.m)} · ${esc(b.period)}${b.payout?' · due '+esc(b.payout):''}</span><span class="num">${peso(b.net)}</span></div>`).join('')):''})()}
- ${card('Staff tips held',Math.round(b.tipsheld||0),`Owed to staff, kept in the cash float${Math.abs(b.tip_cash||0)>0.001?` (old tip envelope: ${peso(b.tip_cash||0)})`:''}`,Object.entries(b.tipsBy||{}).filter(([,v])=>Math.abs(v)>0.001).map(([n,v])=>`<div class="row"><span class="sub">${esc(n)}</span><span class="num">${tpeso(v)}</span></div>`).join(''))}</div>
+ ${card('Staff tips held',Math.round(b.tipsheld||0),`Owed to staff, kept in the cash float${Math.abs(b.tip_cash||0)>0.001?` (old tip envelope: ${peso(b.tip_cash||0)})`:''} · per person from ${addDay(tipsPaidThrough(),1)}${(()=>{const pp=Object.values(b.tipsBy||{}).reduce((x,v)=>x+v,0);return Math.abs(pp-(b.tipsheld||0))>=1?` (people ${peso(Math.round(pp))}; ${peso(Math.round((b.tipsheld||0)-pp))} left from paid days)`:''})()}`,Object.entries(b.tipsBy||{}).filter(([,v])=>Math.abs(v)>0.001).map(([n,v])=>`<div class="row"><span class="sub">${esc(n)}</span><span class="num">${tpeso(v)}</span></div>`).join(''))}</div>
  <h2>Profit and loss · ${m} <select id="ov-month" style="width:auto;margin-left:8px">${allMonths().map(x=>`<option ${x===m?'selected':''}>${x}</option>`).join('')}</select></h2>
  <div class="grid g2"><div class="card"><table><tr><th>Income</th><th class="r">Amount</th></tr>${pl.inc.map(([c,v])=>`<tr><td>${esc(c)}</td><td class="r num">${peso(v)}</td></tr>`).join('')}
  <tr><td><b>Total income</b></td><td class="r num"><b>${peso(pl.incT)}</b></td></tr></table></div>
@@ -575,6 +576,13 @@ const MON_NAMES=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','No
 const tipMonths=()=>{const o=[],st=settings().openDate||bizDay();let m=st.slice(0,7);const e=bizDay().slice(0,7);while(m<=e&&o.length<36){o.push(m);m=addDay(m+'-01',32).slice(0,7)}return o.reverse()};
 /* The last day a tip payout covers: its period, or the day before it was paid. */
 const tipPeriodTo=e=>(e.period&&e.period.to)||addDay(e.date,-1);
+/* Tips per person count only the days not paid yet. Days already paid are left out, earnings and payouts alike, so a later change to
+   the tip rules, groups, names or days off can no longer move old, paid tips between people (that left group lines such as
+   FnB Service or Cashier below zero). Everything up to 11 Dec 2026 was paid out; weekly payouts made after this change move the line. */
+const TIP_PAID_BASE='2026-12-11',TIP_PAID_SET='2026-12-17';
+const weeklyPaid=e=>e.type==='tip_pay'&&e.period&&e.period.to;
+function tipsPaidThrough(){let t=settings().tipsPaidThrough||TIP_PAID_BASE;for(const e of liveEntries())if(weeklyPaid(e)&&e.date>TIP_PAID_SET&&e.period.to>t)t=e.period.to;return t}
+function tipCounts(e,tpt){return !weeklyPaid(e)&&e.date>tpt}/* a weekly payout clears its whole period, so neither it nor the days it paid count */
 const lastTipPaidTo=()=>liveEntries().filter(e=>e.type==='tip_pay').map(tipPeriodTo).sort().pop()||null;
 /* Weekly tip payout: everyone is paid a whole peso, rounded up; the Incentive fund pays for the rounding (its payout is smaller). */
 function weeklySplit(){const tb=Object.entries(balances().tipsBy||{}).filter(([,v])=>Math.abs(v)>0.001);const rows=tb.filter(([n])=>n!==FUND).map(([n,v])=>({n,held:round2(v),pay:v>0?Math.ceil(round2(v)-1e-9):0}));
