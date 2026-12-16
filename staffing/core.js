@@ -275,7 +275,11 @@ export function hourGaps(plan, ctx) {
 export function setPersonShift(plan, person, code, templates) {
   // A code can fix the role (AFM, AFM-A … = Acting Floor): whoever takes it works that role that day.
   const tpl = (templates || []).find((t) => t.id === code) || {};
-  const p = JSON.parse(JSON.stringify(plan || { type: 'regular', shifts: [] })), k = lc(person.name), role = tpl.role || (person.roles || [])[0] || 'floor';
+  // An Operation-team code for a dealer who can also do another job (Wilmer: dealer + floor) means that other job:
+  // e.g. Wilmer on E when Cey is off is the acting Floor for the actual hours of E.
+  const roles = person.roles || [], other = roles.find((r) => r !== 'dealer');
+  const role = tpl.role || (tpl.team === 'ops' && roles[0] === 'dealer' && other ? other : roles[0]) || 'floor';
+  const p = JSON.parse(JSON.stringify(plan || { type: 'regular', shifts: [] })), k = lc(person.name);
   for (const s of p.shifts || []) for (const r of Object.keys(s.assign || {})) s.assign[r] = (s.assign[r] || []).filter((n) => lc(n) !== k);
   p.shifts = (p.shifts || []).filter((s) => !((templates || []).find((t) => t.id === s.tpl) || {}).open || Object.values(s.assign || {}).some((l) => l.length) || s.tpl === code);
   if (code) {

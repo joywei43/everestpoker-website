@@ -26,6 +26,10 @@ assert.equal(ids({ roles: ['cage'] }), 'O A E N'); assert.equal(ids({ roles: ['d
 let plan = setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['floor', 'dealer'] }, 'DD', after);
 plan = setPersonShift(plan, { name: 'Cey', roles: ['floor', 'dealer'] }, 'E', after);
 assert.deepEqual(plan.shifts.map((s) => [s.tpl, Object.keys(s.assign)[0]]), [['DD', 'dealer'], ['E', 'floor']]);
+// Wilmer (main job dealer, can do Floor) on an Operation code = acting Floor for those hours; a dealer with no other job stays dealer.
+assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['dealer', 'floor'] }, 'E', after).shifts[0].assign, { floor: ['Wilmer'] });
+assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['dealer', 'floor'] }, 'DD', after).shifts[0].assign, { dealer: ['Wilmer'] });
+assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, { name: 'Naj', roles: ['dealer'] }, 'O', after).shifts[0].assign, { dealer: ['Naj'] });
 
 // Year: 1/5 typed in December is next January.
 assert.equal(parseSheet([['Name', '12/30', '1/5'], ['Cey', 'E', 'O']], [{ name: 'Cey', roles: ['floor'] }], after, 2026, '2026-12-20').days.join(), '2026-12-30,2027-01-05');
