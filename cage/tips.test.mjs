@@ -9,11 +9,11 @@ function take(start) {
   for (; j < src.length; j++) { const c = src[j]; if (c === '{' || c === '(' || c === '[') { depth++; seen = true; } else if (c === '}' || c === ')' || c === ']') depth--; else if (depth === 0 && (c === ';' || (c === '\n' && seen))) break; }
   return src.slice(i, j + 1);
 }
-const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc('];
+const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc(', 'function heldAfter(', 'function tipsHeldCsv(', 'function closeInfoOf('];
 const onRoster = "const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};";
-const code = `let SET={};const S={shifts:{}};const settings=()=>SET;const round2=x=>Math.round(x*100)/100;const num=x=>+String(x||0).replace(/,/g,'')||0;const tipStaff=()=>tipStaffAt('9999');
+const code = `let SET={};const liveEntries=()=>[];const S={shifts:{}};const settings=()=>SET;const round2=x=>Math.round(x*100)/100;const num=x=>+String(x||0).replace(/,/g,'')||0;const tipStaff=()=>tipStaffAt('9999');
 ${names.map(take).join('\n')}\n${onRoster}
-return {S,setSettings:(x)=>{SET=x},tipTo,tipAlloc};`;
+return {S,setSettings:(x)=>{SET=x},tipTo,tipAlloc,heldAfter,tipsHeldCsv};`;
 const T = new Function(code)();
 T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]] },
   tipSplit: [['Dealers', 55], ['MGM', 10], ['Consultant', 10], ['Floor', 7], ['Supervisor', 4], ['Cage', 4], ['Service', 6], ['Employee incentive', 4]],
@@ -49,9 +49,20 @@ let al = T.tipAlloc(dealers, [], true);
 assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj, al.Ysay], [1375, 1375, 1375, 1375, undefined]);
 assert.deepEqual([al.Owner, al.Geraldine, al.Cey, al.Phoebe, al.Cashier, al['FnB Service'], al[F]], [1000, 1000, 700, 400, 400, 600, 400]);
 assert.equal(Object.values(al).reduce((s, v) => s + v, 0), 10000, 'every chip handed out');
+// Centavos are kept at close (no rounding up until the Monday payout): 1,234 of dealer tips.
+al = T.tipAlloc([{ n: 'Wilmer', a: '1234' }], [], false);
+assert.deepEqual([al.Wilmer, al['FnB Service'], al.Cey, al.Cashier], [678.7, 74.04, 86.38, 49.36]);
+assert.equal(Math.round(Object.values(al).reduce((s, v) => s + v, 0) * 100) / 100, 1234, 'still every chip');
+// Pending per person after the close: held before + today (Cashier group split in centavos, Cay off still shares).
+T.S.shifts[D] = { off: ['Cay'] };
+const h = T.heldAfter({ Jhianna: 100.5, Owner: 50 }, { Cashier: 49.37, Cey: 10 }, D);
+assert.deepEqual(h.Jhianna, { before: 100.5, today: 24.68, held: 125.18 }); assert.deepEqual(h.Cay, { before: 0, today: 24.69, held: 24.69 });
+assert.deepEqual(h.Owner, { before: 50, today: 0, held: 50 }); assert.equal(h.Cey.held, 10);
+const csv = T.tipsHeldCsv({ day: D, closeInfo: { tipsHeld: h } }).split('\r\n');
+assert.equal(csv[0], 'Business day,Name,Held before,Earned today,Held after close'); assert.ok(csv.includes(D + ',Jhianna,100.50,24.68,125.18')); assert.equal(csv.at(-1), D + ',Total,,,209.87');
 // Normal day: each dealer keeps 55% of their own.
 al = T.tipAlloc(dealers, [], false); assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj], [3300, 1650, 550, undefined]);
-console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling');
+console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling, centavos kept, pending per person + CSV');
 
 // Tip week: Sat–Fri up to 11 Dec, 12–20 Dec one week, then Mon–Sun.
 {
