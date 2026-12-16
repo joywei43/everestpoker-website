@@ -87,6 +87,8 @@ export function renameCodes(plan, renames = CODE_RENAMES, floorCodes = FLOOR_COD
   }
   return { ...plan, shifts: out };
 }
+// On the staff list for a day: active, and not past their last day (people who left keep their earlier weeks).
+export const staffOn = (p, day) => !!p && p.status !== 'inactive' && !(p.lastDay && day && day > p.lastDay);
 // Codes a person may be given in the planner: their team's codes (dealer codes for anyone who can deal), never retired ones.
 export function codesFor(person, templates) {
   const roles = (person && person.roles) || [], dealer = roles.includes('dealer'), ops = roles.some((r) => r !== 'dealer');
@@ -223,7 +225,7 @@ export function personTotals(days, plans, ctx, before = {}) {
 export function autoFill(days, plans, ctx, before = {}) {
   const { templates, settings, people, leaves } = ctx, S = settingsOf(settings);
   const out = JSON.parse(JSON.stringify(plans)), unfilled = [];
-  const active = (people || []).filter((p) => p.status !== 'inactive');
+  const active = (people || []).filter((p) => p.status !== 'inactive' && !(p.lastDay && days.at(0) > p.lastDay));
   const load = new Map(active.map((p) => [lc(p.name), 0]));
   const streak = new Map(active.map((p) => [lc(p.name), 0]));
   const prev = Object.keys(before).sort();
@@ -453,7 +455,7 @@ export const CODE_FILL = { FO: '#6FBF86', FE: '#5DAFC8', FN: '#D49494', O: '#9BD
 export function scheduleTemplate({ days, people, plans, templates, settings }) {
   const S = settingsOf(settings), codes = (templates || []).filter((t) => t.open && !t.retired);
   const roleOrder = (p) => { const r = (p.roles || [])[0]; return r === 'dealer' ? 100 : Math.max(0, S.roles.findIndex((x) => x.id === r)); };
-  const list = (people || []).filter((p) => p.status !== 'inactive').slice().sort((a, b) => roleOrder(a) - roleOrder(b) || a.name.localeCompare(b.name));
+  const list = (people || []).filter((p) => staffOn(p, days.at(0)) || days.some((d) => plans && plans[d] && personCode(plans[d], p.name))).slice().sort((a, b) => roleOrder(a) - roleOrder(b) || a.name.localeCompare(b.name));
   const roleName = (id) => (S.roles.find((r) => r.id === id) || { name: id || '' }).name;
   const last = 2 + days.length - 1, col = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
   const first = 4, end = first + list.length - 1;
