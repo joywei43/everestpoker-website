@@ -30,6 +30,11 @@ export const SHIFT_CODES = [
   { id: 'A', name: 'Afternoon', start: '15:00', end: '23:00', open: true, team: 'ops' },
   { id: 'E', name: 'Evening (cash open)', start: '18:30', end: '02:30', open: true, team: 'ops' },
   { id: 'N', name: 'Night', start: '20:00', end: '04:00', open: true, team: 'ops' },
+  // Floor codes (17 Dec 2026): whoever is on FO / FE / FN is that day's Floor and takes the Floor tip share
+  // (someone outside the Floor tip group, e.g. Wilmer when Cey is off, goes to the cage as acting Floor).
+  { id: 'FO', name: 'Floor opening', start: '12:30', end: '20:30', open: true, team: 'floor', role: 'floor' },
+  { id: 'FE', name: 'Floor evening', start: '18:30', end: '02:30', open: true, team: 'floor', role: 'floor' },
+  { id: 'FN', name: 'Floor night', start: '20:00', end: '04:00', open: true, team: 'floor', role: 'floor' },
   // Dealer codes are named by their start hour (17 Dec 2026): D13 and D15 for tournaments, D17–D21 for the cash game.
   { id: 'D13', name: 'Dealer 13:00', start: '13:00', end: '21:00', open: true, team: 'dealer', role: 'dealer' },
   { id: 'D15', name: 'Dealer 15:00', start: '15:00', end: '23:00', open: true, team: 'dealer', role: 'dealer' },
@@ -42,7 +47,9 @@ export const SHIFT_CODES = [
 // Codes replaced by another code with the same hours: days from SHIFT_CODES_FROM that use them are moved to the new code.
 export const CODE_RENAMES = { DA: 'D13', DB: 'D15', DC: 'D17', DD: 'D19', DE: 'D21' };
 export const SHIFT_CODES_FROM = '2026-12-16';
-export const TEAMS = [{ id: 'ops', name: 'Operation team' }, { id: 'dealer', name: 'Dealers' }];
+export const TEAMS = [{ id: 'floor', name: 'Floor' }, { id: 'ops', name: 'Operation team' }, { id: 'dealer', name: 'Dealers' }];
+// From SHIFT_CODES_FROM, a Floor on an Operation code moves to the Floor code with the same hours.
+export const FLOOR_CODES = { O: 'FO', E: 'FE', N: 'FN' };
 // What switching to SHIFT_CODES changes: codes to add or change, and other shift codes to keep for old days only.
 export function codeChanges(templates) {
   const have = new Map((templates || []).map((t) => [t.id, t])), same = (a, b) => ['name', 'start', 'end', 'team', 'role'].every((k) => (a[k] || '') === (b[k] || '')) && !!a.open === !!b.open && !a.retired;
@@ -62,10 +69,18 @@ export function keepTimes(plan, timeChanged) {
 }
 // A saved plan with renamed codes moved to their new code (CODE_RENAMES); shifts that end up on the same code are merged.
 // Returns null when nothing changes.
-export function renameCodes(plan, renames = CODE_RENAMES) {
-  if (!plan || !Array.isArray(plan.shifts) || !plan.shifts.some((s) => renames[s.tpl])) return null;
-  const out = [];
+export function renameCodes(plan, renames = CODE_RENAMES, floorCodes = FLOOR_CODES) {
+  if (!plan || !Array.isArray(plan.shifts)) return null;
+  // A Floor on O / E / N moves to FO / FE / FN (only the floor people; the others stay on the Operation code).
+  const split = [];
   for (const s of plan.shifts) {
+    const f = floorCodes[s.tpl], fl = (s.assign && s.assign.floor) || [];
+    if (f && fl.length && !s.start && !s.end) { const rest = { ...s.assign }; delete rest.floor; split.push({ tpl: f, assign: { floor: fl } }); if (Object.values(rest).some((l) => (l || []).length)) split.push({ ...s, assign: rest }); }
+    else split.push(s);
+  }
+  if (!split.some((s) => renames[s.tpl]) && split.length === plan.shifts.length && split.every((s, i) => s === plan.shifts.at(i))) return null;
+  const out = [];
+  for (const s of split) {
     const tpl = renames[s.tpl] || s.tpl, same = out.find((x) => x.tpl === tpl && !x.start && !x.end && !s.start && !s.end);
     if (!same) { out.push({ ...s, tpl, assign: JSON.parse(JSON.stringify(s.assign || {})) }); continue; }
     for (const [r, l] of Object.entries(s.assign || {})) same.assign[r] = [...new Set([...(same.assign[r] || []), ...(l || [])])];
@@ -75,7 +90,7 @@ export function renameCodes(plan, renames = CODE_RENAMES) {
 // Codes a person may be given in the planner: their team's codes (dealer codes for anyone who can deal), never retired ones.
 export function codesFor(person, templates) {
   const roles = (person && person.roles) || [], dealer = roles.includes('dealer'), ops = roles.some((r) => r !== 'dealer');
-  return (templates || []).filter((t) => t.open && !t.retired && (!t.team || (t.team === 'dealer' ? dealer : ops)));
+  return (templates || []).filter((t) => t.open && !t.retired && (!t.team || (t.team === 'dealer' ? dealer : t.team === 'floor' ? roles.includes('floor') : ops)));
 }
 export const settingsOf = (s) => ({ ...DEFAULT_SETTINGS, ...(s || {}), roles: (s && Array.isArray(s.roles) && s.roles.length ? s.roles : DEFAULT_ROLES) });
 export const lc = (s) => String(s || '').trim().toLowerCase();
@@ -434,7 +449,7 @@ export const extraHours = (plan) => Math.round(extraRuns(plan).reduce((s, r) => 
 // ---------- Excel template ----------
 // The schedule as rows for xlsx.js writeXlsx: title, weekday row, date row, one row per person (Dept, Name, a code per day),
 // a head count, and a second sheet with the codes. Days already planned show OFF for whoever is not working. The planner's Excel upload reads the same layout back.
-export const CODE_FILL = { O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', D13: '#C6E9CF', D15: '#BFE0F7', D17: '#FDE9B0', D18: '#F3E2C7', D19: '#E3D3F2', D20: '#D9D2F0', D21: '#F6C8B5' };
+export const CODE_FILL = { FO: '#6FBF86', FE: '#5DAFC8', FN: '#D49494', O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', D13: '#C6E9CF', D15: '#BFE0F7', D17: '#FDE9B0', D18: '#F3E2C7', D19: '#E3D3F2', D20: '#D9D2F0', D21: '#F6C8B5' };
 export function scheduleTemplate({ days, people, plans, templates, settings }) {
   const S = settingsOf(settings), codes = (templates || []).filter((t) => t.open && !t.retired);
   const roleOrder = (p) => { const r = (p.roles || [])[0]; return r === 'dealer' ? 100 : Math.max(0, S.roles.findIndex((x) => x.id === r)); };
@@ -453,7 +468,7 @@ export function scheduleTemplate({ days, people, plans, templates, settings }) {
   // Only columns A–B hold text; the bar cells are empty (colour only), so an upload never reads them as shifts.
   const H0 = 12, HN = 18; // 12:00 → 06:00
   const covers = (t, h) => { const a = (toMin(t.start) - H0 * 60 + 1440) % 1440, b = a + hoursOf(t.start, t.end) * 60; return a < (h + 1) * 60 && b > h * 60; };
-  const teamOrder = (t) => (t.team === 'dealer' ? 1 : 0);
+  const teamOrder = (t) => (t.team === 'floor' ? 0 : t.team === 'dealer' ? 2 : 1);
   const guide = codes.slice().sort((a, b) => teamOrder(a) - teamOrder(b) || (toMin(a.start) - H0 * 60 + 1440) % 1440 - (toMin(b.start) - H0 * 60 + 1440) % 1440);
   rows.push([], [{ v: 'Shift times · check before typing a code', s: 7 }],
     [{ v: 'Code', s: 1 }, { v: 'Time', s: 1 }, ...Array.from({ length: HN }, (_, h) => ({ v: String((H0 + h) % 24).padStart(2, '0'), s: 1 }))],

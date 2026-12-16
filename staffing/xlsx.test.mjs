@@ -22,16 +22,22 @@ assert.equal(shiftInfo(kept.shifts[0], after).start, '17:00', 'old day still 17:
 // Second switch (17 Dec): DA–DE renamed by start hour. They are retired, and saved days move to the new names.
 const live = [...SHIFT_CODES.filter((c) => c.team === 'ops'), ...Object.entries({ DA: '13:00', DB: '15:00', DC: '17:00', DD: '19:00', DE: '21:00' }).map(([id, st]) => ({ id, name: id, start: st, end: '', open: true, team: 'dealer', role: 'dealer', _v: 1 }))];
 const ch2 = codeChanges(live);
-assert.deepEqual(ch2.set.map((c) => c.id), ['D13', 'D15', 'D17', 'D18', 'D19', 'D20', 'D21']); assert.deepEqual(ch2.retire.map((t) => t.id), ['DA', 'DB', 'DC', 'DD', 'DE']);
+assert.deepEqual(ch2.set.map((c) => c.id), ['FO', 'FE', 'FN', 'D13', 'D15', 'D17', 'D18', 'D19', 'D20', 'D21']); assert.deepEqual(ch2.retire.map((t) => t.id), ['DA', 'DB', 'DC', 'DD', 'DE']);
 const dayOld = { type: 'regular', shifts: [{ tpl: 'DD', assign: { dealer: ['Mhaiy'] } }, { tpl: 'D19', assign: { dealer: ['Naj'] } }, { tpl: 'E', assign: { floor: ['Cey'] } }] };
-assert.deepEqual(renameCodes(dayOld).shifts, [{ tpl: 'D19', assign: { dealer: ['Mhaiy', 'Naj'] } }, { tpl: 'E', assign: { floor: ['Cey'] } }]);
-assert.equal(renameCodes({ type: 'regular', shifts: [{ tpl: 'E', assign: {} }] }), null);
+assert.deepEqual(renameCodes(dayOld).shifts, [{ tpl: 'D19', assign: { dealer: ['Mhaiy', 'Naj'] } }, { tpl: 'FE', assign: { floor: ['Cey'] } }]);
+// Floor on an Operation code moves to the Floor code; the rest of that shift stays (Wilmer acting Floor on O, Cay cage on O).
+assert.deepEqual(renameCodes({ type: 'regular', shifts: [{ tpl: 'O', assign: { cage: ['Cay'], floor: ['Wilmer'] } }, { tpl: 'D19', assign: { dealer: ['Naj'] } }] }).shifts, [{ tpl: 'FO', assign: { floor: ['Wilmer'] } }, { tpl: 'O', assign: { cage: ['Cay'] } }, { tpl: 'D19', assign: { dealer: ['Naj'] } }]);
+// FO / FE / FN always work as Floor, and only people who can do Floor see them.
+assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['dealer', 'floor'] }, 'FE', SHIFT_CODES).shifts[0].assign, { floor: ['Wilmer'] });
+assert.equal(codesFor({ roles: ['cage'] }, SHIFT_CODES).map((t) => t.id).join(' '), 'O A E N');
+assert.ok(['FO', 'FE', 'FN'].every((c) => codesFor({ roles: ['dealer', 'floor'] }, SHIFT_CODES).some((t) => t.id === c)));
+assert.equal(renameCodes({ type: 'regular', shifts: [{ tpl: 'E', assign: { cage: ['Cay'] } }] }), null);
 // An upload typed with the old names reads as the new ones.
 assert.deepEqual(parseSheet([['Name', '12/20', '12/21'], ['Naj', 'DD', 'DE']], [{ name: 'Naj', roles: ['dealer'] }], [...after, ...ch2.retire.map((t) => ({ ...t, retired: true }))], 2026).entries.map((e) => e.code), ['D19', 'D21']);
 
 // Planner list: ops codes for the operation team, dealer codes for dealers, both for a floor who can deal; no retired codes.
 const ids = (p) => codesFor(p, after).map((t) => t.id).join(' ');
-assert.equal(ids({ roles: ['cage'] }), 'O A E N'); assert.equal(ids({ roles: ['dealer'] }), 'D13 D15 D17 D18 D19 D20 D21'); assert.equal(ids({ roles: ['floor', 'dealer'] }), 'O A E N D13 D15 D17 D18 D19 D20 D21');
+assert.equal(ids({ roles: ['cage'] }), 'O A E N'); assert.equal(ids({ roles: ['dealer'] }), 'D13 D15 D17 D18 D19 D20 D21'); assert.equal(ids({ roles: ['floor', 'dealer'] }), 'O A E N FO FE FN D13 D15 D17 D18 D19 D20 D21');
 // Dealer codes work as Dealer whatever the main job; ops codes as the main job.
 let plan = setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['floor', 'dealer'] }, 'D19', after);
 plan = setPersonShift(plan, { name: 'Cey', roles: ['floor', 'dealer'] }, 'E', after);
