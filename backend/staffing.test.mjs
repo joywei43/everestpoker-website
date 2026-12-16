@@ -55,11 +55,16 @@ assert.ok(!tipDay.off.includes('Oliver'), 'unknown to the directory: left as wor
 const rev1 = sql.prepare('SELECT rev FROM cage_meta').get().rev;
 assert.ok(rev1 > 0, 'cage rev moves so the cage page picks it up');
 
-// Attendance: any staff can mark; absent → off for tips.
+// Attendance: any staff can mark; absent goes to the cage as absent, apart from days off.
 r = await doc(maria, 'attend', '2026-12-08', { marks: { Shout: { status: 'absent' }, Cey: { status: 'present', in: '17:55' } } });
 assert.equal(r.status, 200); assert.equal(r.body.tips.synced, true);
 tipDay = JSON.parse(sql.prepare("SELECT data FROM cage_docs WHERE coll='shifts' AND id='2026-12-08'").get().data);
-assert.ok(tipDay.off.includes('Shout'));
+assert.deepEqual(tipDay.absent, ['Shout']); assert.ok(!tipDay.off.includes('Shout'));
+assert.deepEqual(tipDay.acting, {}, 'Cey is the Floor group');
+// Acting Floor: Cey off, Wilmer planned as Floor → acting Floor Manager for tips.
+r = await doc(ana, 'day', '2026-12-10', { type: 'regular', shifts: [{ tpl: 'N', assign: { floor: ['Wilmer'], dealer: ['Ysay'] } }] });
+tipDay = JSON.parse(sql.prepare("SELECT data FROM cage_docs WHERE coll='shifts' AND id='2026-12-10'").get().data);
+assert.deepEqual(tipDay.acting, { Wilmer: 'Floor Manager' }); assert.ok(tipDay.off.includes('Cey'));
 assert.equal((await doc(sen, 'attend', '2026-12-08', { marks: {} })).status, 403, 'senior dealer read only');
 
 // Closed day: everyone the directory knows is off.
@@ -84,7 +89,7 @@ assert.equal((await doc(maria, 'leave', 'L3', null, 'delete')).status, 200, 'wit
 
 // Range read returns days and attendance; audit kept.
 r = await call('/staffing?from=2026-12-01&to=2026-12-31', 'GET', null, sen);
-assert.equal(r.status, 200); assert.equal(r.body.days.length, 3); assert.equal(r.body.attend.length, 1); assert.equal(r.body.people.length, 5);
+assert.equal(r.status, 200); assert.equal(r.body.days.length, 4); assert.equal(r.body.attend.length, 1); assert.equal(r.body.people.length, 5);
 assert.deepEqual(r.body.tipRoster.map((g) => g.role), ['Dealer', 'Floor Manager', 'Service (FnB)', 'Cage']);
 assert.ok(sql.prepare("SELECT COUNT(*) n FROM audit_log WHERE action LIKE 'staffing.%'").get().n >= 8);
 
@@ -118,4 +123,4 @@ assert.equal((await call('/staffing/runs?day=2026-12-02', 'GET', null, maria)).b
   sql.prepare("INSERT INTO tourney_events(tourney_id,at,kind,detail) VALUES(51,?,'seat','X · Buy-in → T1 seat 1')").run(at('23:01'));
   assert.equal((await call('/staffing/runs?day=2026-12-01', 'GET', null, maria)).body.tourney.length, 2, 'T3 empty 4 min stays one run; paper tournament skipped');
 }
-console.log('PASS staffing: permissions, versions, day plan → tip schedule, attendance absent → off, closed day, leave flow, range read, stats');
+console.log('PASS staffing: permissions, versions, day plan → tip schedule, attendance absent kept apart from days off, acting Floor, closed day, leave flow, range read, stats');

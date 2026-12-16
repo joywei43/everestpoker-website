@@ -60,18 +60,23 @@ export async function syncTips(env, day, now, user) {
   const tpl = new Map(templates.map((t) => [t.id, t]));
   const absent = new Set(Object.entries((attend && attend.marks) || {}).filter(([, m]) => m && m.status === 'absent').map(([n]) => lc(n)));
   const working = new Map(); // roster name → shift text
+  // Acting Floor: someone planned as Floor that day who is not in the tip roster's Floor group takes the Floor share (tip policy, 16 Dec 2026).
+  const floorGroup = (groups.find((g) => /floor/i.test(g.role)) || {}), acting = {};
   if (plan.type !== 'closed') {
     for (const s of Array.isArray(plan.shifts) ? plan.shifts : []) {
       const t = { ...(tpl.get(s.tpl) || {}), ...(s.start ? { start: s.start } : {}), ...(s.end ? { end: s.end } : {}) };
-      for (const names of Object.values(s.assign || {})) for (const n of Array.isArray(names) ? names : []) {
+      for (const [role, names] of Object.entries(s.assign || {})) for (const n of Array.isArray(names) ? names : []) {
         const r = tipName.get(lc(n)); if (!r || absent.has(lc(n))) continue;
         if (!working.has(r)) working.set(r, shiftText(t));
+        if (role === 'floor' && floorGroup.role && !(floorGroup.names || []).includes(r)) acting[r] = floorGroup.role;
       }
     }
   }
-  const off = roster.filter((n) => known.has(n) && !working.has(n));
+  // Absent is kept apart from a day off: Service and Cage still share tips on a day off, but not when absent.
+  const absentNames = roster.filter((n) => known.has(n) && !working.has(n) && [...absent].some((a) => tipName.get(a) === n));
+  const off = roster.filter((n) => known.has(n) && !working.has(n) && !absentNames.includes(n));
   const shift = Object.fromEntries([...working].filter(([, t]) => t));
-  const doc = { off, shift, by: String(user || ''), at: new Date(now * 1000).toISOString(), src: 'staffing' };
+  const doc = { off, absent: absentNames, acting, shift, by: String(user || ''), at: new Date(now * 1000).toISOString(), src: 'staffing' };
   const cur = await env.DB.prepare("SELECT version FROM cage_docs WHERE coll='shifts' AND id=?").bind(day).first();
   await env.DB.batch([
     env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
