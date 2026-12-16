@@ -62,6 +62,13 @@ const csv = T.tipsHeldCsv({ day: D, closeInfo: { tipsHeld: h } }).split('\r\n');
 assert.equal(csv[0], 'Business day,Name,Held before,Earned today,Held after close'); assert.ok(csv.includes(D + ',Jhianna,100.50,24.68,125.18')); assert.equal(csv.at(-1), D + ',Total,,,209.87');
 // Normal day: each dealer keeps 55% of their own.
 al = T.tipAlloc(dealers, [], false); assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj], [3300, 1650, 550, undefined]);
+// Live roster (29 Nov): the Cashier line is split among 'Admin Staff (Receptionist)' — still Cage tips, so a day off keeps the share.
+T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Ysay', 'Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Admin Staff (Receptionist)', ['Jhianna', 'Cay', 'JD']], ['Head of FnB', ['Oliver']], ['Service (FnB)', ['Shout', 'Regene']]] },
+  tipFix: { alias: {}, group: { Cashier: 'Admin Staff (Receptionist)', Cage: 'Admin Staff (Receptionist)', 'FnB Service': 'Service (FnB)+Head of FnB', 'Floor supervisor': 'Floor Manager' } } });
+T.S.shifts[D] = { off: ['Cay'], absent: ['JD'] }; assert.deepEqual(sum(T.tipTo('Cashier', 400, D)), { Jhianna: 200, Cay: 200 });
+T.S.shifts[D] = { off: ['Oliver'] }; assert.deepEqual(sum(T.tipTo('FnB Service', 300, D)), { Shout: 100, Regene: 100, Oliver: 100 });
+T.S.shifts[D] = { off: ['Phoebe'] }; assert.deepEqual(T.tipTo('Phoebe', 400, D), [[F, 400]], 'Admin Manager: day off → fund');
+
 console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling, centavos kept, pending per person + CSV');
 
 // Tip week: Sat–Fri up to 11 Dec, 12–20 Dec one week, then Mon–Sun.
