@@ -593,12 +593,12 @@ const groupOn=(n,day)=>{const ts=tipStaffAt(day);for(const [r,x] of [...ts.pool,
 function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day);
  const gets=n=>!ab.includes(n)&&(!offOn(day).includes(n)||SHARE_ON_DAY_OFF.test(groupOn(n,day)));
  const actors=g=>Object.keys(act).filter(n=>act[n]===g&&!ab.includes(n));
- const split=(amt,ppl)=>{const each=Math.floor(amt/ppl.length);return ppl.map((n,i)=>[n,i===ppl.length-1?round2(amt-each*(ppl.length-1)):each])};
+ const split=(amt,ppl)=>{const each=Math.floor(amt/ppl.length*100)/100;return ppl.map((n,i)=>[n,i===ppl.length-1?round2(amt-each*(ppl.length-1)):each])};
  const plusActors=(out,g,each)=>{for(const a of actors(g))if(!out.some(([n])=>n===a))out.push([a,each],[FUND,-each]);return out};
  const person=n=>{if(!onRoster(n,day))return [[n,v]];const g=groupOn(n,day);if(gets(n))return plusActors([[n,v]],g,v);const a=actors(g);return a.length?split(v,a):[[FUND,v]]};
  if(fx.alias[p])return person(fx.alias[p]);const r=fx.group[p];if(!r)return person(p);
  const ppl=roleMembers(r,day).filter(gets);if(!ppl.length){const a=actors(r);return a.length?split(v,a):[[FUND,v]]}
- const out=split(v,ppl);return plusActors(out,r,Math.floor(v/ppl.length))}
+ const out=split(v,ppl);return plusActors(out,r,Math.floor(v/ppl.length*100)/100)}
 const roleOf=n=>{const ts=tipStaff();for(const [r,x] of [...ts.pool,...ts.personal])if(x.some(y=>y.toLowerCase()===String(n).toLowerCase()))return r;return ''};
 const parseRoles=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(':');return i<0?null:[l.slice(0,i).trim(),l.slice(i+1).split(',').map(x=>x.trim()).filter(Boolean)]}).filter(x=>x&&x[0]);
 function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&S.role!=='staff',b=balances(),by=b.tipsBy||{};
@@ -645,11 +645,11 @@ function tipAlloc(dealers,personal,pooled){const out={};const tp=tipPeople(),dr=
  const onDuty=[...new Set((dealers||[]).filter(r=>r.n.trim()&&String(r.a==null?'':r.a).trim()!=='').map(r=>r.n.trim()))];
  for(const [role,pc] of tipSplit()){if(role===dr){if(pooled&&onDuty.length){const amt=round2(pool*pc/100),each=Math.floor(amt/onDuty.length*100)/100;onDuty.forEach((n,i)=>{out[n]=round2((out[n]||0)+(i===onDuty.length-1?round2(amt-each*(onDuty.length-1)):each))})}else for(const r of rows){const n=r.n.trim();out[n]=round2((out[n]||0)+round2(num(r.a)*pc/100))}continue}const amt=round2(pool*pc/100);const names=(tp[role]&&tp[role].length)?tp[role]:[role];const each=Math.floor(amt/names.length*100)/100;names.forEach((n,i)=>{const v=i===names.length-1?round2(amt-each*(names.length-1)):each;out[n]=round2((out[n]||0)+v)})}
  for(const r of personal){const n=r.n.trim();if(n&&num(r.a)>0)out[n]=round2((out[n]||0)+num(r.a))}
- /* Tips are chips, so the shares must add up to exactly the chips handed in; the rounding cents of the % split go to the incentive fund (or the biggest share). */
- /* Whole pesos only: everyone's share is rounded up to a whole peso and the Incentive fund pays the rounding (weekly payout rule),
-    so the shares add up to exactly the chips handed in. No fund that day: the biggest share takes the difference. */
+ /* Tips are chips, so the shares must add up to exactly the chips handed in. Shares keep their centavos day by day;
+    the Monday payout rounds each person up to a whole peso and the Incentive fund pays the rounding (weeklySplit).
+    The centavos left over by the % split go to the Incentive fund; no fund that day: the biggest share takes them. */
  const chips=round2(pool+(personal||[]).filter(r=>r.n.trim()&&num(r.a)>0).reduce((s,r)=>s+num(r.a),0));
- const fk=Object.keys(out).find(n=>/incentive/i.test(n))||null;for(const k of Object.keys(out))if(k!==fk)out[k]=Math.ceil(round2(out[k])-1e-9);
+ const fk=Object.keys(out).find(n=>/incentive/i.test(n))||null;
  const res=round2(chips-Object.values(out).reduce((s,v)=>s+v,0)+(fk?out[fk]:0));
  if(fk)out[fk]=res;else if(Object.keys(out).length&&Math.abs(res)>0.001){const k=Object.entries(out).sort((a,b)=>b[1]-a[1])[0][0];out[k]=round2(out[k]+res)}
  return out}
@@ -771,7 +771,8 @@ async function postClose(){const f=S.flow,d=f.d,X=closeNumbers(),day=bizDay(),no
  const tourX=cashToday(day);if(Math.abs(X.tourBook)>0.001||Math.abs(X.tourCnt)>0.001){const tdf=round2(X.tourCnt-X.tourBook);
   if(Math.abs(tdf)>0.001)await saveEntry({...base,type:'count_adj',amount:Math.abs(tdf),legs:[{a:'tour',m:'cash',v:tdf}],pl:{cat:'Count difference',v:tdf},note:d.tourReason||'',summary:`Close: tournament cash difference ${sgn(tdf)}`});
   if(Math.abs(X.tourCnt)>0.001)await saveEntry({...base,type:'tour_close',amount:Math.abs(X.tourCnt),legs:[{a:'tour',m:'cash',v:-X.tourCnt},{a:'cf',m:'cash',v:X.tourCnt}],pl:null,summary:`Close: tournament cash ${pesoE(X.tourCnt)} counted on its own → Cash float`})}
- const info={tour:tourX.trShow?{start:tourX.trStart,in:round2(tourX.tr.in),out:round2(-tourX.tr.out),moveIn:round2(tourX.tr.moveIn),other:round2(tourX.tr.other),book:X.tourBook,count:X.tourCnt,reason:d.tourReason||''}:null,insurance:X.insCnt,insBook:X.insBook,insReason:d.insReason,pbSettled:X.settled,pbUnsettled:X.uns.map(p=>({who:p.who,amt:-p.net,reason:(d.pb[p.who]||{}).r||''})),pbResult:X.pbRes,tips:X.alloc,tipTotal:X.tipT,dayCount:d.dayCount===''||d.dayCount==null?(b.day_cash||0):num(d.dayCount),dayBook:b.day_cash||0,dayReason:d.dayReason||'',dayMgr:d.dayMgr||null,dealerTips:(d.dealers||[]).filter(r=>num(r.a)>0).map(r=>({n:r.n.trim(),a:num(r.a)})),mass:X.mass,net:X.net,insPcs:d.insPcs&&Object.values(d.insPcs).some(v=>Number(v))?d.insPcs:null};
+ const tipsHeld=heldAfter(b.tipsBy||{},X.alloc,day);
+ const info={tipsHeld,tour:tourX.trShow?{start:tourX.trStart,in:round2(tourX.tr.in),out:round2(-tourX.tr.out),moveIn:round2(tourX.tr.moveIn),other:round2(tourX.tr.other),book:X.tourBook,count:X.tourCnt,reason:d.tourReason||''}:null,insurance:X.insCnt,insBook:X.insBook,insReason:d.insReason,pbSettled:X.settled,pbUnsettled:X.uns.map(p=>({who:p.who,amt:-p.net,reason:(d.pb[p.who]||{}).r||''})),pbResult:X.pbRes,tips:X.alloc,tipTotal:X.tipT,dayCount:d.dayCount===''||d.dayCount==null?(b.day_cash||0):num(d.dayCount),dayBook:b.day_cash||0,dayReason:d.dayReason||'',dayMgr:d.dayMgr||null,dealerTips:(d.dealers||[]).filter(r=>num(r.a)>0).map(r=>({n:r.n.trim(),a:num(r.a)})),mass:X.mass,net:X.net,insPcs:d.insPcs&&Object.values(d.insPcs).some(v=>Number(v))?d.insPcs:null};
  await saveEntry({...base,type:'close_day',amount:X.net,legs:[],pl:null,closeInfo:info,summary:`Close: on-day net income ${sgn(X.net)} to Cash float (insurance ${sgn(X.insCnt)}, playing behind ${sgn(X.pbRes)})`});
  f.info=info}
 function cntBlock(kind,key,label,denoms,unit){const v=S.cnt[kind][key]=S.cnt[kind][key]||{};const val=d=>kind==='chips'?chipVal(d):d;const tot=denoms.reduce((s,d)=>s+val(d)*(Number(v[d])||0),0);
@@ -866,6 +867,17 @@ function repHead(c,title,page,pages){return `<div style="display:flex;justify-co
 function sigBlock(c){return `<div class="sig"><div><b>Cage cashier</b><div class="line"></div><div class="cap">Signature</div><div style="margin-top:10px">${esc(c.cashier)}</div><div class="cap">Printed name (signed in)</div></div>
  <div><b>Supervisor</b><div class="line"></div><div class="cap">Signature</div><div style="margin-top:10px">${esc(c.supervisor)}</div><div class="cap">Printed name</div></div></div>`}
 /* The close details (insurance, tips, pieces) are on the count; if the page was reloaded between the two close steps, take them from that day's close record. */
+/* Each person's tips held after a close: held before + what today's close gives them (after day off / absent / acting rules).
+   Centavos kept; the Monday payout rounds up. */
+function heldAfter(before,alloc,day){const out={};const add=(n,k,v)=>{out[n]=out[n]||{before:0,today:0,held:0};out[n][k]=round2(out[n][k]+v)};
+ for(const [n,v] of Object.entries(before))if(Math.abs(v)>0.001)add(n,'before',v);
+ for(const [p,v] of Object.entries(alloc||{}))for(const [n,x] of tipTo(p,v,day))add(n,'today',x);
+ for(const r of Object.values(out))r.held=round2(r.before+r.today);
+ return Object.fromEntries(Object.entries(out).filter(([,r])=>Math.abs(r.held)>0.001||Math.abs(r.today)>0.001).sort((a,b)=>(a[0]===FUND)-(b[0]===FUND)||a[0].localeCompare(b[0])))}
+const c2=v=>(Math.round(v*100)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});
+function tipsHeldCsv(c){const h=closeInfoOf(c).tipsHeld||{};const q=v=>/[",\n]/.test(v)?'"'+v.replace(/"/g,'""')+'"':v;
+ const rows=[['Business day','Name','Held before','Earned today','Held after close'],...Object.entries(h).map(([n,r])=>[c.day,n,r.before.toFixed(2),r.today.toFixed(2),r.held.toFixed(2)])];
+ const tot=Object.values(h).reduce((s,r)=>s+r.held,0);rows.push([c.day,'Total','','',tot.toFixed(2)]);return rows.map(r=>r.map(x=>q(String(x))).join(',')).join('\r\n')}
 function closeInfoOf(c){return (c&&c.closeInfo)||((c&&liveEntries().find(e=>e.type==='close_day'&&e.date===c.day&&e.closeInfo))||{}).closeInfo||{}}
 function repPage1(c){const cc=c.cash||{},ch=c.chips||{},pages=c.kind==='close'?2:1;const comb=false;const lines=Object.keys(LINE_LBL).filter(k=>c.book[k]!=null&&!(comb&&k==='pd_cash')&&(k==='cf_cash'||k==='chip_chips'||Math.abs(c.book[k])>0.001||Math.abs(c.counted[k]||0)>0.001));const CC=CNT_CASH.filter(([k])=>k==='cf'||Object.values(cc[k]||{}).some(v=>Number(v))),CH=CNT_CHIPS.filter(([k])=>k==='chip'||Object.values(ch[k]||{}).some(v=>Number(v)));const lb=(k,l)=>k==='cf'?'Cash float (cash only) 純現金':l;const md=c.midori;
  return `<div class="rep">${repHead(c,`Cage ${c.kind==='open'?'opening':'closing'} count`,1,pages)}
@@ -894,7 +906,8 @@ function repPage2(c){const ci=closeInfoOf(c),pl=c.players||{},md=S.midori[c.day]
  ${repFlow(c)}<table style="display:none">${c.openChips!=null?tr('Chip float at opening',pesoE(c.openChips)):''}${tr('Chip float counted at closing',pesoE(c.counted.chip_chips))}${tr('Chips given to players and not returned',pesoE(c.chipsOut||0))}${c.diffs.chip_chips?tr('Chip count difference',sgnE(c.diffs.chip_chips)):''}${tr('BBJ / Rake (chips short)',pesoE(c.short||0),1)}${c.credit?tr('Credit buy-ins (no cash)',pesoE(c.credit)):''}
  ${tr('Mass chips changed with MIDORI → Cash float',pesoE(ci.mass||0))}${tr('Cash in · On-day buy-in → Cash float',pesoE(c.counted.day_cash||0),1)}</table>
  <div style="margin-top:8px;padding:8px 12px;border:2px solid #1f1e1b;border-radius:8px;font-size:13px"><b>Chips gone today (rake + BBJ + lost): ${pesoE(c.short||0)}</b>${mdT!=null?` · MIDORI rake + BBJ ${pesoE(mdT)} · lost ${pesoE((c.short||0)-mdT)}`:' · compare with MIDORI tomorrow'}</div>
- <h3>Tips · ${tpeso(ci.tipTotal||0)} to tip reserves</h3>${Object.keys(ci.tips||{}).length?`<table>${Object.entries(ci.tips).map(([n,v])=>tr(esc(n),tnum(v))).join('')}</table>`:'<div class="cap">No tips</div>'}
+ <h3>Tips · ${tpeso(ci.tipTotal||0)} to tip reserves</h3>${Object.keys(ci.tips||{}).length?`<table>${Object.entries(ci.tips).map(([n,v])=>tr(esc(n),c2(v))).join('')}</table>`:'<div class="cap">No tips</div>'}
+ ${ci.tipsHeld?`<h3>Tips to be paid · each person after this close</h3><table><tr><th>Name</th><th style="text-align:right">Held before</th><th style="text-align:right">Today</th><th style="text-align:right">To be paid</th></tr>${Object.entries(ci.tipsHeld).map(([n,r])=>`<tr><td>${esc(n)}</td><td style="text-align:right">${c2(r.before)}</td><td style="text-align:right">${r.today?c2(r.today):''}</td><td style="text-align:right"><b>${c2(r.held)}</b></td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td style="text-align:right"><b>${c2(Object.values(ci.tipsHeld).reduce((s,r)=>s+r.held,0))}</b></td></tr></table><div class="cap">Paid on Monday for Monday–Sunday: each person is rounded up to a whole peso, the Incentive fund pays the rounding.</div>`:''}
  <h3>Foreign cash held</h3><div class="cap" style="font-size:12px;color:#1f1e1b">${c.fxCount?FX_CUR.filter(k=>(c.fxCount[k]||{}).counted).map(k=>`${k} ${c.fxCount[k].counted.toLocaleString('en-US')}`).join(' · ')||'None':'None'}</div>
  <h3>Other cash today · in ${pesoE(ti)} · out ${pesoE(to)}</h3>${ins.concat(outs).length?`<table>${ins.map(x=>tr(esc(x.s),'+'+x.v.toLocaleString('en-US'))).join('')}${outs.map(x=>tr(esc(x.s),'-'+x.v.toLocaleString('en-US'))).join('')}</table>`:'<div class="cap">None</div>'}
  ${repByCashier(c.day)}
@@ -939,7 +952,7 @@ function repByCashier(day){const m=new Map();for(const e of liveEntries()){if(e.
 function repHTML(c){return repPage1(c)+(c.kind==='close'?repPage2(c):'')}
 function vCountReport(c){if(!c)return '<div class="sub">Loading…</div>';
  return `<div class="flex" style="margin-bottom:12px"><button class="link" id="rp-back">← Back</button><b>${c.kind==='open'?'Opening':'Closing'} report · ${esc(c.day)}</b>
- <button class="primary" id="rp-pdf">Download / print PDF 下載報表</button>
+ <button class="primary" id="rp-pdf">Download / print PDF 下載報表</button>${c.kind==='close'&&closeInfoOf(c).tipsHeld?'<button id="rp-tips">Tips to be paid (CSV) 待發小費</button>':''}
  <label style="margin:0"><input type="file" id="rp-photo" accept="image/*" style="display:none"><span style="display:inline-block;border:1px solid var(--line);border-radius:10px;padding:9px 14px;cursor:pointer;background:var(--card);color:var(--ink)">${c.photo?'Replace signed photo':'Upload photo of signed copy'}</span></label>
  <span class="sub" id="rp-msg">${c.photo?'Signed copy filed '+esc(c.photoAt||''):'Print, sign on paper, then upload a photo to file it.'}</span></div>
  ${c.photo?'':`<div class="hl"><b class="t">⚠ Next: print, sign, file</b><ol><li>Print the PDF (or press "Download PDF again").</li><li>Cashier and supervisor <b>both sign</b> on paper.</li><li>Take a photo and press <b>Upload photo of signed copy</b>.</li></ol></div>`}<div id="rp-pages">${repHTML(c)}</div>${c.photo?`<h2>Signed copy</h2><img src="${c.photo}" alt="Photo of the signed report" style="max-width:100%;border-radius:10px;border:1px solid var(--line)">`:''}`}
@@ -1045,6 +1058,7 @@ function bindCounts(){const q=$;
  if(q('cr-save'))q('cr-save').onclick=async()=>{const b=q('cr-save');b.disabled=true;b.textContent='Saving…';
   try{const saved=await saveCount();S.flow=null;S.cnt={step:'report',id:saved.id,saved};render();if(saved.kind!=='close')downloadReport(saved,$('rp-msg'))}catch(e){b.disabled=false;b.textContent='Confirm, save and print the PDF';q('cr-err').textContent=errMsg(e)}};
  if(q('rp-back'))q('rp-back').onclick=()=>{S.cnt=null;render()};
+ if(q('rp-tips'))q('rp-tips').onclick=()=>{const c=S.counts.find(x=>x.id===S.cnt.id)||S.cnt.saved;const u=URL.createObjectURL(new Blob(['\ufeff'+tipsHeldCsv(c)],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=`Everest-tips-to-pay-${c.day}.csv`;document.body.appendChild(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),30000)};
  if(q('rp-pdf'))q('rp-pdf').onclick=()=>{const c=S.counts.find(x=>x.id===S.cnt.id)||S.cnt.saved;downloadReport(c,q('rp-msg'))};
  if(q('rp-photo'))q('rp-photo').onchange=async()=>{const f=q('rp-photo').files[0];if(!f)return;const m=q('rp-msg');m.textContent='Uploading…';
   try{const data=await compressImage(f);const at=new Date().toLocaleString('en-US',{month:'short',day:'numeric',hour:'numeric',minute:'2-digit'});
