@@ -566,7 +566,10 @@ const onShift=(d,n)=>!offOn(d).includes(n)&&!absentOn(d).includes(n);
 /* A tip line goes to: itself (a person), a fixed person (Acra → Naj), or is split among that role's staff who were not off that day. */
 const FUND='Incentive fund';
 const addDay=(d,n)=>new Date(Date.parse(d+'T00:00:00Z')+n*864e5).toISOString().slice(0,10);
-const tipWeek=d=>{const w=new Date(d+'T00:00:00Z').getUTCDay(),s=addDay(d,-((w+1)%7));return [s,addDay(s,6)]};/* Saturday to Friday */
+/* Tip week: Monday to Sunday, paid on the Monday after (from 21 Dec 2026). Up to 11 Dec it ran Saturday to Friday (all paid);
+   12–20 Dec is one longer week, paid on Mon 21 Dec. */
+const tipWeek=d=>{if(d>='2026-12-12'&&d<='2026-12-20')return ['2026-12-12','2026-12-20'];const w=new Date(d+'T00:00:00Z').getUTCDay();
+ if(d<'2026-12-12'){const s=addDay(d,-((w+1)%7));return [s,addDay(s,6)]}const s=addDay(d,-((w+6)%7));return [s,addDay(s,6)]};
 const monthEnd=m=>addDay(addDay(m+'-01',32).slice(0,8)+'01',-1);
 const MON_NAMES=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
 const tipMonths=()=>{const o=[],st=settings().openDate||bizDay();let m=st.slice(0,7);const e=bizDay().slice(0,7);while(m<=e&&o.length<36){o.push(m);m=addDay(m+'-01',32).slice(0,7)}return o.reverse()};
@@ -599,7 +602,7 @@ function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn
 const roleOf=n=>{const ts=tipStaff();for(const [r,x] of [...ts.pool,...ts.personal])if(x.some(y=>y.toLowerCase()===String(n).toLowerCase()))return r;return ''};
 const parseRoles=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(':');return i<0?null:[l.slice(0,i).trim(),l.slice(i+1).split(',').map(x=>x.trim()).filter(Boolean)]}).filter(x=>x&&x[0]);
 function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&S.role!=='staff',b=balances(),by=b.tipsBy||{};
- const today=bizDay(),wk=tipWeek(today),dflt=today===wk[0]?tipWeek(addDay(today,-1)):wk;/* a tip week runs Saturday to Friday; on Saturday (payout day) show the week just paid */
+ const today=bizDay(),wk=tipWeek(today),dflt=today===wk[0]?tipWeek(addDay(today,-1)):wk;/* a tip week runs Monday to Sunday; on Monday (payout day) show the week being paid */
  const from=S.tipFrom||dflt[0],to=S.tipTo||dflt[1];const days=[];{let d=new Date(from+'T00:00:00Z');const e=new Date(to+'T00:00:00Z');while(d<=e&&days.length<62){days.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}}
  const earn={},paid={};for(const e of liveEntries()){const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
   if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
@@ -624,7 +627,7 @@ function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&
   ${can?(S.tipShareEdit?`<label>Who gets each share (one per line — share: name, name)</label><textarea id="tp-people" rows="8">${esc(Object.entries(tp).map(([r,n])=>r+': '+n.join(', ')).join('\n'))}</textarea><div class="sub">Percentages are in Settings → Tip split.</div><div class="flex" style="margin-top:8px"><button class="primary" id="tp-psave">Save</button><button class="link" id="tp-px">Cancel</button></div>`:`<button class="link" id="tp-pedit" style="margin-top:8px">Edit who gets each share 編輯分配對象</button>`):''}</div></div>
  <h2>Tips earned 小費明細</h2><div class="seg" style="flex-wrap:wrap">${[['wk','This week 本週',wk],['lw','Last week 上週',tipWeek(addDay(wk[0],-1))]].map(([k,l,r])=>`<button type="button" class="${from===r[0]&&to===r[1]?'on':''}" data-tprange="${r[0]}|${r[1]}">${l}</button>`).join('')}
   ${tipMonths().map(m=>{const r=[m+'-01',monthEnd(m)];return `<button type="button" class="${from===r[0]&&to===r[1]?'on':''}" data-tprange="${r[0]}|${r[1]}">${MON_NAMES[+m.slice(5)-1]} ${m.slice(0,4)}</button>`}).join('')}</div>
- <div class="flex" style="margin-top:6px"><input type="date" id="tp-from" value="${esc(from)}" style="max-width:180px"><span>–</span><input type="date" id="tp-to" value="${esc(to)}" style="max-width:180px"><span class="sub">Business days, week = Saturday to Friday. Earned = goes to each person's tip reserve. Paid = the payout for this period (even if paid the next day). Held now = not paid yet, today. 週六至週五；已發 = 這段期間的發放。</span></div>
+ <div class="flex" style="margin-top:6px"><input type="date" id="tp-from" value="${esc(from)}" style="max-width:180px"><span>–</span><input type="date" id="tp-to" value="${esc(to)}" style="max-width:180px"><span class="sub">Business days, week = Monday to Sunday, paid on Monday (12–20 Dec paid on 21 Dec). Earned = goes to each person's tip reserve. Paid = the payout for this period (even if paid the next day). Held now = not paid yet, today. 週一至週日，週一發放；已發 = 這段期間的發放。</span></div>
  <div class="card" style="overflow-x:auto"><table><tr><th>Staff</th>${showDays.map(d=>`<th class="r">${d.slice(5)}</th>`).join('')}<th class="r">Earned 應得</th><th class="r">Paid 已發</th><th class="r">Held now 待發</th></tr>
  ${groups.map(([r,n,k])=>`<tr><td colspan="${showDays.length+4}" style="padding-top:12px"><b>${esc(r)}</b> <span class="sub">${k}</span></td></tr>${n.map(row).join('')}`).join('')}
  <tr><td><b>Total</b></td>${showDays.map(d=>`<td class="r num"><b>${tpeso(Object.values(earn).reduce((x,o)=>x+(o[d]||0),0))}</b></td>`).join('')}<td class="r num"><b>${tpeso(Object.keys(earn).reduce((x,n)=>x+sumE(n),0))}</b></td><td class="r num"><b>${tpeso(Object.values(paid).reduce((x,v)=>x+v,0))}</b></td><td class="r num"><b>${tpeso(b.tipsheld||0)}</b></td></tr></table></div>

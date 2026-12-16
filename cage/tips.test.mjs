@@ -52,3 +52,14 @@ assert.equal(Object.values(al).reduce((s, v) => s + v, 0), 10000, 'every chip ha
 // Normal day: each dealer keeps 55% of their own.
 al = T.tipAlloc(dealers, [], false); assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj], [3300, 1650, 550, undefined]);
 console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling');
+
+// Tip week: Sat–Fri up to 11 Dec, 12–20 Dec one week, then Mon–Sun.
+{
+  const addDay = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 864e5).toISOString().slice(0, 10);
+  const tipWeek = new Function('addDay', take('const tipWeek=').replace('const tipWeek=', 'return '))(addDay);
+  assert.deepEqual(tipWeek('2026-12-08'), ['2026-12-05', '2026-12-11']);
+  assert.deepEqual(tipWeek('2026-12-12'), ['2026-12-12', '2026-12-20']); assert.deepEqual(tipWeek('2026-12-20'), ['2026-12-12', '2026-12-20']);
+  assert.deepEqual(tipWeek('2026-12-21'), ['2026-12-21', '2026-12-27']); assert.deepEqual(tipWeek('2026-12-27'), ['2026-12-21', '2026-12-27']);
+  assert.deepEqual(tipWeek('2027-01-01'), ['2026-12-28', '2027-01-03']);
+  console.log('PASS cage tip week: Sat–Fri to 11 Dec, 12–20 Dec, then Mon–Sun');
+}
