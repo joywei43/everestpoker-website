@@ -122,7 +122,7 @@ export async function matchRefs(env, list) {
   const refs = [...new Set(list.flatMap((r) => [r.toLowerCase(), normNo(r).toLowerCase()]))];
   const byNo = new Map(), byNick = new Map();
   for (const part of chunks(refs, 45)) {
-    const rows = await all(env.DB.prepare(`SELECT id,member_no,nickname FROM members WHERE lower(member_no) IN (${marks(part.length)}) OR lower(nickname) IN (${marks(part.length)})`).bind(...part, ...part));
+    const rows = await all(env.DB.prepare(`SELECT id,member_no,nickname FROM members WHERE member_no IN (${marks(part.length)}) UNION SELECT id,member_no,nickname FROM members WHERE nickname COLLATE NOCASE IN (${marks(part.length)})`).bind(...part, ...part));
     for (const r of rows) {
       byNo.set(r.member_no.toLowerCase(), r.id);
       if (r.nickname) { const k = r.nickname.toLowerCase(); byNick.set(k, byNick.has(k) && byNick.get(k) !== r.id ? -1 : r.id); }
@@ -558,7 +558,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     const nos = rows.map((r) => (r.member_no ? normNo(r.member_no) : '')).filter(Boolean);
     const passports = rows.map((r) => str(r.passport_id, 40)).filter(Boolean);
     const existingNos = new Set(), existingPassports = new Set();
-    if (nos.length) (await all(env.DB.prepare(`SELECT lower(member_no) n FROM members WHERE lower(member_no) IN (${marks(nos.length)})`).bind(...nos.map((n) => n.toLowerCase())))).forEach((r) => existingNos.add(r.n));
+    if (nos.length) (await all(env.DB.prepare(`SELECT lower(member_no) n FROM members WHERE member_no IN (${marks(nos.length)})`).bind(...nos.map((n) => n.toLowerCase())))).forEach((r) => existingNos.add(r.n));
     if (passports.length) (await all(env.DB.prepare(`SELECT passport_id p FROM members WHERE passport_id IN (${marks(passports.length)})`).bind(...passports))).forEach((r) => existingPassports.add(r.p));
     const usedNos = await usedNumbers(env);
     for (const r of rows) { const m = /^EV-(\d+)$/.exec(r.member_no ? normNo(r.member_no) : ''); if (m) usedNos.add(Number(m[1])); }

@@ -58,7 +58,7 @@ export function dayOpenFromRuns(d, runs) {
 }
 export async function runsAround(env, fromDay, toDay) {
   const lo = dayStart(fromDay) - DAY, hi = dayStart(toDay) + 2 * DAY;
-  return all(env.DB.prepare('SELECT opened_at, closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?)').bind(hi, lo));
+  return all(env.DB.prepare('SELECT opened_at, closed_at FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>?').bind(hi, lo));
 }
 async function dayOpensAt(env, d) {
   return dayOpenFromRuns(d, await runsAround(env, d, d));
@@ -143,7 +143,7 @@ export async function handleOperation(req, env, now, reply, role) {
       COUNT(sr.session_id) with_cash_out, COALESCE(SUM(sr.cash_out),0) cash_out, COALESCE(SUM(CASE WHEN sr.session_id IS NULL AND ps.buy_in IS NOT NULL THEN 1 ELSE 0 END),0) missing_cash_out,
       COALESCE(SUM(CASE WHEN sr.session_id IS NULL THEN ps.buy_in ELSE 0 END),0) buy_in_without_cash_out, COALESCE(SUM(sr.busted),0) busted
     FROM play_sessions ps LEFT JOIN session_results sr ON sr.session_id=ps.id WHERE ps.start_at>=? AND ps.start_at<?`).bind(bd.start, bd.end).first();
-  const newMembers = await env.DB.prepare('SELECT COUNT(*) n FROM (SELECT member_id FROM play_sessions WHERE member_id IS NOT NULL GROUP BY member_id HAVING MIN(start_at)>=? AND MIN(start_at)<?)').bind(bd.start, bd.end).first(); // first game ever today
+  const newMembers = await env.DB.prepare('SELECT COUNT(DISTINCT member_id) n FROM play_sessions p WHERE start_at>=? AND start_at<? AND member_id IS NOT NULL AND NOT EXISTS(SELECT 1 FROM play_sessions q WHERE q.member_id=p.member_id AND q.start_at<?)').bind(bd.start, bd.end, bd.start).first(); // first game ever today
   if (bd.is_today) { // first game ever still in progress
     const liveIds = [...new Set((await liveSeats(env)).filter((x) => x.member_id && x.started != null && x.started >= bd.start).map((x) => x.member_id))];
     for (const id of liveIds) if (!(await env.DB.prepare('SELECT 1 FROM play_sessions WHERE member_id=? LIMIT 1').bind(id).first())) newMembers.n++;
@@ -199,7 +199,7 @@ export async function handleOperation(req, env, now, reply, role) {
     .sort((a, b) => (b.playing_now ? 1 : 0) - (a.playing_now ? 1 : 0) || (b.play_seconds - a.play_seconds));
 
   // Table hours: time tables were running inside the business day.
-  const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?)').bind(bd.end, bd.start));
+  const runs = await all(env.DB.prepare('SELECT table_name,opened_at,closed_at FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>?').bind(bd.end, bd.start));
   let tableSeconds = 0;
   const perTable = {};
   for (const r of runs) {
@@ -233,7 +233,7 @@ export async function handleTableRuns(req, env, path, now, reply, user, role) {
   const method = req.method;
   if (path === '/operation/runs' && method === 'GET') {
     const bd = await businessDay(env, now, new URL(req.url).searchParams.get('day'));
-    const runs = await all(env.DB.prepare('SELECT run_key,table_name,opened_at,closed_at,game_type,blinds FROM table_runs WHERE opened_at<? AND (closed_at IS NULL OR closed_at>?) ORDER BY table_name,opened_at').bind(bd.end, bd.start));
+    const runs = await all(env.DB.prepare('SELECT run_key,table_name,opened_at,closed_at,game_type,blinds FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>? ORDER BY table_name,opened_at').bind(bd.end, bd.start));
     const ppmRow = await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first();
     const running = new Set((ppmRow ? JSON.parse(ppmRow.data) : []).filter((t) => t.isRunning).map((t) => t.name));
     const out = [];

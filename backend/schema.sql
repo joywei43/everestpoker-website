@@ -391,3 +391,7 @@ INSERT INTO audit_log(at,actor,action,member_id,detail)
 UPDATE members SET group_id='sk', updated_at=1797357000 WHERE member_no='EV-222222' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
 INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797357000,'setup','agents.setup-sk-self',NULL,'SK (EV-222222) to SK group from 1 Dec 2026'
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-sk-self');
+
+-- Keep D1 rows-read low (the free plan allows 5 million a day): the operation report reads these on every refresh.
+CREATE INDEX IF NOT EXISTS cage_entries_date ON cage_docs(json_extract(data,'$.date')) WHERE coll='entries';
+CREATE INDEX IF NOT EXISTS table_runs_end ON table_runs(ifnull(closed_at,9223372036854775807));
