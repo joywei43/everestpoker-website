@@ -93,14 +93,17 @@ console.log('cage insurance ok');
 { // correction requests
   const put = (id, data, tok) => call('/cage/doc', 'POST', { coll: 'corrections', id, op: id === 'c1' && !data.status ? 'set' : 'set', data }, tok);
   assert.equal((await put('c1', { status: 'pending', entryId: 'e1', money: true, reason: 'x' }, maria)).status, 200);
-  assert.equal((await put('c1', { status: 'approved' }, maria)).status, 403, 'staff cannot approve');
-  const ana = (await call('/login', 'POST', { username: 'Ana', password: 'ana-pass' })).body.token;
-  assert.equal((await put('c1', { status: 'approved' }, ana)).status, 403, 'manager cannot approve an amount change');
-  assert.equal((await put('c1', { status: 'approved', note: 'ok' }, boss)).status, 200);
+  assert.equal((await put('c1', { status: 'approved' }, maria)).status, 400, 'staff must name the supervisor');
+  assert.equal((await put('c1', { status: 'approved', decidedBy: 'Ana', note: 'ok' }, maria)).status, 200, 'staff approves an amount change for a named supervisor');
+  const c1 = JSON.parse((await env.DB.prepare("SELECT data FROM cage_docs WHERE coll='corrections' AND id='c1'").first()).data);
+  assert.equal(c1.decidedBy, 'Ana'); assert.equal(c1.decidedOn, 'Maria');
   assert.equal((await put('c1', { status: 'rejected' }, boss)).status, 409, 'decided once');
+  const ana = (await call('/login', 'POST', { username: 'Ana', password: 'ana-pass' })).body.token;
+  assert.equal((await put('c3', { status: 'pending', money: true }, maria)).status, 200);
+  assert.equal((await put('c3', { status: 'approved', decidedBy: 'Ana' }, ana)).status, 200, 'manager approves an amount change');
   assert.equal((await call('/cage/doc', 'POST', { coll: 'corrections', id: 'c1', op: 'delete' }, boss)).status, 403);
   assert.equal((await put('c2', { status: 'pending', money: false }, maria)).status, 200);
-  assert.equal((await put('c2', { status: 'approved' }, ana)).status, 200, 'manager approves a non-amount change');
+  assert.equal((await put('c2', { status: 'approved', decidedBy: 'Ana' }, ana)).status, 200, 'manager approves a non-amount change');
   console.log('cage corrections ok');
 }
 }

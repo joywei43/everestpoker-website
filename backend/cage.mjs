@@ -166,7 +166,8 @@ export async function handleCage(req, env, path, now, reply, user, role) {
       if (data.voided && !(old && old.voided)) data.voidedBy = String(user || '');
       else if (old && old.voidedBy) data.voidedBy = old.voidedBy;
     }
-    // Correction requests: anyone asks; a manager decides; a change of amount (or removing a record) needs the owner (master).
+    // Correction requests: anyone asks. Any cage login may approve or reject, money changes included, but must name the
+    // supervisor who approved (the owner approves as himself). decidedBy = the supervisor, decidedOn = the login that pressed it.
     if (coll === 'corrections') {
       const old = cur && !cur.deleted ? JSON.parse(cur.data) : null;
       if (op === 'delete') return reply({ error: 'Correction requests are kept.' }, 403);
@@ -174,9 +175,9 @@ export async function handleCage(req, env, path, now, reply, user, role) {
       else {
         if (old.status !== 'pending') return reply({ error: 'This request was already decided.' }, 409);
         if (['approved', 'rejected'].includes(data.status)) {
-          if (role === 'staff') return reply({ error: 'Only a manager can approve or reject a correction.' }, 403);
-          if (data.status === 'approved' && old.money && role !== 'master') return reply({ error: 'This correction changes an amount: only the owner can approve it.' }, 403);
-          data = { ...old, status: data.status, note: String(data.note || '').slice(0, 300), newEntry: data.newEntry || null, decidedBy: String(user || ''), decidedAt: new Date(now * 1000).toISOString() };
+          const sup = role === 'master' ? String(user || '') : String(data.decidedBy || '').trim().slice(0, 60);
+          if (!sup) return reply({ error: 'Choose the supervisor who approved. 請選擇批准的主管。' }, 400);
+          data = { ...old, status: data.status, note: String(data.note || '').slice(0, 300), newEntry: data.newEntry || null, decidedBy: sup, decidedOn: String(user || ''), decidedAt: new Date(now * 1000).toISOString() };
         } else data = { ...old };
       }
     }
