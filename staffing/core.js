@@ -22,15 +22,45 @@ export const DEFAULT_TEMPLATES = [
   { id: 'TDAY', name: 'Tournament day', start: '13:00', end: '21:00', tablesBy: { tournament: 2 }, need: { floor: 1, service: 1, reception: 1, cage: 1 } },
 ];
 
-// Everest's shift codes (from the Excel schedule): each is a time slot; who works is set per person per day.
+// Everest's shift codes: each is a time slot; who works is set per person per day.
+// Operation team (Floor, Cage, Admin / Reception, Service) work as their main job; dealer codes always work as Dealer.
+// Changes on the day (acting Floor, swaps) are made in Today, not with extra codes.
 export const SHIFT_CODES = [
-  { id: 'A', name: 'A', start: '13:00', end: '21:00', open: true },
-  { id: 'B', name: 'B', start: '15:00', end: '23:00', open: true },
-  { id: 'E', name: 'E', start: '17:00', end: '01:00', open: true },
-  { id: 'DS', name: 'DS', start: '18:00', end: '02:00', open: true },
-  { id: 'M', name: 'M', start: '19:00', end: '03:00', open: true },
-  { id: 'N', name: 'N', start: '20:00', end: '04:00', open: true },
+  { id: 'O', name: 'Opening (tournament open)', start: '12:30', end: '20:30', open: true, team: 'ops' },
+  { id: 'A', name: 'Afternoon', start: '15:00', end: '23:00', open: true, team: 'ops' },
+  { id: 'E', name: 'Evening (cash open)', start: '18:30', end: '02:30', open: true, team: 'ops' },
+  { id: 'N', name: 'Night', start: '20:00', end: '04:00', open: true, team: 'ops' },
+  { id: 'DA', name: 'Dealer A', start: '13:00', end: '21:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'DB', name: 'Dealer B', start: '15:00', end: '23:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'DC', name: 'Dealer C', start: '17:00', end: '01:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'DD', name: 'Dealer D', start: '19:00', end: '03:00', open: true, team: 'dealer', role: 'dealer' },
+  { id: 'DE', name: 'Dealer E', start: '21:00', end: '05:00', open: true, team: 'dealer', role: 'dealer' },
 ];
+// The first business day these codes are used. Saved days before it keep the times their codes had.
+export const SHIFT_CODES_FROM = '2026-12-16';
+export const TEAMS = [{ id: 'ops', name: 'Operation team' }, { id: 'dealer', name: 'Dealers' }];
+// What switching to SHIFT_CODES changes: codes to add or change, and other shift codes to keep for old days only.
+export function codeChanges(templates) {
+  const have = new Map((templates || []).map((t) => [t.id, t])), same = (a, b) => ['name', 'start', 'end', 'team', 'role'].every((k) => (a[k] || '') === (b[k] || '')) && !!a.open === !!b.open && !a.retired;
+  const set = SHIFT_CODES.filter((c) => !have.has(c.id) || !same(have.get(c.id), c)).map((c) => ({ ...c, old: have.get(c.id) || null }));
+  const retire = (templates || []).filter((t) => t.open && !t.retired && !SHIFT_CODES.some((c) => c.id === t.id));
+  // Codes whose times change: days already saved before SHIFT_CODES_FROM keep the old times written on the day.
+  const timeChanged = new Map(set.filter((c) => c.old && (c.old.start !== c.start || c.old.end !== c.end)).map((c) => [c.id, { start: c.old.start, end: c.old.end }]));
+  return { set, retire, timeChanged };
+}
+// A saved plan with the given codes' old times written on its shifts (so a later change of the code's times leaves it alone).
+// Returns null when nothing changes.
+export function keepTimes(plan, timeChanged) {
+  if (!plan || !Array.isArray(plan.shifts)) return null;
+  let changed = false;
+  const shifts = plan.shifts.map((s) => { const t = timeChanged.get(s.tpl); if (!t || s.start || s.end) return s; changed = true; return { ...s, start: t.start, end: t.end }; });
+  return changed ? { ...plan, shifts } : null;
+}
+// Codes a person may be given in the planner: their team's codes (dealer codes for anyone who can deal), never retired ones.
+export function codesFor(person, templates) {
+  const roles = (person && person.roles) || [], dealer = roles.includes('dealer'), ops = roles.some((r) => r !== 'dealer');
+  return (templates || []).filter((t) => t.open && !t.retired && (!t.team || (t.team === 'dealer' ? dealer : ops)));
+}
 export const settingsOf = (s) => ({ ...DEFAULT_SETTINGS, ...(s || {}), roles: (s && Array.isArray(s.roles) && s.roles.length ? s.roles : DEFAULT_ROLES) });
 export const lc = (s) => String(s || '').trim().toLowerCase();
 export const toMin = (t) => { const m = String(t || '').match(/^(\d{1,2}):(\d{2})$/); return m ? +m[1] * 60 + +m[2] : null; };
@@ -274,10 +304,11 @@ export function roleFromDept(dept) {
   if (/floor|mgr|manager|sup/i.test(d)) return ['floor'];
   return ['floor'];
 }
-export function parseSheet(rows, people, templates, year) {
+// today (YYYY-MM-DD), if given: a date typed without a year (12/16) that is more than half a year back is taken as next year.
+export function parseSheet(rows, people, templates, year, today) {
   const dateOf = (v) => { const s = String(v || '').trim(); let m;
     if ((m = s.match(/(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/))) return `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`;
-    if ((m = s.match(/^(\d{1,2})[/.](\d{1,2})$/))) return `${year}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`;
+    if ((m = s.match(/^(?:[A-Za-z]{3}\s+)?(\d{1,2})[/.](\d{1,2})$/))) { let d = `${year}-${m[1].padStart(2, '0')}-${m[2].padStart(2, '0')}`; if (today && Date.parse(today) - Date.parse(d) > 183 * 864e5) d = `${year + 1}` + d.slice(4); return d; }
     return null; };
   rows = rows.filter((r) => r.some((c) => String(c).trim()));
   const hi = rows.findIndex((r) => r.filter(dateOf).length >= 2);
@@ -285,16 +316,18 @@ export function parseSheet(rows, people, templates, year) {
   const cols = rows[hi].map(dateOf), days = cols.filter(Boolean);
   const names = new Map(); for (const p of people) for (const n of [p.name, ...(p.aliases || [])]) if (n) names.set(lc(n), p);
   const codes = new Map((templates || []).map((t) => [lc(t.id), t.id]));
-  const entries = [], unknownNames = [], unknownRows = [], unknownCodes = new Set();
+  const retired = new Set((templates || []).filter((t) => t.retired).map((t) => t.id));
+  const entries = [], unknownNames = [], unknownRows = [], unknownCodes = new Set(), oldCodes = new Set();
   for (const r of rows.slice(hi + 1)) {
     const ci = r.findIndex((c, i) => !cols[i] && names.has(lc(c)));
-    if (ci < 0) { const label = r.filter((c, i) => !cols[i] && String(c).trim()).pop(); if (label && !/count|total/i.test(label)) { unknownNames.push(String(label).trim()); const li = r.findIndex((c, i) => !cols[i] && String(c).trim() === String(label).trim()); const dept = li > 0 ? String(r[li - 1] || '').trim() : ''; unknownRows.push({ name: String(label).trim(), dept, codes: cols.map((d, i) => d ? [d, codes.get(lc(String(r[i] == null ? '' : r[i]).trim())) || ''] : null).filter(Boolean) }); } continue; }
+    if (ci < 0) { const label = r.filter((c, i) => !cols[i] && String(c).trim()).pop(); if (label && !/count|total/i.test(label) && r.some((c, i) => cols[i] && codes.has(lc(String(c == null ? '' : c).trim())))) { unknownNames.push(String(label).trim()); const li = r.findIndex((c, i) => !cols[i] && String(c).trim() === String(label).trim()); const dept = li > 0 ? String(r[li - 1] || '').trim() : ''; unknownRows.push({ name: String(label).trim(), dept, codes: cols.map((d, i) => d ? [d, codes.get(lc(String(r[i] == null ? '' : r[i]).trim())) || ''] : null).filter(Boolean) }); } continue; }
     const p = names.get(lc(r[ci]));
     cols.forEach((d, i) => { if (!d) return; const v = String(r[i] == null ? '' : r[i]).trim(), code = codes.get(lc(v)) || '';
       if (v && !code && !/^(off|-|–|—|x|休|rd|leave)$/i.test(v)) unknownCodes.add(v);
+      if (code && retired.has(code)) oldCodes.add(code);
       entries.push({ person: p, day: d, code }); });
   }
-  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes] };
+  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes], oldCodes: [...oldCodes] };
 }
 
 // ---------- Staff time vs tables open ----------
@@ -374,3 +407,42 @@ export function extraRuns(plan) {
   }).filter(Boolean);
 }
 export const extraHours = (plan) => Math.round(extraRuns(plan).reduce((s, r) => s + r.to - r.from, 0) / 6) / 10;
+
+// ---------- Excel template ----------
+// The schedule as rows for xlsx.js writeXlsx: title, weekday row, date row, one row per person (Dept, Name, a code per day),
+// a head count, and a second sheet with the codes. Days already planned show OFF for whoever is not working. The planner's Excel upload reads the same layout back.
+export const CODE_FILL = { O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', DA: '#C6E9CF', DB: '#BFE0F7', DC: '#FDE9B0', DD: '#E3D3F2', DE: '#F6C8B5' };
+export function scheduleTemplate({ days, people, plans, templates, settings }) {
+  const S = settingsOf(settings), codes = (templates || []).filter((t) => t.open && !t.retired);
+  const roleOrder = (p) => { const r = (p.roles || [])[0]; return r === 'dealer' ? 100 : Math.max(0, S.roles.findIndex((x) => x.id === r)); };
+  const list = (people || []).filter((p) => p.status !== 'inactive').slice().sort((a, b) => roleOrder(a) - roleOrder(b) || a.name.localeCompare(b.name));
+  const roleName = (id) => (S.roles.find((r) => r.id === id) || { name: id || '' }).name;
+  const last = 2 + days.length - 1, col = (i) => { let s = ''; i++; while (i) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const first = 4, end = first + list.length - 1;
+  const rows = [
+    [{ v: `Everest staff schedule · ${days[0]} to ${days[days.length - 1]}`, s: 6 }],
+    [{ v: 'Dept', s: 1 }, { v: 'Name', s: 1 }, ...days.map((d) => ({ v: WD[weekday(d)], s: 1 }))],
+    [{ v: '', s: 1 }, { v: '', s: 1 }, ...days.map((d) => ({ day: d, s: 2 }))],
+    ...list.map((p) => [{ v: roleName((p.roles || [])[0]), s: 5 }, { v: p.name, s: 4 }, ...days.map((d) => ({ v: plans && plans[d] ? personCode(plans[d], p.name) || 'OFF' : '', s: 3 }))]),
+    [{ v: 'Head count', s: 7 }, null, ...days.map((_, i) => { const c = col(2 + i), r = `${c}${first}:${c}${end}`; return { f: `COUNTA(${r})-COUNTIF(${r},"OFF")-COUNTIF(${r},"-")`, s: 8 }; })],
+  ];
+  const area = `C${first}:${col(last)}${end}`;
+  const legend = [
+    [{ v: 'Shift codes', s: 6 }],
+    [{ v: 'Code', s: 1 }, { v: 'Team', s: 1 }, { v: 'Time', s: 1 }, { v: 'Meaning', s: 1 }],
+    ...codes.map((t) => [{ v: t.id, s: 3 }, { v: (TEAMS.find((x) => x.id === t.team) || { name: '' }).name, s: 5 }, { v: `${t.start} - ${t.end}`, s: 5 }, { v: t.name, s: 5 }]),
+    [{ v: 'OFF', s: 3 }, { v: '', s: 5 }, { v: '', s: 5 }, { v: 'Day off (an empty cell is also a day off)', s: 5 }],
+    [],
+    [{ v: 'How to use', s: 7 }],
+    ['1. Type one code per person per day on the Schedule sheet (or pick it from the list in the cell).'],
+    ['2. Keep the date row and the Name column as they are. Names must match the Staff list in the staffing system.'],
+    ['3. In the staffing system: Planner → Upload Excel, choose this file, check the summary, save.'],
+    ['4. Changes on the day (acting Floor, swaps, someone absent) are made in Today, not in this file.'],
+  ];
+  return [
+    { name: 'Schedule', rows, widths: [150, 120, ...days.map(() => 52)], freeze: { cols: 2, rows: 3 },
+      lists: [{ sqref: area, values: [...codes.map((t) => t.id), 'OFF'] }],
+      colors: codes.filter((t) => CODE_FILL[t.id]).map((t) => ({ sqref: area, value: t.id, fill: CODE_FILL[t.id] })) },
+    { name: 'Codes', rows: legend, widths: [70, 130, 120, 330] },
+  ];
+}

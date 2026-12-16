@@ -1,8 +1,10 @@
 // Test mode for the Staffing page: answers the page's API calls inside this browser with sample data,
 // so the planner can be tried without touching the live system. Nothing is sent anywhere.
-import { SHIFT_CODES, DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
+import { DEFAULT_SETTINGS, addDays, setPersonShift } from './core.js';
+// The codes used before the switch to O/A/E/N + DA–DE, so the switch (Shifts & rules) can be tried here.
+const OLD_CODES = [['A', '13:00', '21:00'], ['B', '15:00', '23:00'], ['E', '17:00', '01:00'], ['DS', '18:00', '02:00'], ['M', '19:00', '03:00'], ['N', '20:00', '04:00']].map(([id, start, end]) => ({ id, name: id, start, end, open: true }));
 
-const KEY = 'everest-staffing-demo-v5';
+const KEY = 'everest-staffing-demo-v6';
 // Staff and the Dec 1–15 schedule Geraldine prepared (Charles left out for now; Geraldine works Dec 7–11).
 const SEED_PEOPLE = [
   ['Geraldine', ['floor'], []], ['Cey', ['floor', 'reception', 'dealer'], []], ['Wilmer', ['dealer', 'floor'], []],
@@ -33,13 +35,13 @@ const TOURNAMENT = ['2026-12-08', '2026-12-09', '2026-12-10', '2026-12-11', '202
 function seed() {
   const docs = {}, put = (kind, id, data) => { docs[kind + '/' + id] = { kind, id, data, v: 1, at: Date.now() / 1000 | 0, by: 'demo' }; };
   put('settings', 'main', { ...DEFAULT_SETTINGS });
-  for (const { id, ...t } of SHIFT_CODES) put('template', id, t);
+  for (const { id, ...t } of OLD_CODES) put('template', id, t);
   const people = SEED_PEOPLE.map(([name, roles, aliases]) => ({ name, roles, aliases, employer: 'Everest', fixedOff: [], status: 'active', note: '' }));
   for (const p of people) put('person', p.name.replace(/\W+/g, '-'), p);
-  const codes = new Set(SHIFT_CODES.map((t) => t.id));
+  const codes = new Set(OLD_CODES.map((t) => t.id));
   const plans = {};
   for (const d of [...new Set([...DAYS, ...TOURNAMENT])]) plans[d] = { type: TOURNAMENT.includes(d) ? 'tournament' : 'regular', shifts: [] };
-  for (const p of people) SHEET[p.name].split(' ').forEach((c, i) => { if (codes.has(c)) plans[DAYS[i]] = setPersonShift(plans[DAYS[i]], p, c, SHIFT_CODES); });
+  for (const p of people) SHEET[p.name].split(' ').forEach((c, i) => { if (codes.has(c)) plans[DAYS[i]] = setPersonShift(plans[DAYS[i]], p, c, OLD_CODES); });
   for (const [d, plan] of Object.entries(plans)) put('day', d, plan);
   return { docs };
 }
