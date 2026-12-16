@@ -1,0 +1,54 @@
+// Pulls the tip functions out of cage/index.html and checks the tip policy (Geraldine, 16 Dec 2026).
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const src = readFileSync(process.argv[2] || new URL('./index.html', import.meta.url), 'utf8');
+// One top-level definition starting at `start`: to its matching closing brace, or to the end of the line for a one-liner.
+function take(start) {
+  const i = src.indexOf(start); if (i < 0) throw new Error('missing ' + start);
+  let depth = 0, j = i, seen = false;
+  for (; j < src.length; j++) { const c = src[j]; if (c === '{' || c === '(' || c === '[') { depth++; seen = true; } else if (c === '}' || c === ')' || c === ']') depth--; else if (depth === 0 && (c === ';' || (c === '\n' && seen))) break; }
+  return src.slice(i, j + 1);
+}
+const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc('];
+const onRoster = "const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};";
+const code = `let SET={};const S={shifts:{}};const settings=()=>SET;const round2=x=>Math.round(x*100)/100;const num=x=>+String(x||0).replace(/,/g,'')||0;const tipStaff=()=>tipStaffAt('9999');
+${names.map(take).join('\n')}\n${onRoster}
+return {S,setSettings:(x)=>{SET=x},tipTo,tipAlloc};`;
+const T = new Function(code)();
+T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]] },
+  tipSplit: [['Dealers', 55], ['MGM', 10], ['Consultant', 10], ['Floor', 7], ['Supervisor', 4], ['Cage', 4], ['Service', 6], ['Employee incentive', 4]],
+  tipPeople: { Dealers: ['Wilmer', 'Lhen', 'Mhaiy', 'Naj'], MGM: ['Owner'], Consultant: ['Geraldine'], Floor: ['Cey'], Supervisor: ['Phoebe'], Cage: ['Cashier'], Service: ['FnB Service'], 'Employee incentive': ['Incentive fund'] } });
+const D = '2026-12-20', OLD = '2026-12-10', F = 'Incentive fund';
+const sum = (legs) => Object.fromEntries(legs.reduce((m, [n, v]) => m.set(n, (m.get(n) || 0) + v), new Map()));
+
+// 1. Floor: Cey works → Cey. Cey off → fund. Cey off, Wilmer acting Floor → Wilmer takes her 7%.
+assert.deepEqual(T.tipTo('Cey', 700, D), [['Cey', 700]]);
+T.S.shifts[D] = { off: ['Cey'] }; assert.deepEqual(T.tipTo('Cey', 700, D), [[F, 700]]);
+T.S.shifts[D] = { off: ['Cey'], acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(T.tipTo('Cey', 700, D), [['Wilmer', 700]]);
+// Two Floors on duty: Cey keeps hers, Wilmer gets the same from the fund.
+T.S.shifts[D] = { acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(sum(T.tipTo('Cey', 700, D)), { Cey: 700, Wilmer: 700, [F]: -700 });
+// Acting but absent: nothing for him.
+T.S.shifts[D] = { off: ['Cey'], absent: ['Wilmer'], acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(T.tipTo('Cey', 700, D), [[F, 700]]);
+
+// 3. Service and Cage share with everyone, day off included; absent left out.
+T.S.shifts[D] = { off: ['Shout'], absent: ['Regene'] };
+assert.deepEqual(sum(T.tipTo('FnB Service', 600, D)), { Shout: 300, Oliver: 300 });
+T.S.shifts[D] = { off: ['Cay'] }; assert.deepEqual(sum(T.tipTo('Cashier', 400, D)), { Jhianna: 200, Cay: 200 });
+T.S.shifts[D] = { absent: ['Cay', 'Jhianna'] }; assert.deepEqual(T.tipTo('Cashier', 400, D), [[F, 400]]);
+// Personal line for a Service person on a day off still goes to them; absent → fund.
+T.S.shifts[D] = { off: ['Oliver'] }; assert.deepEqual(T.tipTo('Oliver', 100, D), [['Oliver', 100]]);
+T.S.shifts[D] = { absent: ['Oliver'] }; assert.deepEqual(T.tipTo('Oliver', 100, D), [[F, 100]]);
+// 1. Others on a day off or absent → fund (Phoebe, a dealer).
+T.S.shifts[D] = { off: ['Phoebe'], absent: ['Naj'] }; assert.deepEqual(T.tipTo('Phoebe', 400, D), [[F, 400]]); assert.deepEqual(T.tipTo('Naj', 50, D), [[F, 50]]);
+// Days before the policy keep the old rule (Service off → left out).
+T.S.shifts[OLD] = { off: ['Shout'] }; assert.deepEqual(sum(T.tipTo('FnB Service', 600, OLD)), { Oliver: 300, Regene: 300 });
+
+// 2. Tournament day: 10,000 dealer tips, 45% to the roles, 55% shared equally by the 4 dealers on duty (Naj had 0).
+const dealers = [{ n: 'Wilmer', a: '6000' }, { n: 'Lhen', a: '3000' }, { n: 'Mhaiy', a: '1000' }, { n: 'Naj', a: '0' }, { n: 'Ysay', a: '' }];
+let al = T.tipAlloc(dealers, [], true);
+assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj, al.Ysay], [1375, 1375, 1375, 1375, undefined]);
+assert.deepEqual([al.Owner, al.Geraldine, al.Cey, al.Phoebe, al.Cashier, al['FnB Service'], al[F]], [1000, 1000, 700, 400, 400, 600, 400]);
+assert.equal(Object.values(al).reduce((s, v) => s + v, 0), 10000, 'every chip handed out');
+// Normal day: each dealer keeps 55% of their own.
+al = T.tipAlloc(dealers, [], false); assert.deepEqual([al.Wilmer, al.Lhen, al.Mhaiy, al.Naj], [3300, 1650, 550, undefined]);
+console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling');
