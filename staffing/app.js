@@ -308,7 +308,7 @@ async function vGrid(view, mon, days) {
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
       <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
-    ${edit ? `<div class="row noprint"><button class="btn" id="upx">Upload Excel</button><button class="btn" id="tpl">Download Excel template</button><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button>${codeLegend()}</div>` : '<div class="msg">Only managers can change the plan.</div>'}
+    ${edit ? `<div class="row noprint"><button class="btn primary" id="upr" title="The days in the file are replaced: anyone not in the file is OFF">Upload template (replace)</button><button class="btn" id="upx">Upload Excel (add / change)</button><button class="btn" id="tpl">Download Excel template</button><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button>${codeLegend()}</div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="card" style="padding:10px"><div class="tbl"><table class="pgrid"><thead><tr><th>Name</th>${days.map((d) => { const p = plans[d]; return `<th class="${p.type === 'tournament' ? 'tour' : p.type === 'closed' ? 'closed' : ''}"><div><a href="#/today?d=${d}" title="Open the hour-by-hour chart">${C.WD[C.weekday(d)]} ${+d.slice(5, 7)}/${+d.slice(8)}</a></div>${dirty[d] ? '<div><span class="chip blue">changed</span></div>' : D.days[d] ? '' : '<div><span class="chip amber">not saved</span></div>'}
         ${edit ? `<select data-type="${d}" aria-label="Day type ${d}">${C.DAY_TYPES.map((t) => `<option value="${t.id}" ${t.id === p.type ? 'selected' : ''}>${t.name.split(' ')[0]}</option>`).join('')}</select>` : `<div>${typeChip(p.type)}</div>`}</th>`; }).join('')}<th class="num">Days</th><th class="num">Hours</th></tr></thead><tbody>
     ${people.map((p) => { const head = p.roles[0] !== lastRole ? `<tr class="grp"><td colspan="${days.length + 3}">${esc(roleName(p.roles[0]))}</td></tr>` : ''; lastRole = p.roles[0]; const t = totals.find((x) => x.name === p.name) || { days: 0, hours: 0, warn: [] };
@@ -340,6 +340,7 @@ async function vGrid(view, mon, days) {
   const un = document.getElementById('undo'); if (un) un.onclick = () => { dirty = {}; vGrid(view, mon, days); };
   document.getElementById('imp').onclick = () => importDialog(view);
   document.getElementById('upx').onclick = () => importDialog(view, true);
+  document.getElementById('upr').onclick = () => importDialog(view, true, true);
   document.getElementById('tpl').onclick = () => templateDialog(mon);
 }
 // The current codes and their times, one line.
@@ -366,9 +367,11 @@ function templateDialog(mon) {
   };
 }
 // Paste the schedule from Excel / Google Sheets: names + one code per day. Saves each day straight away.
-function importDialog(view, file) {
+// replace: the days in the file get only what the file says (anyone not in it is OFF); day type, note and tournament tables stay.
+function importDialog(view, file, replace) {
   const dlg = document.getElementById('dlg');
-  dlg.innerHTML = `<form method="dialog"><h2>${file ? 'Upload the Excel schedule' : 'Paste the schedule'}</h2>
+  dlg.innerHTML = `<form method="dialog"><h2>${replace ? 'Upload the template · replace these days' : file ? 'Upload the Excel schedule' : 'Paste the schedule'}</h2>
+    ${replace ? '<div class="msg warn">Every day in the file is replaced by the file: anyone not in it is OFF on those days. Day type, notes and tournament tables stay.</div>' : ''}
     ${file ? `<p class="sub">Choose the .xlsx file (the Excel template, or the schedule with a date row and a Name column). The first sheet is read. Codes must match the shift codes in Shifts &amp; rules; OFF, - or empty = off.</p>
     <input type="file" id="if" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">`
     : `<p class="sub">In Excel or Google Sheets, select the table from the date row down to the last person (names and codes), copy, and paste here. Codes must match the shift codes in Shifts &amp; rules; OFF, - or empty = off.</p>
@@ -383,7 +386,7 @@ function importDialog(view, file) {
         ${parsed.unknownRows.length ? `<div class="msg warn">Not in the staff list yet. Tick who to add (role from the DEPT column; untick anyone who should be left out):<div class="row" style="margin-top:6px">${parsed.unknownRows.map((u, k) => `<label><input type="checkbox" data-new="${k}" ${u.codes.some(([, c]) => c) ? 'checked' : ''}> ${esc(u.name)} <span class="small">(${esc(roleName(C.roleFromDept(u.dept)[0]))})</span></label>`).join('')}</div></div>` : ''}
         ${parsed.unknownCodes.length ? `<div class="msg warn">Unknown codes (counted as off): ${parsed.unknownCodes.map(esc).join(', ')}. Add them in Shifts &amp; rules first.</div>` : ''}
         ${parsed.oldCodes.length ? `<div class="msg warn">Old codes no longer used: ${parsed.oldCodes.map(esc).join(', ')}. They are saved with their old times; change them to the current codes (${C.SHIFT_CODES.map((c) => c.id).join(', ')}) if this is a new schedule.</div>` : ''}
-        <p class="small muted">Only the people in the paste are changed on those days; everyone else stays as planned.</p>`;
+        <p class="small muted">${replace ? `Replaces ${parsed.days.length} days. Anyone not in the file is OFF on those days.` : 'Only the people in the paste are changed on those days; everyone else stays as planned.'}</p>`;
       dlg.querySelector('#iok').disabled = !parsed.entries.length && !parsed.unknownRows.length;
     } catch (er) { parsed = null; dlg.querySelector('#iv').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; dlg.querySelector('#iok').disabled = true; }
   };
@@ -402,10 +405,11 @@ function importDialog(view, file) {
     for (const d of parsed.days) {
       let p = have[d] ? clone(have[d]) : { type: 'regular', shifts: [] }; const v = have[d] ? have[d]._v : 0;
       for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k];
+      if (replace) p.shifts = []; // start the day empty: only the file's people work
       for (const e of parsed.entries.filter((x) => x.day === d)) p = C.setPersonShift(p, e.person, e.code, D.templates);
       try { await save('day', d, p, v); } catch (er) { errs.push(fmtDay(d) + ': ' + er.message); }
     }
-    dlg.close(); dirty = {}; errs.length ? toast(errs.join(' · '), 'err') : toast(`Saved ${parsed.days.length} days.`);
+    dlg.close(); dirty = {}; errs.length ? toast(errs.join(' · '), 'err') : toast(`${replace ? 'Replaced' : 'Saved'} ${parsed.days.length} days.`);
     location.hash = '#/planner?w=' + C.mondayOf(from) + '&m=person'; if (hashParts().q.get('w') === C.mondayOf(from)) render();
   };
 }
