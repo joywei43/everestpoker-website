@@ -8,7 +8,7 @@ export function readTables(state) {
   if (!state || !Array.isArray(state.tableOpen) || state.tableOpen.length !== 4) throw new Error('Missing PPM table state');
   return IDS.map((id, i) => {
     const seats = state.occupied?.[i], game = state.tableTypes?.[i], stakes = state.games?.[i];
-    if (typeof state.tableOpen[i] !== 'boolean' || !Array.isArray(seats) || seats.length !== 9 || !seats.every(v => [0, 1, true, false].includes(v)) || !['NLH','PLO','Others'].includes(game) || typeof stakes !== 'string') throw new Error('Invalid PPM table state');
+    if (typeof state.tableOpen[i] !== 'boolean' || !Array.isArray(seats) || seats.length !== 9 || !seats.every(v => [0, 1, true, false].includes(v)) || !['NLH','PLO','Badugi','Others'].includes(game) || typeof stakes !== 'string') throw new Error('Invalid PPM table state');
     return { id, open: state.tableOpen[i], players: seats.filter(Boolean).length, game, stakes: stakes.replace(/\s/g, ''), capacity: 9 };
   });
 }

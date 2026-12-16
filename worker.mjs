@@ -12,7 +12,7 @@ const isMaster=(env,u)=>!!u&&(env.MASTER_USERS||'').split(',').map(s=>s.trim().t
 async function digest(value) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(value)))).map(v=>v.toString(16).padStart(2,'0')).join(''); }
 async function pbkdf2(password,saltHex,iterations){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(saltHex.match(/../g).map(h=>parseInt(h,16))),iterations},key,256);return Array.from(new Uint8Array(bits)).map(v=>v.toString(16).padStart(2,'0')).join('');}
 async function equal(a,b){const x=await digest(a),y=await digest(b);let d=0;for(let i=0;i<x.length;i++)d|=x.charCodeAt(i)^y.charCodeAt(i);return d===0;}
-const blinds=['25 / 50','50 / 50','50 / 100','100 / 100','100 / 200'], types=['NLH','PLO','Others'];
+const blinds=['25 / 50','50 / 50','50 / 100','100 / 100','100 / 200'], types=['NLH','PLO','Badugi','Others'];
 export const initial=()=>({queue:[],counters:Object.fromEntries(types.flatMap(t=>blinds.map(b=>[b+' '+t,1]))),occupied:Array.from({length:4},()=>Array(9).fill(0)),games:['50 / 100','50 / 100','100 / 200','25 / 50'],tableTypes:['NLH','NLH','NLH','NLH'],calls:{},count:'4'});
 function validate(s){
  const keys=Object.keys(initial().counters);const person=p=>p&&keys.includes(p.game)&&Number.isSafeInteger(p.num)&&p.num>0&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&(!p.seated||typeof p.seated==='string'&&p.seated.length<80);

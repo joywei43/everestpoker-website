@@ -16,7 +16,9 @@ const isMaster=(env,u)=>!!u&&(env.MASTER_USERS||'').split(',').map(s=>s.trim().t
 async function digest(value) { return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(value)))).map(v=>v.toString(16).padStart(2,'0')).join(''); }
 async function pbkdf2(password,saltHex,iterations){const key=await crypto.subtle.importKey('raw',enc.encode(password),'PBKDF2',false,['deriveBits']);const bits=await crypto.subtle.deriveBits({name:'PBKDF2',hash:'SHA-256',salt:new Uint8Array(saltHex.match(/../g).map(h=>parseInt(h,16))),iterations},key,256);return Array.from(new Uint8Array(bits)).map(v=>v.toString(16).padStart(2,'0')).join('');}
 async function equal(a,b){const x=await digest(a),y=await digest(b);let d=0;for(let i=0;i<x.length;i++)d|=x.charCodeAt(i)^y.charCodeAt(i);return d===0;}
-const blinds=['25 / 50','50 / 50','50 / 100','100 / 100','100 / 200'], types=['NLH','PLO','Others'];
+const blinds=['25 / 50','50 / 50','50 / 100','100 / 100','100 / 200'], types=['NLH','PLO','Badugi','Others']; // Others: no longer offered in PPM, kept so older data still loads
+// Add a waiting-list counter for any game added since the room was saved (e.g. Badugi).
+const withCounters=s=>{if(s&&s.counters&&typeof s.counters==='object')for(const k of Object.keys(initial().counters))if(!(k in s.counters))s.counters[k]=1;return s;};
 export const initial=()=>({queue:[],counters:Object.fromEntries(types.flatMap(t=>blinds.map(b=>[b+' '+t,1]))),occupied:Array.from({length:4},()=>Array(9).fill(0)),games:['50 / 100','50 / 100','100 / 200','25 / 50'],tableTypes:['NLH','NLH','NLH','NLH'],calls:{},count:'4'});
 function validate(s){
  const keys=Object.keys(initial().counters);const person=p=>p&&keys.includes(p.game)&&Number.isSafeInteger(p.num)&&p.num>0&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&(!p.seated||typeof p.seated==='string'&&p.seated.length<80);
@@ -78,7 +80,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   return reply({error:'Online registration is closed. Please register at the counter.'},410);
  }
  if(path==='/state'&&req.method==='GET'){
-  const row=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();return reply({version:row.version,state:JSON.parse(row.data)});
+  const row=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();return reply({version:row.version,state:withCounters(JSON.parse(row.data))});
  }
  if((path==='/state'&&req.method==='PUT')||(path==='/logout'&&req.method==='POST')||(path==='/ppm'&&['GET','PUT'].includes(req.method))||path==='/me'||path==='/promotions'||path.startsWith('/promotions/')||path==='/staff'||path.startsWith('/staff/')||path==='/operation'||path.startsWith('/operation/')||path==='/report'||path.startsWith('/report/')||path==='/audit'||path==='/announce'||path==='/insurance'||path.startsWith('/insurance/')||path==='/cage'||path.startsWith('/cage/')||path==='/staffing'||path.startsWith('/staffing/')||isPpmLinkPath(path)||isTournamentPath(path)||isPromoPath(path)||isMemberApi(path)){
   const bearer=req.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(bearer))return reply({error:'Login required'},401);
@@ -134,7 +136,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   }
   if(Number(req.headers.get('content-length'))>100000)return reply({error:'Too large'},413);
   const text=await req.text();if(text.length>100000)return reply({error:'Too large'},413);const body=JSON.parse(text);
-  if(!Number.isSafeInteger(body.version)||body.version<0||!validate(body.state))return reply({error:'Invalid room data'},400);
+  if(!Number.isSafeInteger(body.version)||body.version<0||!validate(withCounters(body.state)))return reply({error:'Invalid room data'},400);
   const ppm=await env.DB.prepare('SELECT version,data FROM ppm WHERE id=1').first();
   if(ppm&&ppm.version>0){const room=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();const live=JSON.parse(room.data);for(const key of ['occupied','games','tableTypes','tableOpen','count'])body.state[key]=live[key];}
   const result=await env.DB.prepare('UPDATE room SET version=version+1,data=? WHERE id=1 AND version=? RETURNING version').bind(JSON.stringify(body.state),body.version).first();

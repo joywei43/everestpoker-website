@@ -1,6 +1,6 @@
 # Builds PPM (joywei43/everwin-ppm-system, main branch) and publishes it to /ppm/ on this site.
 # Runs when this file changes, or by hand: Actions → Build PPM → Run workflow.
-# Last requested: 2026-12-05T14:20Z seat nickname + busted confirm
+# Last requested: 2026-12-16T04:55Z Badugi game, Others removed
 name: Build PPM
 
 on:
