@@ -97,10 +97,10 @@ function ganttHtml(day, plan, att = {}, runs = null) {
   const n = manilaNow(), rel = day === bizToday() ? ((n.hour * 60 + +n.time.slice(3) - 600 + 1440) % 1440) : null;
   const nowLine = rel != null && rel >= h0 * 60 && rel <= h1 * 60 ? `<i class="gnow" style="left:${pct(rel)}%"></i>` : '';
   const grid = `<div class="gtrack-bg">${hours.map((h) => `<span style="left:${pct(h * 60)}%"></span>`).join('')}</div>`;
-  // Tables from PPM on top: the bar is open time, the light ends are the 30-minute set-up / close-down.
+  // Tables from PPM on top: the bar is open time, the light end is the 30-minute close-down.
   const tables = U ? [...new Set(runs.map((r) => r.table))].sort() : [];
   const tableRows = tables.map((t) => `<div class="grow"><div class="gname"><span class="gdot" style="background:${runs.some((r) => r.table === t && r.extra) ? 'var(--blue)' : 'var(--gold)'}"></span><b>${esc(t)}</b><small>${runs.some((r) => r.table === t && r.extra) ? 'tournament' : 'table'}</small></div>
-      <div class="gtrack">${grid}${nowLine}${runs.filter((r) => r.table === t).map((r) => `<div class="gprep" style="left:${pct(Math.max(h0 * 60, r.from - C.PREP))}%;width:${pct(Math.min(h1 * 60, r.to + C.PREP)) - pct(Math.max(h0 * 60, r.from - C.PREP))}%"></div><div class="gbar gtable ${r.extra ? 'gtour' : ''}" style="left:${pct(r.from)}%;width:${pct(r.to) - pct(r.from)}%" title="${esc(t)} ${tl(r.from)}–${r.live ? 'now' : tl(r.to)}"><span>${tl(r.from)}–${r.live ? 'open' : tl(r.to)} · ${hm(r.to - r.from)}</span></div>`).join('')}</div></div>`).join('');
+      <div class="gtrack">${grid}${nowLine}${runs.filter((r) => r.table === t).map((r) => `<div class="gprep" style="left:${pct(Math.max(h0 * 60, r.from))}%;width:${pct(Math.min(h1 * 60, r.to + C.PREP)) - pct(Math.max(h0 * 60, r.from))}%"></div><div class="gbar gtable ${r.extra ? 'gtour' : ''}" style="left:${pct(r.from)}%;width:${pct(r.to) - pct(r.from)}%" title="${esc(t)} ${tl(r.from)}–${r.live ? 'now' : tl(r.to)}"><span>${tl(r.from)}–${r.live ? 'open' : tl(r.to)} · ${hm(r.to - r.from)}</span></div>`).join('')}</div></div>`).join('');
   const openRow = U ? `<div class="grow cov"><div class="gname"><b>Tables open</b></div><div class="gcells">${hours.map((h) => { const sl = U.open.slice(h * 60, h * 60 + 60), mx = Math.max(...sl); return `<span class="${mx ? 'tb' : ''}" title="${esc(C.hourLabel(h * 60))}">${mx || ''}</span>`; }).join('')}</div></div>` : '';
   const extraRow = U ? `<div class="grow cov"><div class="gname"><span class="gdot" style="background:${roleColor('dealer')}"></span>Extra dealers</div><div class="gcells">${hours.map((h) => { const mn = U.extraDealer.slice(h * 60, h * 60 + 60).reduce((a, v) => a + v, 0), mx = Math.max(...U.extraDealer.slice(h * 60, h * 60 + 60)); return `<span class="${mx ? 'gap' : ''}" title="${esc(C.hourLabel(h * 60))} · ${hm(mn)} of extra dealer time">${mx ? '+' + mx : ''}</span>`; }).join('')}</div></div>` : '';
   const rows = bars.map((b) => { const st = (att[b.name] || {}).status, pu = U && U.person.find((x) => x.name === b.name);
@@ -129,7 +129,7 @@ function usageSummary(U) {
     <div class="issues" style="margin-top:8px">${U.openSegs.length ? '' : '<div class="w">• No table ran — everyone on duty counts as idle.</div>'}
       ${idlers.length ? `<div class="w">• Idle: ${idlers.map((p) => `${esc(p.name)} ${hm(p.idleMin)} (${p.idle.map(([a, b]) => C.hourLabel(a) + '–' + C.hourLabel(b)).join(', ')})`).join(' · ')}</div>` : ''}
       ${U.extraSegs.length ? `<div class="w">• Extra dealers: ${U.extraSegs.map((x) => `${C.hourLabel(x.from)}–${C.hourLabel(x.to)} +${x.n}`).join(' · ')}</div>` : ''}</div>
-    <p class="small muted">Set-up (30 min before a table opens) and close-down (30 min after it closes) count as working time, not idle. Absent people are left out.</p>`;
+    <p class="small muted">Close-down (30 min after a table closes, also during a pause) counts as working time, not idle. Time before a table opens is not covered. Absent people are left out.</p>`;
 }
 
 // ---------- Today ----------

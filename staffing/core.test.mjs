@@ -105,12 +105,12 @@ const uctx = { templates: ucodes, settings: null, people, leaves: [] };
 const u = usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }, { table: 'T2', from: 720, to: 840 }]);
 assert.equal(u.tableMin, 360 + 120);
 const idleOf = (n) => u.person.find((x) => x.name === n).idleMin;
-assert.equal(idleOf('Wilmer'), 150, 'E 17:00 on, prep from 19:30 → 2.5 h idle');
+assert.equal(idleOf('Wilmer'), 180, 'E 17:00 on, no set-up time before the 20:00 opening → 3 h idle');
 assert.equal(idleOf('Naj'), 90, 'N ends 04:00, close-down ends 02:30 → 1.5 h idle');
-assert.equal(idleOf('Mhaiy'), 90, '18:00–19:30 idle; 01:00–02:00 table still open');
+assert.equal(idleOf('Mhaiy'), 120, '18:00–20:00 idle; 01:00–02:00 table still open');
 assert.equal(idleOf('Shout'), 90, 'service counts too');
 // Dealers: 19:30–21:30 one table needed (2 dealers) but 4 on (Wilmer, Lhen, Mhaiy, Naj from 20:00) → extras.
-assert.equal(u.extraDealer[600 - 30], 1, '19:30: 3 dealers for 1 table → 1 extra'); assert.equal(u.extraDealer[610], 2, '20:10: 4 dealers, 1 table → 2 extra');
+assert.equal(u.extraDealer[600 - 30], 0, '19:30: no table yet, nothing needed (idle, not extra)'); assert.equal(u.extraDealer[610], 2, '20:10: 4 dealers, 1 table → 2 extra');
 assert.equal(u.extraDealer[750], 1, '22:30: 2 tables need 3, 4 on → 1 extra'); assert.equal(u.extraDealer[900], 0, '01:00: T1 only, Mhaiy + Naj = 2 needed'); 
 assert.equal(usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }], ['Naj']).person.some((x) => x.name === 'Naj'), false, 'absent left out');
 assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 600 * 60, closed_at: null }], 1000, 1000 + 700 * 60), [{ table: 'T1', from: 600, to: 700, live: true }]);
@@ -132,6 +132,9 @@ assert.deepEqual(extraRuns({ extraTables: [{ start: '22:00', end: '02:00' }] }).
 // A table split into two runs (closed and reopened) counts as one table.
 const split = usage(up, uctx, [{ table: 'T1', from: 600, to: 700 }, { table: 'T1', from: 700, to: 960 }]);
 assert.equal(split.need[700], 1); assert.equal(split.tableMin, 360);
+// Paused and reopened: 30-minute close-down after the pause still counts, no set-up before the reopening.
+const pause = usage(up, uctx, [{ table: 'T1', from: 600, to: 660 }, { table: 'T1', from: 720, to: 960 }]);
+assert.deepEqual([pause.need[665], pause.need[689], pause.need[690], pause.need[719], pause.need[720], pause.need[989], pause.need[990]], [1, 1, 0, 0, 1, 1, 0]);
 
 // A code that fixes the role: Wilmer (main job dealer) on AF works as Floor.
 assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, P('Wilmer'), 'AF', [{ id: 'AF', start: '13:00', end: '21:00', open: true, role: 'floor' }]).shifts[0].assign, { floor: ['Wilmer'] });
