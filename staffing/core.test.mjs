@@ -14,7 +14,7 @@ assert.equal(shiftInfo({ tpl: 'NIGHT', need: { dealer: 5 } }, T, null, 'regular'
 assert.equal(newPlan('regular', T).shifts.length, 1); assert.equal(newPlan('tournament', T).shifts.length, 2);
 assert.deepEqual(newPlan('tournament', [...T].reverse()).shifts.map((x) => x.tpl), ['TDAY', 'NIGHT'], 'time order'); assert.equal(newPlan('closed', T).shifts.length, 0);
 const night = shiftInfo({ tpl: 'NIGHT' }, T, null, 'regular'), day = shiftInfo({ tpl: 'TDAY' }, T, null, 'tournament');
-assert.ok(day.from < night.from && night.from < day.to, 'overlap 18–21'); assert.equal(night.to, 16 * 60, '02:00 = 16h after 10:00');
+assert.ok(day.from < night.from && night.from < day.to, 'overlap 18–21'); assert.equal(night.to, 14 * 60, '02:00 = 14h after 12:00');
 
 const people = [
   { name: 'Cey', roles: ['floor', 'reception'] }, { name: 'Phoebe', roles: ['floor', 'reception'] }, { name: 'Jhianna', roles: ['cage', 'reception', 'floor'] },
@@ -67,7 +67,7 @@ const one = autoFill(['2026-12-07'], { '2026-12-07': newPlan('regular', T) }, ct
 assert.deepEqual(one.shifts[0].assign.cage, ['Jhianna'], 'Mary Anne rests after 6 days');
 assert.ok(personTotals(['2026-12-07'], { '2026-12-07': { type: 'regular', shifts: [{ tpl: 'NIGHT', assign: { cage: ['Mary Anne'] } }] } }, ctx, before).find((p) => p.name === 'Mary Anne').warn[0].includes('7 days in a row'));
 
-// Suggested tables from history: busiest hour inside the shift (index 0 = 10:00).
+// Suggested tables from history: busiest hour inside the shift (index 0 = 12:00).
 const row = Array(24).fill(0); row[9] = 1.2; row[11] = 2.6; row[20] = 4;
 assert.equal(suggestTables(row, 10, night), 3);
 
@@ -83,7 +83,7 @@ assert.equal(personCode(cp, 'Lhen'), 'N'); assert.equal(personCode(cp, 'Naj'), '
 cp = setPersonShift(cp, P('Lhen'), 'E', codes); assert.equal(personCode(cp, 'Lhen'), 'E'); assert.ok(!cp.shifts.some((x) => x.tpl === 'N'), 'empty code removed');
 cp = setPersonShift(cp, P('Lhen'), 'N', codes);
 const cov = coverage(cp, cctx);
-assert.deepEqual(cov.dealer[8], ['Wilmer'], '18:00 Wilmer'); assert.equal(cov.dealer[15].length, 2, '01:00 both'); assert.deepEqual(cov.dealer[17], ['Lhen'], '03:00 Lhen');
+assert.deepEqual(cov.dealer[6], ['Wilmer'], '18:00 Wilmer'); assert.equal(cov.dealer[13].length, 2, '01:00 both'); assert.deepEqual(cov.dealer[15], ['Lhen'], '03:00 Lhen');
 const gaps = hourGaps(cp, cctx).map((g) => g.role + ' ' + g.label);
 assert.ok(gaps.includes('floor 22:00–04:00'), gaps.join()); assert.ok(gaps.includes('cage 02:00–04:00')); assert.ok(gaps.includes('service 02:00–04:00'));
 assert.ok(!gaps.some((g) => g.startsWith('floor 14')), 'no dealers 14–18: not checked');
@@ -97,12 +97,12 @@ assert.deepEqual(sh.days, ['2026-12-01', '2026-12-02']);
 assert.deepEqual(sh.entries.map((e) => `${e.person.name} ${e.day} ${e.code}`), ['Cey 2026-12-01 DS', 'Cey 2026-12-02 E', 'Jhianna 2026-12-01 N', 'Jhianna 2026-12-02 ', 'Naj 2026-12-01 N', 'Naj 2026-12-02 ']);
 assert.deepEqual(sh.unknownNames, ['Geraldine']); assert.deepEqual(sh.unknownCodes, ['XX']);
 
-// Staff time vs tables: one table 20:00–02:00 (600–960), a second 22:00–00:00 (720–840).
+// Staff time vs tables: one table 20:00–02:00 (480–840), a second 22:00–00:00 (600–720).
 const ucodes = [{ id: 'E', start: '17:00', end: '01:00', open: true }, { id: 'N', start: '20:00', end: '04:00', open: true }, { id: 'DS', start: '18:00', end: '02:00', open: true }];
 let up = { type: 'regular', shifts: [] };
 for (const [n, c] of [['Wilmer', 'E'], ['Lhen', 'E'], ['Mhaiy', 'DS'], ['Naj', 'N'], ['Shout', 'N']]) up = setPersonShift(up, P(n), c, ucodes);
 const uctx = { templates: ucodes, settings: null, people, leaves: [] };
-const u = usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }, { table: 'T2', from: 720, to: 840 }]);
+const u = usage(up, uctx, [{ table: 'T1', from: 480, to: 840 }, { table: 'T2', from: 600, to: 720 }]);
 assert.equal(u.tableMin, 360 + 120);
 const idleOf = (n) => u.person.find((x) => x.name === n).idleMin;
 assert.equal(idleOf('Wilmer'), 180, 'E 17:00 on, no set-up time before the 20:00 opening → 3 h idle');
@@ -110,13 +110,13 @@ assert.equal(idleOf('Naj'), 90, 'N ends 04:00, close-down ends 02:30 → 1.5 h i
 assert.equal(idleOf('Mhaiy'), 120, '18:00–20:00 idle; 01:00–02:00 table still open');
 assert.equal(idleOf('Shout'), 90, 'service counts too');
 // Dealers: 19:30–21:30 one table needed (2 dealers) but 4 on (Wilmer, Lhen, Mhaiy, Naj from 20:00) → extras.
-assert.equal(u.extraDealer[600 - 30], 0, '19:30: no table yet, nothing needed (idle, not extra)'); assert.equal(u.extraDealer[610], 2, '20:10: 4 dealers, 1 table → 2 extra');
-assert.equal(u.extraDealer[750], 1, '22:30: 2 tables need 3, 4 on → 1 extra'); assert.equal(u.extraDealer[900], 0, '01:00: T1 only, Mhaiy + Naj = 2 needed'); 
-assert.equal(usage(up, uctx, [{ table: 'T1', from: 600, to: 960 }], ['Naj']).person.some((x) => x.name === 'Naj'), false, 'absent left out');
-assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 600 * 60, closed_at: null }], 1000, 1000 + 700 * 60), [{ table: 'T1', from: 600, to: 700, live: true }]);
+assert.equal(u.extraDealer[480 - 30], 0, '19:30: no table yet, nothing needed (idle, not extra)'); assert.equal(u.extraDealer[490], 2, '20:10: 4 dealers, 1 table → 2 extra');
+assert.equal(u.extraDealer[630], 1, '22:30: 2 tables need 3, 4 on → 1 extra'); assert.equal(u.extraDealer[780], 0, '01:00: T1 only, Mhaiy + Naj = 2 needed'); 
+assert.equal(usage(up, uctx, [{ table: 'T1', from: 480, to: 840 }], ['Naj']).person.some((x) => x.name === 'Naj'), false, 'absent left out');
+assert.deepEqual(runsToMinutes([{ table_name: 'T1', opened_at: 1000 + 480 * 60, closed_at: null }], 1000, 1000 + 580 * 60), [{ table: 'T1', from: 480, to: 580, live: true }]);
 
 // Overtime: N ends 04:00 → left 05:30 = 90 min; E ends 01:00 → left 00:30 = 0; not planned → null.
-assert.deepEqual(overtimeOf(up, uctx, 'Naj', '05:30'), { from: 1080, to: 1170, minutes: 90 });
+assert.deepEqual(overtimeOf(up, uctx, 'Naj', '05:30'), { from: 960, to: 1050, minutes: 90 });
 assert.equal(overtimeOf(up, uctx, 'Wilmer', '00:30').minutes, 0);
 assert.equal(overtimeOf(up, uctx, 'Cey', '03:00'), null);
 
@@ -126,20 +126,20 @@ assert.equal(lateOf(up, uctx, 'Wilmer', '16:50').minutes, 0);
 
 // Tournament tables typed in: TT1 13:00–19:00, TT2 14:30–19:00 → counted like PPM tables.
 const tp = { ...up, extraTables: [{ name: 'Tournament 1', start: '13:00', end: '19:00' }, { name: 'Tournament 2', start: '14:30', end: '19:00' }] };
-assert.deepEqual(extraRuns(tp).map((r) => [r.from, r.to]), [[180, 540], [270, 540]]); assert.equal(extraHours(tp), 10.5);
-assert.deepEqual(extraRuns({ extraTables: [{ start: '22:00', end: '02:00' }] }).map((r) => [r.from, r.to]), [[720, 960]], 'past midnight');
+assert.deepEqual(extraRuns(tp).map((r) => [r.from, r.to]), [[60, 420], [150, 420]]); assert.equal(extraHours(tp), 10.5);
+assert.deepEqual(extraRuns({ extraTables: [{ start: '22:00', end: '02:00' }] }).map((r) => [r.from, r.to]), [[600, 840]], 'past midnight');
 
 // A table split into two runs (closed and reopened) counts as one table.
-const split = usage(up, uctx, [{ table: 'T1', from: 600, to: 700 }, { table: 'T1', from: 700, to: 960 }]);
-assert.equal(split.need[700], 1); assert.equal(split.tableMin, 360);
+const split = usage(up, uctx, [{ table: 'T1', from: 480, to: 580 }, { table: 'T1', from: 580, to: 840 }]);
+assert.equal(split.need[580], 1); assert.equal(split.tableMin, 360);
 // Paused and reopened: 30-minute close-down after the pause still counts, no set-up before the reopening.
-const pause = usage(up, uctx, [{ table: 'T1', from: 600, to: 660 }, { table: 'T1', from: 720, to: 960 }]);
-assert.deepEqual([pause.need[665], pause.need[689], pause.need[690], pause.need[719], pause.need[720], pause.need[989], pause.need[990]], [1, 1, 0, 0, 1, 1, 0]);
+const pause = usage(up, uctx, [{ table: 'T1', from: 480, to: 540 }, { table: 'T1', from: 600, to: 840 }]);
+assert.deepEqual([pause.need[545], pause.need[569], pause.need[570], pause.need[599], pause.need[600], pause.need[869], pause.need[870]], [1, 1, 0, 0, 1, 1, 0]);
 
 // A code that fixes the role: Wilmer (main job dealer) on AF works as Floor.
 assert.deepEqual(setPersonShift({ type: 'regular', shifts: [] }, P('Wilmer'), 'AF', [{ id: 'AF', start: '13:00', end: '21:00', open: true, role: 'floor' }]).shifts[0].assign, { floor: ['Wilmer'] });
 
 // Flexible people are not counted in staff usage.
-assert.equal(usage(up, { ...uctx, people: people.map((p) => p.name === 'Shout' ? { ...p, flexible: true } : p) }, [{ table: 'T1', from: 600, to: 960 }]).person.some((x) => x.name === 'Shout'), false);
+assert.equal(usage(up, { ...uctx, people: people.map((p) => p.name === 'Shout' ? { ...p, flexible: true } : p) }, [{ table: 'T1', from: 480, to: 840 }]).person.some((x) => x.name === 'Shout'), false);
 
 console.log('PASS staffing core: needs, plans, checks, availability, auto-fill (leave, usual off, overlap, spread, streak), suggested tables');

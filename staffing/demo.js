@@ -57,9 +57,9 @@ const wd = (d) => new Date(d + 'T00:00:00Z').getUTCDay();
 
 function stats(from, to) {
   // Sample history: one table from 18:00, a second 20:00–00:00, a third on Fri/Sat 21:00–01:00.
-  const row = (w) => Array.from({ length: 24 }, (_, i) => { const h = (i + 10) % 24; let n = (h >= 18 || h < 2) ? 1 : 0; if (h >= 20 && h < 24) n += 0.8; if ((w === 5 || w === 6) && (h >= 21 || h < 1)) n += 0.9; return Math.round(n * 10) / 10; });
+  const row = (w) => Array.from({ length: 24 }, (_, i) => { const h = (i + 12) % 24; let n = (h >= 18 || h < 2) ? 1 : 0; if (h >= 20 && h < 24) n += 0.8; if ((w === 5 || w === 6) && (h >= 21 || h < 1)) n += 0.9; return Math.round(n * 10) / 10; });
   const tableHours = {}; for (let d = from; d <= to; d = addDays(d, 1)) tableHours[d] = [5, 6].includes(wd(d)) ? 15 : 11;
-  return { from, to, weeks: 6, startHour: 10, tableHours, byWeekday: [0, 1, 2, 3, 4, 5, 6].map(row), samples: [6, 6, 6, 6, 6, 6, 6] };
+  return { from, to, weeks: 6, startHour: 12, tableHours, byWeekday: [0, 1, 2, 3, 4, 5, 6].map(row), samples: [6, 6, 6, 6, 6, 6, 6] };
 }
 
 async function handle(path, method, body, q) {
@@ -79,7 +79,7 @@ async function handle(path, method, body, q) {
   }
   if (path === '/staffing/stats') return json(stats(q.get('from'), q.get('to')));
   if (path === '/staffing/runs') { // sample tables: one from 18:30, a second on busy nights
-    const d = q.get('day'), start = Date.parse(d + 'T10:00:00+08:00') / 1000, at = (h, m = 0) => start + ((h - 10 + 24) % 24) * 3600 + m * 60;
+    const d = q.get('day'), start = Date.parse(d + 'T12:00:00+08:00') / 1000, at = (h, m = 0) => start + ((h - 12 + 24) % 24) * 3600 + m * 60;
     const w = wd(d), runs = [{ table_name: 'Table 1', opened_at: at(18, 30), closed_at: at(w === 5 || w === 6 ? 4 : 2) }];
     if (w === 5 || w === 6 || TOURNAMENT.includes(d)) runs.push({ table_name: 'Table 2', opened_at: at(20, 45), closed_at: at(0, 30) });
     if (TOURNAMENT.includes(d)) runs.push({ table_name: 'Tournament', opened_at: at(13), closed_at: at(22) });
