@@ -426,6 +426,17 @@ export function scheduleTemplate({ days, people, plans, templates, settings }) {
     ...list.map((p) => [{ v: roleName((p.roles || [])[0]), s: 5 }, { v: p.name, s: 4 }, ...days.map((d) => ({ v: plans && plans[d] ? personCode(plans[d], p.name) || 'OFF' : '', s: 3 }))]),
     [{ v: 'Head count', s: 7 }, null, ...days.map((_, i) => { const c = col(2 + i), r = `${c}${first}:${c}${end}`; return { f: `COUNTA(${r})-COUNTIF(${r},"OFF")-COUNTIF(${r},"-")`, s: 8 }; })],
   ];
+  // Shift times under the schedule, so codes are not mixed up: one row per code with its time and a bar on an hour grid.
+  // Only columns A–B hold text; the bar cells are empty (colour only), so an upload never reads them as shifts.
+  const H0 = 12, HN = 18; // 12:00 → 06:00
+  const covers = (t, h) => { const a = (toMin(t.start) - H0 * 60 + 1440) % 1440, b = a + hoursOf(t.start, t.end) * 60; return a < (h + 1) * 60 && b > h * 60; };
+  const teamOrder = (t) => (t.team === 'dealer' ? 1 : 0);
+  const guide = codes.slice().sort((a, b) => teamOrder(a) - teamOrder(b) || (toMin(a.start) - H0 * 60 + 1440) % 1440 - (toMin(b.start) - H0 * 60 + 1440) % 1440);
+  rows.push([], [{ v: 'Shift times · check before typing a code', s: 7 }],
+    [{ v: 'Code', s: 1 }, { v: 'Time', s: 1 }, ...Array.from({ length: HN }, (_, h) => ({ v: String((H0 + h) % 24).padStart(2, '0'), s: 1 }))],
+    ...guide.map((t) => [{ v: t.id, s: 3, ...(CODE_FILL[t.id] ? { fill: CODE_FILL[t.id] } : {}) }, { v: `${t.start}–${t.end}  ${t.name}`, s: 5 }, ...Array.from({ length: HN }, (_, h) => covers(t, h) ? { v: '', fill: CODE_FILL[t.id] || '#C9D3DF' } : { v: '', s: 5 })]),
+    [{ v: 'OFF', s: 3 }, { v: 'Day off (or leave the cell empty)', s: 5 }],
+    [{ v: 'Day changes (acting Floor, swaps, absent) are made in the staffing system on the day, not in this file.', s: 0 }]);
   const area = `C${first}:${col(last)}${end}`;
   const legend = [
     [{ v: 'Shift codes', s: 6 }],
@@ -440,7 +451,7 @@ export function scheduleTemplate({ days, people, plans, templates, settings }) {
     ['4. Changes on the day (acting Floor, swaps, someone absent) are made in Today, not in this file.'],
   ];
   return [
-    { name: 'Schedule', rows, widths: [150, 120, ...days.map(() => 52)], freeze: { cols: 2, rows: 3 },
+    { name: 'Schedule', rows, widths: [150, 280, ...Array.from({ length: Math.max(days.length, 18) }, () => 52)], freeze: { cols: 2, rows: 3 },
       lists: [{ sqref: area, values: [...codes.map((t) => t.id), 'OFF'] }],
       colors: codes.filter((t) => CODE_FILL[t.id]).map((t) => ({ sqref: area, value: t.id, fill: CODE_FILL[t.id] })) },
     { name: 'Codes', rows: legend, widths: [70, 130, 120, 330] },

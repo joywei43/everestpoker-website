@@ -109,10 +109,10 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
 <numFmts count="1"><numFmt numFmtId="164" formatCode="m/d"/></numFmts>
 <fonts count="3"><font><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="11"/><name val="Calibri"/></font><font><b/><sz val="14"/><name val="Calibri"/></font></fonts>
-<fills count="3"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E1EA"/><bgColor indexed="64"/></patternFill></fill></fills>
+<fills count="%FN%"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill><fill><patternFill patternType="solid"><fgColor rgb="FFD9E1EA"/><bgColor indexed="64"/></patternFill></fill>%FILLS%</fills>
 <borders count="2"><border><left/><right/><top/><bottom/><diagonal/></border><border><left style="thin"><color rgb="FFB4BDC8"/></left><right style="thin"><color rgb="FFB4BDC8"/></right><top style="thin"><color rgb="FFB4BDC8"/></top><bottom style="thin"><color rgb="FFB4BDC8"/></bottom><diagonal/></border></borders>
 <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
-<cellXfs count="9">
+<cellXfs count="%XN%">
 <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
 <xf numFmtId="164" fontId="1" fillId="2" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
@@ -122,27 +122,33 @@ const STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <xf numFmtId="0" fontId="2" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="1" fillId="0" borderId="0" xfId="0" applyFont="1"/>
 <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>
-</cellXfs>
+%XFS%</cellXfs>
 <cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles>
 <dxfs count="%N%">%DXF%</dxfs>
 </styleSheet>`;
 
 // sheets: [{ name, rows: [[cell]], widths?: [px…], freeze?: {cols, rows}, merges?: ['A1:D1'], lists?: [{ sqref, values:[…] }], colors?: [{ sqref, value, fill:'#RRGGBB' }] }]
 // A cell: string / number / null, or { v, s } with a style index, { day:'YYYY-MM-DD', s }, or { f:'formula', s }.
+// Any cell may also have fill: '#RRGGBB' (a solid background, with a thin border).
 export function writeXlsx(sheets) {
   const fills = [...new Set(sheets.flatMap((s) => (s.colors || []).map((c) => c.fill.toUpperCase())))];
+  // Solid cell fills: one fill and one cell style (thin border, centred) per colour, after the 9 fixed styles.
+  const cellFills = [...new Set(sheets.flatMap((s) => s.rows.flatMap((r) => (r || []).filter((c) => c && typeof c === 'object' && c.fill).map((c) => c.fill.toUpperCase()))))];
+  const fillXml = cellFills.map((f) => `<fill><patternFill patternType="solid"><fgColor rgb="FF${f.slice(1)}"/><bgColor indexed="64"/></patternFill></fill>`).join('');
+  const xfXml = cellFills.map((_, i) => `<xf numFmtId="0" fontId="0" fillId="${3 + i}" borderId="1" xfId="0" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center"/></xf>`).join('');
+  const fillStyle = (f) => 9 + cellFills.indexOf(f.toUpperCase());
   const dxf = fills.map((f) => `<dxf><fill><patternFill patternType="solid"><fgColor rgb="FF${f.slice(1)}"/><bgColor rgb="FF${f.slice(1)}"/></patternFill></fill></dxf>`).join('');
   const files = [
     ['[Content_Types].xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>${sheets.map((_, i) => `<Override PartName="/xl/worksheets/sheet${i + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`).join('')}</Types>`],
     ['_rels/.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`],
     ['xl/workbook.xml', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets>${sheets.map((s, i) => `<sheet name="${xesc(s.name)}" sheetId="${i + 1}" r:id="rId${i + 1}"/>`).join('')}</sheets><calcPr calcId="191029" fullCalcOnLoad="1"/></workbook>`],
     ['xl/_rels/workbook.xml.rels', `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${sheets.map((_, i) => `<Relationship Id="rId${i + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${i + 1}.xml"/>`).join('')}<Relationship Id="rId${sheets.length + 1}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`],
-    ['xl/styles.xml', STYLES.replace('%N%', fills.length).replace('%DXF%', dxf)],
+    ['xl/styles.xml', STYLES.replace('%N%', fills.length).replace('%DXF%', dxf).replace('%FN%', 3 + cellFills.length).replace('%FILLS%', fillXml).replace('%XN%', 9 + cellFills.length).replace('%XFS%', xfXml)],
   ];
   sheets.forEach((sh, si) => {
     const rowsXml = sh.rows.map((r, ri) => `<row r="${ri + 1}">${(r || []).map((c, ci) => {
       if (c == null || c === '') return '';
-      const ref = colName(ci) + (ri + 1), o = typeof c === 'object' ? c : { v: c }, s = o.s ? ` s="${o.s}"` : '';
+      const ref = colName(ci) + (ri + 1), o = typeof c === 'object' ? c : { v: c }, st = o.fill ? fillStyle(o.fill) : o.s, s = st ? ` s="${st}"` : '';
       if (o.f) return `<c r="${ref}"${s}><f>${xesc(o.f.replace(/^=/, ''))}</f></c>`;
       if (o.day) return `<c r="${ref}"${s}><v>${dayToSerial(o.day)}</v></c>`;
       if (o.v == null || o.v === '') return s ? `<c r="${ref}"${s}/>` : '';
