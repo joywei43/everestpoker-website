@@ -7,6 +7,8 @@ const root = document.getElementById('root');
 let token = sessionStorage.getItem(TOKEN_KEY) || '';
 let me = '', role = 'staff';
 const isManager = () => role === 'admin' || role === 'master';
+// Adding or deleting a shift code, and switching codes, is for the owner (Master login) only.
+const isOwner = () => role === 'master';
 const readOnly = () => role === 'senior';
 
 // ---------- helpers ----------
@@ -597,8 +599,8 @@ async function vShifts(view) {
   const edit = isManager(), S = D.settings, types = C.DAY_TYPES.filter((t) => t.id !== 'closed');
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Shifts &amp; rules</h1><p class="sub">Each shift says when it runs, how many tables on each kind of day, and how many people of each role it needs.</p></div>
-    ${edit ? `<div class="row"><button class="btn primary" id="add">Add a shift</button>${D.templates.length ? '' : '<button class="btn" id="std">Add the standard shifts</button>'}</div>` : ''}</div>
-    ${edit && D.templates.length ? switchCard() : ''}
+    ${edit && isOwner() ? `<div class="row"><button class="btn primary" id="add">Add a shift</button>${D.templates.length ? '' : '<button class="btn" id="std">Add the standard shifts</button>'}</div>` : edit ? '<p class="small muted">Only the owner can add or delete a shift; you can edit the existing ones.</p>' : ''}</div>
+    ${edit && isOwner() && D.templates.length ? switchCard() : ''}
     <section class="card"><div class="tbl"><table><tr><th>Shift</th><th>Time</th>${types.map((t) => `<th class="num">Tables · ${esc(t.name.split(' ')[0])}</th>`).join('')}${S.roles.map((r) => `<th class="num">${esc(r.name)}</th>`).join('')}</tr>
     ${D.templates.slice().sort((a, b) => !!a.retired - !!b.retired || ['floor', 'ops', 'dealer'].indexOf(a.team) - ['floor', 'ops', 'dealer'].indexOf(b.team) || byStart(a, b)).map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span>${t.open ? ' <span class="chip blue">code</span>' : ''}${t.team ? ` <span class="chip">${esc((C.TEAMS.find((x) => x.id === t.team) || { name: t.team }).name)}</span>` : ''}${t.role ? ` <span class="chip">as ${esc(roleName(t.role))}</span>` : ''}${t.retired ? ' <span class="chip dark">old · past days only</span>' : ''}</td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span>${t.tbc ? ' <span class="chip amber">TBC</span>' : ''}</td>
       ${types.map((dt) => `<td class="num">${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : '<span class="muted">—</span>'}</td>`).join('')}
@@ -636,7 +638,7 @@ async function vShifts(view) {
       <label class="f">Everyone on this code works as<select name="role"><option value="">their main job</option>${S.roles.map((r) => `<option value="${esc(r.id)}" ${t.role === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <h3>Tables (empty = does not run that day)</h3><div class="form">${types.map((dt) => `<label class="f">${esc(dt.name)}<input type="number" min="0" max="10" name="tb_${dt.id}" value="${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : ''}"></label>`).join('')}</div>
       <h3>People needed</h3><div class="form">${S.roles.map((r) => `<label class="f">${esc(r.name)}<input type="number" min="0" max="20" name="nd_${esc(r.id)}" value="${t.need && t.need[r.id] != null ? t.need[r.id] : r.id === 'dealer' ? '' : 0}" ${r.id === 'dealer' ? `placeholder="auto: tables + ${S.dealerExtra}"` : ''}></label>`).join('')}</div>
-      <div id="dm"></div><div class="row between">${isNew ? '<span></span>' : '<button class="btn danger" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="ok">Save</button></div></div></form>`;
+      <div id="dm"></div><div class="row between">${isNew || !isOwner() ? '<span></span>' : '<button class="btn danger" type="button" id="del">Delete</button>'}<div class="row"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="ok">Save</button></div></div></form>`;
     dlg.showModal(); const f = dlg.querySelector('form');
     dlg.querySelector('#ok').onclick = async () => {
       if (!f.reportValidity()) return;

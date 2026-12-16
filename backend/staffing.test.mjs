@@ -33,7 +33,11 @@ assert.equal((await doc(maria, 'person', 'wilmer', { name: 'Wilmer', roles: ['de
 assert.equal((await doc(sen, 'person', 'wilmer', { name: 'Wilmer', roles: ['dealer'] })).status, 403, 'senior dealer read only');
 for (const [id, name, roles] of [['wilmer', 'Wilmer', ['dealer']], ['ysay', 'Ysay', ['dealer']], ['cey', 'Cey', ['floor', 'reception']], ['shout', 'Shout', ['service']], ['jhianna', 'Jhianna', ['cage', 'reception']]])
   assert.equal((await doc(ana, 'person', id, { name, roles, status: 'active' })).status, 200);
-assert.equal((await doc(ana, 'template', 'N', { name: 'Night', start: '18:00', end: '02:00', tables: 1, need: { floor: 1 } })).status, 200);
+// Only the owner adds or deletes a shift; a manager may edit one that exists.
+assert.equal((await doc(ana, 'template', 'N', { name: 'Night', start: '18:00', end: '02:00', tables: 1, need: { floor: 1 } })).status, 403, 'manager cannot add a shift');
+assert.equal((await doc(boss, 'template', 'N', { name: 'Night', start: '18:00', end: '02:00', tables: 1, need: { floor: 1 } })).status, 200);
+assert.equal((await doc(ana, 'template', 'N', { name: 'Night', start: '18:00', end: '02:00', tables: 1, need: { floor: 1 } }, 'set', { ifVersion: 1 })).status, 200, 'manager can edit');
+assert.equal((await doc(ana, 'template', 'N', null, 'delete')).status, 403, 'manager cannot delete a shift');
 assert.equal((await doc(ana, 'person', 'bad id', { name: 'x' })).status, 400);
 assert.equal((await doc(ana, 'day', 'notaday', { type: 'regular' })).status, 400);
 

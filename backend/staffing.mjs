@@ -193,6 +193,8 @@ export async function handleStaffing(req, env, path, now, reply, user, role) {
     const cur = await env.DB.prepare('SELECT data,deleted,version FROM staffing_docs WHERE kind=? AND id=?').bind(kind, id).first();
     const old = cur && !cur.deleted ? JSON.parse(cur.data) : null;
     if (b.ifVersion != null && (cur ? cur.version : 0) !== b.ifVersion) return reply({ error: 'Someone else changed this. Reload and try again.' }, 409);
+    // Shift codes: only the owner (Master login) adds a new one or deletes one; managers can still edit existing ones (17 Dec 2026).
+    if (kind === 'template' && (!old || op === 'delete') && role !== 'master') return reply({ error: 'Only the owner can add or delete a shift.' }, 403);
     let data = op === 'set' ? { ...b.data } : null;
     if (data) for (const k of Object.keys(data)) if (k.startsWith('_')) delete data[k];
     let detail = `${kind}/${id}`;
