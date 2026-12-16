@@ -1,0 +1,66 @@
+// Excel template and upload: new shift codes, old codes kept for past days, write → read → parse round trip.
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { SHIFT_CODES, codeChanges, keepTimes, codesFor, parseSheet, scheduleTemplate, setPersonShift, personCode, shiftInfo } from './core.js';
+import { writeXlsx, readXlsx, isDateFormat, serialToDay } from './xlsx.js';
+
+// Switching from the old codes: A and E change times (N stays 20:00–04:00); B, DS, M, AF are kept for old days only.
+const old = ['A 13:00 21:00', 'AF 18:00 02:00 floor', 'B 15:00 23:00', 'E 17:00 01:00', 'DS 18:00 02:00', 'M 19:00 03:00', 'N 20:00 04:00'].map((x) => { const [id, start, end, role] = x.split(' '); return { id, name: id, start, end, open: true, ...(role ? { role } : {}), _v: 3 }; });
+const ch = codeChanges(old);
+assert.deepEqual(ch.set.map((c) => c.id), SHIFT_CODES.map((c) => c.id), 'every new code is set (A/E/N change name and times)');
+assert.deepEqual(ch.retire.map((t) => t.id), ['AF', 'B', 'DS', 'M']);
+assert.deepEqual([...ch.timeChanged.keys()], ['A', 'E'], 'N keeps 20:00–04:00');
+assert.deepEqual(codeChanges([...SHIFT_CODES, ...ch.retire.map((t) => ({ ...t, retired: true }))]).set.length, 0, 'nothing left after the switch');
+// A day saved before the switch keeps 17:00–01:00 for E.
+const p = { type: 'regular', shifts: [{ tpl: 'E', assign: { floor: ['Cey'] } }, { tpl: 'DS', assign: { dealer: ['Naj'] } }] };
+const kept = keepTimes(p, ch.timeChanged);
+assert.deepEqual(kept.shifts.map((s) => [s.tpl, s.start, s.end]), [['E', '17:00', '01:00'], ['DS', undefined, undefined]]);
+assert.equal(keepTimes(kept, ch.timeChanged), null, 'already kept');
+const after = [...SHIFT_CODES, ...ch.retire.map((t) => ({ ...t, retired: true }))];
+assert.equal(shiftInfo(kept.shifts[0], after).start, '17:00', 'old day still 17:00'); assert.equal(shiftInfo({ tpl: 'E' }, after).start, '18:30', 'new day 18:30');
+
+// Planner list: ops codes for the operation team, dealer codes for dealers, both for a floor who can deal; no retired codes.
+const ids = (p) => codesFor(p, after).map((t) => t.id).join(' ');
+assert.equal(ids({ roles: ['cage'] }), 'O A E N'); assert.equal(ids({ roles: ['dealer'] }), 'DA DB DC DD DE'); assert.equal(ids({ roles: ['floor', 'dealer'] }), 'O A E N DA DB DC DD DE');
+// Dealer codes work as Dealer whatever the main job; ops codes as the main job.
+let plan = setPersonShift({ type: 'regular', shifts: [] }, { name: 'Wilmer', roles: ['floor', 'dealer'] }, 'DD', after);
+plan = setPersonShift(plan, { name: 'Cey', roles: ['floor', 'dealer'] }, 'E', after);
+assert.deepEqual(plan.shifts.map((s) => [s.tpl, Object.keys(s.assign)[0]]), [['DD', 'dealer'], ['E', 'floor']]);
+
+// Year: 1/5 typed in December is next January.
+assert.equal(parseSheet([['Name', '12/30', '1/5'], ['Cey', 'E', 'O']], [{ name: 'Cey', roles: ['floor'] }], after, 2026, '2026-12-20').days.join(), '2026-12-30,2027-01-05');
+// Old codes are read but reported; rows with no codes are not people (section titles, on-call).
+const ps = parseSheet([['Name', '12/16', '12/17'], ['Cey', 'DS', 'E'], ['On-call', '', ''], ['Dealers', '', '']], [{ name: 'Cey', roles: ['floor'] }], after, 2026);
+assert.deepEqual(ps.oldCodes, ['DS']); assert.deepEqual(ps.unknownRows, []);
+
+// Template → .xlsx → read back → parse: same people, days and codes.
+const people = [{ name: 'Cey', roles: ['floor', 'dealer'] }, { name: 'Naj', roles: ['dealer'] }, { name: 'Jhiana', roles: ['cage'] }, { name: 'Gone', roles: ['cage'], status: 'inactive' }];
+const days = ['2026-12-30', '2026-12-31', '2027-01-01'];
+const plans = { '2026-12-30': setPersonShift(setPersonShift({ type: 'regular', shifts: [] }, people[0], 'O', after), people[1], 'DE', after) };
+const sheets = scheduleTemplate({ days, people, plans, templates: after, settings: null });
+assert.deepEqual(sheets[0].rows.slice(3, 6).map((r) => r[1].v), ['Cey', 'Jhiana', 'Naj'], 'operation team first, dealers last, inactive left out');
+const bytes = writeXlsx(sheets);
+const rows = await readXlsx(bytes);
+assert.equal(rows[2][2], '2026-12-30', 'dates come back as days'); assert.equal(rows[3][2], 'O');
+const back = parseSheet(rows, people, after, 2026);
+assert.deepEqual(back.days, days);
+assert.deepEqual(back.entries.filter((e) => e.code).map((e) => `${e.person.name} ${e.day} ${e.code}`), ['Cey 2026-12-30 O', 'Naj 2026-12-30 DE']);
+assert.deepEqual([back.unknownRows, back.unknownCodes, back.oldCodes], [[], [], []]);
+// Filled in "by Geraldine" and read again.
+sheets[0].rows[4][3] = { v: 'A', s: 3 }; sheets[0].rows[5][4] = { v: 'DC', s: 3 };
+const again = parseSheet(await readXlsx(writeXlsx(sheets)), people, after, 2026);
+assert.ok(again.entries.some((e) => e.person.name === 'Jhiana' && e.day === '2026-12-31' && e.code === 'A'));
+assert.ok(again.entries.some((e) => e.person.name === 'Naj' && e.day === '2027-01-01' && e.code === 'DC'));
+
+// Formats and serials as Excel writes them.
+assert.ok(isDateFormat(14) && isDateFormat(164, 'm/d') && isDateFormat(165, 'ddd m/d') && !isDateFormat(0) && !isDateFormat(164, '0.00') && !isDateFormat(165, 'h:mm'));
+assert.equal(serialToDay(46372), '2026-12-16'); assert.equal(serialToDay(44927, true), '2027-01-02');
+
+// A workbook saved by a spreadsheet program (shared strings, deflate, real dates), if one is given.
+if (process.argv[2]) {
+  const r = await readXlsx(readFileSync(process.argv[2]));
+  const x = parseSheet(r, [{ name: 'Cey', roles: ['floor'] }, { name: 'Naj', roles: ['dealer'] }], after, 2026);
+  assert.deepEqual(x.days, ['2026-12-16', '2026-12-17']);
+  assert.deepEqual(x.entries.map((e) => `${e.person.name} ${e.day} ${e.code}`), ['Cey 2026-12-16 E', 'Cey 2026-12-17 ', 'Naj 2026-12-16 DD', 'Naj 2026-12-17 DE']);
+}
+console.log('PASS staffing xlsx: new codes, old codes kept for past days, planner lists, template round trip');

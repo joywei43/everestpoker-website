@@ -1,5 +1,6 @@
 // Staffing page app. Loaded by index.html (live API) and demo.html (test data in this browser only).
 import * as C from './core.js';
+import { readXlsx, writeXlsx } from './xlsx.js';
 const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
 const TOKEN_KEY = 'ppm-session';
 const root = document.getElementById('root');
@@ -75,7 +76,7 @@ function renderLogin() {
     } catch (err) { document.getElementById('lm').innerHTML = `<div class="msg err">${esc(err.message)}</div>`; }
   };
 }
-const setupBanner = () => (!D.templates.length || !D.people.length) && isManager() ? `<div class="card note"><h2>Set up the staffing system</h2><p class="sub">${!D.people.length ? 'Add the staff (Staff tab → <b>Import from tip roster</b> brings in everyone from the cage tip list). ' : ''}${!D.templates.length ? 'Create the shifts (Shifts &amp; rules tab → <b>Add the standard shifts</b>: the codes A, AF, B, E, DS, M, N from the Excel schedule).' : ''}</p></div>` : '';
+const setupBanner = () => (!D.templates.length || !D.people.length) && isManager() ? `<div class="card note"><h2>Set up the staffing system</h2><p class="sub">${!D.people.length ? 'Add the staff (Staff tab → <b>Import from tip roster</b> brings in everyone from the cage tip list). ' : ''}${!D.templates.length ? 'Create the shifts (Shifts &amp; rules tab → <b>Add the standard shifts</b>: Operation team O, A, E, N and dealer codes DA–DE).' : ''}</p></div>` : '';
 
 // ---------- Hour-by-hour chart ----------
 const ROLE_COLOR = { floor: '#1F5FA8', reception: '#7A4FB5', cage: '#B7791F', service: '#1E6B43', dealer: '#2A3442' };
@@ -297,19 +298,22 @@ async function vGrid(view, mon, days) {
   const before = Object.fromEntries(range(C.addDays(mon, -7), C.addDays(mon, -1)).filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
   const totals = C.personTotals(days, plans, ctx(), before);
   const people = activePeople().slice().sort((a, b) => D.settings.roles.findIndex((r) => r.id === a.roles[0]) - D.settings.roles.findIndex((r) => r.id === b.roles[0]) || a.name.localeCompare(b.name));
-  const codes = D.templates.slice().sort((a, b) => (b.open ? 1 : 0) - (a.open ? 1 : 0) || C.toMin(a.start) - C.toMin(b.start));
-  const opt = (cur) => `<option value="">OFF</option>${codes.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.open ? t.id : t.name)}</option>`).join('')}`;
+  // Each person gets their team's codes (dealer codes for anyone who can deal); an old code stays only where it is already set.
+  const byTime = (a, b) => (C.toMin(a.start) - 600 + 1440) % 1440 - (C.toMin(b.start) - 600 + 1440) % 1440;
+  const opt = (cur, p) => { const list = hasCodes() ? C.codesFor(p, D.templates).sort((a, b) => (a.team === 'dealer') - (b.team === 'dealer') || byTime(a, b)) : D.templates.filter((t) => !t.retired);
+    const curT = cur && !list.some((t) => t.id === cur) ? D.templates.find((t) => t.id === cur) : null;
+    return `<option value="">OFF</option>${list.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''} title="${esc(t.name)} ${esc(t.start)}–${esc(t.end)}">${esc(t.open ? t.id : t.name)}</option>`).join('')}${curT ? `<option value="${esc(cur)}" selected>${esc(cur)} (old)</option>` : cur && !D.templates.some((t) => t.id === cur) ? `<option value="${esc(cur)}" selected>${esc(cur)}</option>` : ''}`; };
   const issues = Object.fromEntries(days.map((d) => [d, C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error')]));
   let lastRole = null;
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
       <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
-    ${edit ? `<div class="row noprint"><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button></div>` : '<div class="msg">Only managers can change the plan.</div>'}
+    ${edit ? `<div class="row noprint"><button class="btn" id="upx">Upload Excel</button><button class="btn" id="tpl">Download Excel template</button><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button>${codeLegend()}</div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="card" style="padding:10px"><div class="tbl"><table class="pgrid"><thead><tr><th>Name</th>${days.map((d) => { const p = plans[d]; return `<th class="${p.type === 'tournament' ? 'tour' : p.type === 'closed' ? 'closed' : ''}"><div><a href="#/today?d=${d}" title="Open the hour-by-hour chart">${C.WD[C.weekday(d)]} ${+d.slice(5, 7)}/${+d.slice(8)}</a></div>${dirty[d] ? '<div><span class="chip blue">changed</span></div>' : D.days[d] ? '' : '<div><span class="chip amber">not saved</span></div>'}
         ${edit ? `<select data-type="${d}" aria-label="Day type ${d}">${C.DAY_TYPES.map((t) => `<option value="${t.id}" ${t.id === p.type ? 'selected' : ''}>${t.name.split(' ')[0]}</option>`).join('')}</select>` : `<div>${typeChip(p.type)}</div>`}</th>`; }).join('')}<th class="num">Days</th><th class="num">Hours</th></tr></thead><tbody>
     ${people.map((p) => { const head = p.roles[0] !== lastRole ? `<tr class="grp"><td colspan="${days.length + 3}">${esc(roleName(p.roles[0]))}</td></tr>` : ''; lastRole = p.roles[0]; const t = totals.find((x) => x.name === p.name) || { days: 0, hours: 0, warn: [] };
       return head + `<tr><td class="pn"><b>${esc(p.name)}</b>${p.roles.length > 1 ? `<div class="small muted">+ ${p.roles.slice(1).map(roleName).map(esc).join(', ')}</div>` : ''}</td>${days.map((d) => { const c = C.personCode(plans[d], p.name), a = C.availability(p, d, D.leaves), closed = plans[d].type === 'closed';
-        return `<td class="cell" style="background:${closed ? '#F4F5F7' : codeBg(c)}" title="${esc(a.block || a.warn || '')}">${edit && !closed ? `<select data-d="${d}" data-p="${esc(p.id)}" aria-label="${esc(p.name)} ${d}">${opt(c)}</select>` : `<b>${esc(c || 'OFF')}</b>`}${a.block || a.warn ? `<div class="small" style="color:${a.block ? 'var(--red)' : 'var(--amber)'}">${esc(a.block || a.warn)}</div>` : ''}</td>`; }).join('')}
+        return `<td class="cell" style="background:${closed ? '#F4F5F7' : codeBg(c)}" title="${esc(a.block || a.warn || '')}">${edit && !closed ? `<select data-d="${d}" data-p="${esc(p.id)}" aria-label="${esc(p.name)} ${d}">${opt(c, p)}</select>` : `<b>${esc(c || 'OFF')}</b>`}${a.block || a.warn ? `<div class="small" style="color:${a.block ? 'var(--red)' : 'var(--amber)'}">${esc(a.block || a.warn)}</div>` : ''}</td>`; }).join('')}
         <td class="num">${t.days}</td><td class="num" ${t.warn.length ? `title="${esc(t.warn.join(' · '))}" style="color:var(--red);font-weight:700"` : ''}>${t.hours}${t.warn.length ? ' ⚠' : ''}</td></tr>`; }).join('')}
     </tbody><tfoot><tr><td><b>Head count</b></td>${days.map((d) => `<td class="num"><b>${C.workMap(plans[d], D.templates, D.settings).size}</b></td>`).join('')}<td></td><td></td></tr>
       <tr><td><b>Coverage</b></td>${days.map((d) => `<td>${plans[d].type === 'closed' ? '' : issues[d].length ? `<a href="#/today?d=${d}" class="chip red" title="${esc(issues[d].map((x) => x.text).join('\n'))}">${issues[d].length} gap${issues[d].length > 1 ? 's' : ''}</a>` : '<span class="chip green">OK</span>'}</td>`).join('')}<td></td><td></td></tr></tfoot></table></div></div>
@@ -335,26 +339,57 @@ async function vGrid(view, mon, days) {
   const sa = document.getElementById('saveAll'); if (sa) sa.onclick = () => saveDays(Object.keys(dirty).sort());
   const un = document.getElementById('undo'); if (un) un.onclick = () => { dirty = {}; vGrid(view, mon, days); };
   document.getElementById('imp').onclick = () => importDialog(view);
+  document.getElementById('upx').onclick = () => importDialog(view, true);
+  document.getElementById('tpl').onclick = () => templateDialog(mon);
+}
+// The current codes and their times, one line.
+const byStart = (a, b) => (C.toMin(a.start) - 600 + 1440) % 1440 - (C.toMin(b.start) - 600 + 1440) % 1440;
+const codeLegend = () => { const t = D.templates.filter((x) => x.open && !x.retired).sort(byStart); return t.length ? `<span class="small muted">${C.TEAMS.map((tm) => t.filter((x) => (x.team || 'ops') === tm.id)).filter((l) => l.length).map((l) => l.map((x) => `<b>${esc(x.id)}</b> ${esc(x.start)}–${esc(x.end)}`).join(' · ')).join(' &nbsp;|&nbsp; ')}</span>` : ''; };
+// Download the schedule as an Excel file to fill in: staff list, dates, today's plan, a code list in every cell.
+function templateDialog(mon) {
+  const dlg = document.getElementById('dlg');
+  dlg.innerHTML = `<form method="dialog"><h2>Excel template</h2><p class="sub">An Excel file with everyone on the staff list and one column per day, already filled with what is planned. Fill in one code per person per day (each cell has a list of the codes), then come back and press <b>Upload Excel</b>.</p>
+    <div class="form"><label class="f">From<input type="date" name="from" value="${mon}" required></label><label class="f">To<input type="date" name="to" value="${C.addDays(mon, 13)}" required></label></div><div id="tm"></div>
+    <div class="row between"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="tok">Download</button></div></form>`;
+  dlg.showModal(); const f = dlg.querySelector('form');
+  dlg.querySelector('#tok').onclick = async () => {
+    const from = f.from.value, to = f.to.value, msg = dlg.querySelector('#tm');
+    if (!from || !to || from > to) return msg.innerHTML = '<div class="msg err">Pick a From day before the To day.</div>';
+    if (Date.parse(to) - Date.parse(from) > 62 * 864e5) return msg.innerHTML = '<div class="msg err">Up to 63 days in one file.</div>';
+    try {
+      const r = await api('/staffing?' + new URLSearchParams({ from, to })), plans = Object.fromEntries(r.days.map((x) => [x.id, x]));
+      const bytes = writeXlsx(C.scheduleTemplate({ days: range(from, to), people: r.people, plans, templates: r.templates, settings: r.settings }));
+      const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' }));
+      a.download = `Everest schedule ${from} to ${to}.xlsx`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+      dlg.close();
+    } catch (e) { msg.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; }
+  };
 }
 // Paste the schedule from Excel / Google Sheets: names + one code per day. Saves each day straight away.
-function importDialog(view) {
+function importDialog(view, file) {
   const dlg = document.getElementById('dlg');
-  dlg.innerHTML = `<form method="dialog"><h2>Paste the schedule</h2><p class="sub">In Excel or Google Sheets, select the table from the date row down to the last person (names and codes), copy, and paste here. Codes must match the shift codes in Shifts &amp; rules; OFF, - or empty = off.</p>
-    <textarea id="ip" rows="8" placeholder="Name   12/1   12/2 …"></textarea><div id="iv"></div>
+  dlg.innerHTML = `<form method="dialog"><h2>${file ? 'Upload the Excel schedule' : 'Paste the schedule'}</h2>
+    ${file ? `<p class="sub">Choose the .xlsx file (the Excel template, or the schedule with a date row and a Name column). The first sheet is read. Codes must match the shift codes in Shifts &amp; rules; OFF, - or empty = off.</p>
+    <input type="file" id="if" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet">`
+    : `<p class="sub">In Excel or Google Sheets, select the table from the date row down to the last person (names and codes), copy, and paste here. Codes must match the shift codes in Shifts &amp; rules; OFF, - or empty = off.</p>
+    <textarea id="ip" rows="8" placeholder="Name   12/1   12/2 …"></textarea>`}<div id="iv"></div>
     <div class="row between"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="iok" disabled>Save these days</button></div></form>`;
   dlg.showModal();
   let parsed = null; const year = +bizToday().slice(0, 4);
-  dlg.querySelector('#ip').oninput = (e) => {
-    const rows = e.target.value.replace(/\r/g, '').split('\n').map((l) => l.split('\t'));
+  const show = (rows) => {
     try {
-      parsed = C.parseSheet(rows, D.people, D.templates, year); const ppl = new Set(parsed.entries.map((x) => x.person.name));
+      parsed = C.parseSheet(rows, D.people, D.templates, year, bizToday()); const ppl = new Set(parsed.entries.map((x) => x.person.name));
       dlg.querySelector('#iv').innerHTML = `<div class="msg ok">${parsed.days.length} days (${fmtDay(parsed.days[0])} → ${fmtDay(parsed.days[parsed.days.length - 1])}), ${ppl.size} people.</div>
         ${parsed.unknownRows.length ? `<div class="msg warn">Not in the staff list yet. Tick who to add (role from the DEPT column; untick anyone who should be left out):<div class="row" style="margin-top:6px">${parsed.unknownRows.map((u, k) => `<label><input type="checkbox" data-new="${k}" ${u.codes.some(([, c]) => c) ? 'checked' : ''}> ${esc(u.name)} <span class="small">(${esc(roleName(C.roleFromDept(u.dept)[0]))})</span></label>`).join('')}</div></div>` : ''}
         ${parsed.unknownCodes.length ? `<div class="msg warn">Unknown codes (counted as off): ${parsed.unknownCodes.map(esc).join(', ')}. Add them in Shifts &amp; rules first.</div>` : ''}
+        ${parsed.oldCodes.length ? `<div class="msg warn">Old codes no longer used: ${parsed.oldCodes.map(esc).join(', ')}. They are saved with their old times; change them to the current codes (${C.SHIFT_CODES.map((c) => c.id).join(', ')}) if this is a new schedule.</div>` : ''}
         <p class="small muted">Only the people in the paste are changed on those days; everyone else stays as planned.</p>`;
       dlg.querySelector('#iok').disabled = !parsed.entries.length && !parsed.unknownRows.length;
     } catch (er) { parsed = null; dlg.querySelector('#iv').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; dlg.querySelector('#iok').disabled = true; }
   };
+  if (file) dlg.querySelector('#if').onchange = async (e) => { const fl = e.target.files[0]; if (!fl) return;
+    try { show(await readXlsx(await fl.arrayBuffer())); } catch (er) { parsed = null; dlg.querySelector('#iv').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; dlg.querySelector('#iok').disabled = true; } };
+  else dlg.querySelector('#ip').oninput = (e) => show(e.target.value.replace(/\r/g, '').split('\n').map((l) => l.split('\t')));
   dlg.querySelector('#iok').onclick = async () => {
     const from = parsed.days[0], to = parsed.days[parsed.days.length - 1];
     for (const cb of dlg.querySelectorAll('[data-new]:checked')) { // add the new people first, then put them on the plan
@@ -380,7 +415,7 @@ async function vSlots(view, mon, days) {
   const before = Object.fromEntries(range(C.addDays(mon, -7), C.addDays(mon, -1)).filter((d) => D.days[d]).map((d) => [d, D.days[d]]));
   const totals = C.personTotals(days, plans, ctx(), before).filter((p) => p.days || p.warn.length);
   const issueCount = days.reduce((a, d) => a + C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error').length, 0);
-  const tplOptions = (cur) => D.templates.map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} ${esc(t.start)}–${esc(t.end)}</option>`).join('');
+  const tplOptions = (cur) => D.templates.filter((t) => !t.retired || t.id === cur).map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} ${esc(t.start)}–${esc(t.end)}</option>`).join('');
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. ${D.settings.tipSync ? 'Saving a day also updates the cage tip schedule.' : ''}</p></div>
       <div class="row noprint">${modeSwitch(mon, 'shift')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
@@ -552,8 +587,9 @@ async function vShifts(view) {
   view.innerHTML = `${setupBanner()}
     <div class="row between"><div><h1>Shifts &amp; rules</h1><p class="sub">Each shift says when it runs, how many tables on each kind of day, and how many people of each role it needs.</p></div>
     ${edit ? `<div class="row"><button class="btn primary" id="add">Add a shift</button>${D.templates.length ? '' : '<button class="btn" id="std">Add the standard shifts</button>'}</div>` : ''}</div>
+    ${edit && D.templates.length ? switchCard() : ''}
     <section class="card"><div class="tbl"><table><tr><th>Shift</th><th>Time</th>${types.map((t) => `<th class="num">Tables · ${esc(t.name.split(' ')[0])}</th>`).join('')}${S.roles.map((r) => `<th class="num">${esc(r.name)}</th>`).join('')}</tr>
-    ${D.templates.map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span>${t.open ? ' <span class="chip blue">code</span>' : ''}${t.role ? ` <span class="chip">as ${esc(roleName(t.role))}</span>` : ''}</td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span>${t.tbc ? ' <span class="chip amber">TBC</span>' : ''}</td>
+    ${D.templates.slice().sort((a, b) => !!a.retired - !!b.retired || ['ops', 'dealer'].indexOf(a.team) - ['ops', 'dealer'].indexOf(b.team) || byStart(a, b)).map((t) => `<tr ${edit ? `data-id="${esc(t.id)}" style="cursor:pointer"` : ''}><td><b>${esc(t.name)}</b> <span class="small muted mono">${esc(t.id)}</span>${t.open ? ' <span class="chip blue">code</span>' : ''}${t.team ? ` <span class="chip">${esc((C.TEAMS.find((x) => x.id === t.team) || { name: t.team }).name)}</span>` : ''}${t.role ? ` <span class="chip">as ${esc(roleName(t.role))}</span>` : ''}${t.retired ? ' <span class="chip dark">old · past days only</span>' : ''}</td><td>${esc(t.start)}–${esc(t.end)} <span class="small muted">${C.hoursOf(t.start, t.end)} h</span>${t.tbc ? ' <span class="chip amber">TBC</span>' : ''}</td>
       ${types.map((dt) => `<td class="num">${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : '<span class="muted">—</span>'}</td>`).join('')}
       ${S.roles.map((r) => `<td class="num">${r.id === 'dealer' && !(t.need && t.need.dealer != null) ? '<span class="small muted">tables + ' + S.dealerExtra + '</span>' : (t.need && t.need[r.id]) || 0}</td>`).join('')}</tr>`).join('') || `<tr><td colspan="${2 + types.length + S.roles.length}" class="muted">No shifts yet.</td></tr>`}</table></div>
     <p class="small muted">"—" = the shift does not run on that kind of day. On a Tournament day both the day shift and the night shift run; at the overlap (18:00–21:00) add a dealer in the planner with "+ one more" when two tables are busy.</p></section>
@@ -573,6 +609,7 @@ async function vShifts(view) {
     if (!roles.some((r) => r.id === 'dealer')) return document.getElementById('rm').innerHTML = '<div class="msg err">Keep a role with the code "dealer" — dealers are counted from the tables.</div>';
     try { await save('settings', 'main', { ...(D.rawSettings || {}), roles, dealerExtra: +f.dealerExtra.value, maxDaysInRow: +f.maxDaysInRow.value, maxWeekHours: +f.maxWeekHours.value, tipSync: f.tipSync.checked, hourlyMin: Object.fromEntries(S.roles.filter((r) => r.id !== 'dealer' && f['hm_' + r.id]).map((r) => [r.id, +f['hm_' + r.id].value || 0])) }, D.rawSettings ? D.rawSettings._v : 0); toast('Rules saved'); vShifts(view); } catch (er) { document.getElementById('rm').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; }
   };
+  const sw = document.getElementById('sw'); if (sw) sw.onclick = () => switchCodes(view, sw);
   const std = document.getElementById('std');
   if (std) std.onclick = async () => { for (const t of C.SHIFT_CODES) { const { id, ...data } = t; try { await save('template', id, data, 0); } catch (e) { toast(e.message, 'err'); } } vShifts(view); };
   const dlg = document.getElementById('dlg');
@@ -583,6 +620,8 @@ async function vShifts(view) {
       <label class="f">Starts<input type="time" name="start" value="${esc(t.start)}" required></label><label class="f">Ends<input type="time" name="end" value="${esc(t.end)}" required></label></div>
       <label><input type="checkbox" name="open" ${t.open ? 'checked' : ''}> Shift code only (like E, N, DS in the Excel schedule): no fixed headcount; coverage is checked hour by hour</label>
       <label><input type="checkbox" name="tbc" ${t.tbc ? 'checked' : ''}> Times to be confirmed</label>
+      <label><input type="checkbox" name="retired" ${t.retired ? 'checked' : ''}> Old code: kept for past days, not offered in the planner</label>
+      <label class="f">Team (which people see this code in the planner)<select name="team"><option value="">everyone</option>${C.TEAMS.map((x) => `<option value="${x.id}" ${t.team === x.id ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       <label class="f">Everyone on this code works as<select name="role"><option value="">their main job</option>${S.roles.map((r) => `<option value="${esc(r.id)}" ${t.role === r.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
       <h3>Tables (empty = does not run that day)</h3><div class="form">${types.map((dt) => `<label class="f">${esc(dt.name)}<input type="number" min="0" max="10" name="tb_${dt.id}" value="${t.tablesBy && t.tablesBy[dt.id] != null ? t.tablesBy[dt.id] : ''}"></label>`).join('')}</div>
       <h3>People needed</h3><div class="form">${S.roles.map((r) => `<label class="f">${esc(r.name)}<input type="number" min="0" max="20" name="nd_${esc(r.id)}" value="${t.need && t.need[r.id] != null ? t.need[r.id] : r.id === 'dealer' ? '' : 0}" ${r.id === 'dealer' ? `placeholder="auto: tables + ${S.dealerExtra}"` : ''}></label>`).join('')}</div>
@@ -593,7 +632,7 @@ async function vShifts(view) {
       const tablesBy = {}, need = {};
       for (const dt of types) { const v = f['tb_' + dt.id].value; if (v !== '') tablesBy[dt.id] = +v; }
       for (const r of S.roles) { const v = f['nd_' + r.id].value; if (v !== '') need[r.id] = +v; }
-      const data = { name: f.name.value.trim(), start: f.start.value, end: f.end.value, tablesBy, need, open: f.open.checked, tbc: f.tbc.checked, role: f.role.value || undefined };
+      const data = { name: f.name.value.trim(), start: f.start.value, end: f.end.value, tablesBy, need, open: f.open.checked, tbc: f.tbc.checked, role: f.role.value || undefined, team: f.team.value || undefined, retired: f.retired.checked || undefined };
       if (data.open) { data.tablesBy = undefined; data.need = {}; }
       const id = isNew ? slug(data.name).toUpperCase().slice(0, 20) : t.id; // the name is the code for shift codes (E, N, DS…)
       if (isNew && D.templates.some((x) => x.id === id)) { dlg.querySelector('#dm').innerHTML = '<div class="msg err">A shift with that name exists.</div>'; return; }
@@ -603,6 +642,43 @@ async function vShifts(view) {
   };
   document.getElementById('add').onclick = () => open(null);
   view.querySelectorAll('tr[data-id]').forEach((tr) => tr.onclick = () => open(D.templates.find((t) => t.id === tr.dataset.id)));
+}
+
+// Switching to the standard codes in core.js (SHIFT_CODES): what changes, then one press to do it.
+function switchCard() {
+  const ch = C.codeChanges(D.templates); if (!ch.set.length && !ch.retire.length) return '';
+  return `<section class="card note"><h2>New shift codes from ${fmtDay(C.SHIFT_CODES_FROM)}</h2>
+    <p class="sub">Operation team: ${C.SHIFT_CODES.filter((c) => c.team === 'ops').map((c) => `<b>${c.id}</b> ${esc(c.name)} ${c.start}–${c.end}`).join(' · ')}<br>Dealers: ${C.SHIFT_CODES.filter((c) => c.team === 'dealer').map((c) => `<b>${c.id}</b> ${c.start}–${c.end}`).join(' · ')}</p>
+    <ul class="small">${ch.set.filter((c) => c.old).map((c) => ch.timeChanged.has(c.id) ? `<li><b>${c.id}</b> changes from ${esc(c.old.start)}–${esc(c.old.end)} to ${c.start}–${c.end} (days saved before ${fmtDay(C.SHIFT_CODES_FROM)} keep ${esc(c.old.start)}–${esc(c.old.end)})</li>` : `<li><b>${c.id}</b> keeps ${c.start}–${c.end}, named ${esc(c.name)}</li>`).join('')}
+      ${ch.set.some((c) => !c.old) ? `<li>New: ${ch.set.filter((c) => !c.old).map((c) => `<b>${c.id}</b>`).join(', ')}</li>` : ''}
+      ${ch.retire.length ? `<li>Kept for past days only, no longer in the planner: ${ch.retire.map((t) => `<b>${esc(t.id)}</b>`).join(', ')}</li>` : ''}</ul>
+    <div class="row"><button class="btn primary" id="sw">Switch to the new codes</button><span class="small muted" id="swm"></span></div></section>`;
+}
+async function switchCodes(view, btn) {
+  const ch = C.codeChanges(D.templates), msg = document.getElementById('swm'), errs = [];
+  if (!confirm(`Switch to the new shift codes from ${fmtDay(C.SHIFT_CODES_FROM)}?`)) return;
+  btn.disabled = true;
+  // 1. Days saved before the start day keep the old times of the codes that change.
+  let kept = 0, oldDays = 0;
+  if (ch.timeChanged.size) {
+    for (let to = C.addDays(C.SHIFT_CODES_FROM, -1); to >= '2026-01-01'; to = C.addDays(to, -120)) {
+      const from = C.addDays(to, -119); msg.textContent = `Keeping old times… ${from} to ${to}`;
+      const r = await api('/staffing?' + new URLSearchParams({ from, to }));
+      for (const d of r.days) { const p = C.keepTimes(d, ch.timeChanged); if (!p) continue; const v = p._v; for (const k of Object.keys(p)) if (k.startsWith('_') || k === 'id') delete p[k];
+        try { await save('day', d.id, p, v); kept++; } catch (e) { errs.push(d.id + ': ' + e.message); } }
+    }
+  }
+  if (errs.length) { btn.disabled = false; msg.textContent = ''; return toast('Stopped, nothing else changed: ' + errs.join(' · '), 'err'); }
+  // 2. The new codes, then the old ones marked as past days only.
+  msg.textContent = 'Saving the codes…';
+  for (const c of ch.set) { const { old, id, ...data } = c; try { await save('template', id, data, old ? old._v : 0); } catch (e) { errs.push(id + ': ' + e.message); } }
+  for (const t of ch.retire) { const data = { ...t, retired: true }, v = t._v; for (const k of Object.keys(data)) if (k.startsWith('_') || k === 'id') delete data[k];
+    try { await save('template', t.id, data, v); } catch (e) { errs.push(t.id + ': ' + e.message); } }
+  // Days from the start day that still use an old code: they need the new schedule uploaded.
+  const r = await api('/staffing?' + new URLSearchParams({ from: C.SHIFT_CODES_FROM, to: C.addDays(C.SHIFT_CODES_FROM, 60) })), retired = new Set(ch.retire.map((t) => t.id));
+  oldDays = r.days.filter((d) => (d.shifts || []).some((s) => retired.has(s.tpl) && Object.values(s.assign || {}).some((l) => (l || []).length))).length;
+  errs.length ? toast(errs.join(' · '), 'err') : toast(`New codes saved. ${kept} earlier day(s) keep their old times.${oldDays ? ` ${oldDays} day(s) from ${fmtDay(C.SHIFT_CODES_FROM)} still use old codes: upload the new schedule (Planner → Upload Excel).` : ''}`);
+  vShifts(view);
 }
 
 // ---------- Leave ----------
