@@ -18,7 +18,7 @@ const at = (s) => Date.parse(s.replace(' ', 'T') + '+08:00');
 let clock = at('2026-11-02 11:00:00');
 Date.now = () => clock;
 
-sql.exec(await staffSql(['Boss:boss-pass', 'Maria:maria-pass:staff']));
+sql.exec(await staffSql(['Boss:boss-pass', 'Maria:maria-pass:staff', 'Cey:cey-pass:staff', 'GER:ger-pass:staff']));
 let boss = (await call('/login', 'POST', { username: 'Boss', password: 'boss-pass' })).body.token;
 const relogin = async () => { boss = (await call('/login', 'POST', { username: 'Boss', password: 'boss-pass' })).body.token; };
 const maria = (await call('/login', 'POST', { username: 'Maria', password: 'maria-pass' })).body.token;
@@ -311,6 +311,17 @@ assert.equal((await call('/report?from=2026-11-05&to=2026-11-05', 'GET', null, b
   assert.equal((await call(`/insurance/corrections/${c2.id}/decide`, 'POST', { approve: false, note: 'Ticket was right' }, boss)).status, 200);
   day2 = (await call('/insurance', 'GET', null, maria3)).body;
   assert.equal(day2.tickets.find((x) => x.id === tk.id).amount, 2000, 'rejected: no change');
+  { // Cey and Geraldine (own logins) may decide too, but not their own request.
+    const cey = (await call('/login', 'POST', { username: 'Cey', password: 'cey-pass' })).body.token;
+    const ger = (await call('/login', 'POST', { username: 'GER', password: 'ger-pass' })).body.token;
+    assert.equal((await call('/insurance', 'GET', null, cey)).body.can_decide, true);
+    assert.equal((await call('/insurance', 'GET', null, maria3)).body.can_decide, false);
+    const c4 = (await ask({ amount: 1800, payout: 12600, reason: 'Bought 1,800' }, cey)).body.correction;
+    assert.equal((await call(`/insurance/corrections/${c4.id}/decide`, 'POST', { approve: false, note: 'mine' }, cey)).status, 403, 'not your own request');
+    assert.equal((await call(`/insurance/corrections/${c4.id}/decide`, 'POST', { approve: false, note: 'Checked: 2,000 is right' }, ger)).status, 200, 'Geraldine decides');
+    const c5 = (await ask({ amount: 1800, payout: 12600, reason: 'Bought 1,800' })).body.correction;
+    assert.equal((await call(`/insurance/corrections/${c5.id}/decide`, 'POST', { approve: false, note: 'No' }, cey)).status, 200, 'Cey decides');
+  }
   const c3 = (await ask({ result: 'void', reason: 'Hand was a misdeal' })).body.correction;
   await call(`/insurance/${tk.id}/void`, 'POST', { reason: 'changed meanwhile' }, boss);
   assert.equal((await call(`/insurance/corrections/${c3.id}/decide`, 'POST', { approve: true, note: 'ok' }, boss)).status, 409, 'ticket changed after the request');

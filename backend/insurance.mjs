@@ -38,6 +38,10 @@ function totals(rows) {
   };
 }
 
+// Who may approve or reject an insurance correction: the owner (master login) and the supervisors' own logins below.
+export const INSURANCE_DECIDERS = ['cey', 'ger', 'geraldine'];
+export const canDecideCorrection = (user, role) => role === 'master' || INSURANCE_DECIDERS.includes(String(user || '').trim().toLowerCase());
+
 export async function handleInsurance(req, env, path, now, reply, user, role) {
   const method = req.method, who = user || 'staff';
   if (path === '/insurance/config' && method === 'GET') {
@@ -81,7 +85,7 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
       float = { opening_day: f.day, opening: f.balance, capital: f.capital, balance: f.balance + (bd.day > f.day ? since.net : 0) };
     }
     const corrections = rows.length ? (await all(env.DB.prepare('SELECT * FROM insurance_corrections WHERE day=? ORDER BY id').bind(bd.day))).map(fixCorr) : [];
-    return reply({ day: bd.day, is_today: bd.is_today, tickets: rows, totals: totals(rows), float, corrections });
+    return reply({ day: bd.day, is_today: bd.is_today, tickets: rows, totals: totals(rows), float, corrections, can_decide: canDecideCorrection(user, role) });
   }
 
   if (path === '/insurance' && method === 'POST') {
@@ -125,7 +129,8 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
     ]);
     return reply({ ok: true });
   }
-  // Correction requests: anyone signed in (the supervisor) asks with a reason; only the owner (master) decides, also with a reason.
+  // Correction requests: anyone signed in asks with a reason; the owner (master) or Cey / Geraldine (own login) decides, also with a reason.
+  // Cey and Geraldine cannot decide their own request; the owner can.
   if (path === '/insurance/corrections' && method === 'GET') {
     const st = new URL(req.url).searchParams.get('status');
     const rows = await all(st === 'pending'
@@ -135,13 +140,15 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
   }
   const cm = /^\/insurance\/corrections\/(\d+)\/decide$/.exec(path);
   if (cm && method === 'POST') {
-    if (role !== 'master') return reply({ error: 'Only the owner can approve or reject a correction.' }, 403);
+    if (!canDecideCorrection(user, role)) return reply({ error: 'Only the owner, Cey or Geraldine can approve or reject a correction.' }, 403);
     let b = {}; try { b = await req.json(); } catch { return reply({ error: 'Invalid JSON' }, 400); }
     const note = str(b.note || '', 300).trim();
     if (!note) return reply({ error: 'Write the reason for your decision.' }, 400);
     const c = await env.DB.prepare('SELECT * FROM insurance_corrections WHERE id=?').bind(Number(cm[1])).first();
     if (!c) return reply({ error: 'Request not found.' }, 404);
     if (c.status !== 'pending') return reply({ error: 'This request was already decided.' }, 409);
+    if (role !== 'master' && String(c.requested_by || '').trim().toLowerCase() === String(user || '').trim().toLowerCase())
+      return reply({ error: 'Someone else must approve your own request.' }, 403);
     fixCorr(c);
     const t = await env.DB.prepare('SELECT * FROM insurance_tickets WHERE id=?').bind(c.ticket_id).first();
     const label = t ? `${t.table_name} ${t.pot} ticket #${t.id}` : `ticket #${c.ticket_id}`;
@@ -160,7 +167,7 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
       env.DB.prepare('UPDATE insurance_tickets SET result=?,amount=?,payout=?,settled_at=?,settled_by=?,void_reason=? WHERE id=?')
         .bind(a.result, a.amount, a.payout, settled[0], settled[1], a.result === 'void' ? str(`Correction #${c.id}: ${c.reason}`, 200) : (t.result === 'void' ? null : t.void_reason), t.id),
       env.DB.prepare("UPDATE insurance_corrections SET status='approved',decided_at=?,decided_by=?,decision_note=? WHERE id=? AND status='pending'").bind(now, str(who, 60), note, c.id),
-      audit(env, now, who, 'insurance.correction.approve', `${label}: correction #${c.id} approved (${corrText(c.before, c.after)}). Asked by ${c.requested_by}: ${c.reason}. Owner: ${note}`)
+      audit(env, now, who, 'insurance.correction.approve', `${label}: correction #${c.id} approved (${corrText(c.before, c.after)}). Asked by ${c.requested_by}: ${c.reason}. Approved by ${who}: ${note}`)
     ]);
     return reply({ ok: true, status: 'approved' });
   }
