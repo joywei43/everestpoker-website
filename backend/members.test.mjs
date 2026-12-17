@@ -96,6 +96,23 @@ const hee = sum.groups.find((g) => g.id === 'hee'), joy = sum.groups.find((g) =>
 assert.equal(hee ? hee.seconds : 0, 0); assert.equal(joy.seconds, 17400); assert.equal(dee.seconds, 7200);
 assert.equal(joy.players[0].moved_to, null);
 assert.equal(joy.rewards, 6500); assert.equal(sum.unmatched_sessions, 1); assert.equal(sum.unmatched_seconds, 3600);
+// Agent report: one agent's players, this month and last, hours by game level.
+{
+  const ar = (await call('/groups/joy/report', 'GET', null, token)).body;
+  assert.equal(ar.agent.name, 'JOY'); assert.equal(ar.months.this.month, ar.months.this.from.slice(0, 7));
+  let total = 0;
+  for (let y = 2026, mo = 9; y < 2028; mo === 12 ? (y++, mo = 1) : mo++) {
+    const r = (await call(`/groups/joy/report?month=${y}-${String(mo).padStart(2, '0')}`, 'GET', null, token)).body;
+    total += r.totals.this.seconds;
+    assert.ok(r.levels.every((l) => l.level === '50/100 NLH'));
+    assert.equal(r.levels.reduce((s, l) => s + l.this, 0), r.totals.this.seconds);
+    for (const p of r.players) for (const k of ['this', 'last']) assert.equal(p[k].levels.reduce((s, l) => s + l.seconds, 0), p[k].seconds);
+    if (mo > 1 || y > 2026) assert.equal(r.months.last.month, `${mo === 1 ? y - 1 : y}-${String(mo === 1 ? 12 : mo - 1).padStart(2, '0')}`);
+  }
+  assert.equal(total, 17400, 'same hours as the summary');
+  assert.equal((await call('/groups/nobody/report', 'GET', null, token)).status, 404);
+  assert.equal((await call('/groups/joy/report?month=2020-01', 'GET', null, token)).body.totals.this.seconds, 0);
+}
 
 // Unmatched PPM names can be linked to a member afterwards.
 const refs = (await call('/sessions/unmatched', 'GET', null, token)).body.refs;

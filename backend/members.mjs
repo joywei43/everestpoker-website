@@ -495,6 +495,57 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       unassigned_members: unassigned.n, unmatched_sessions: unmatched.n, unmatched_seconds: unmatched.secs });
   }
 
+  // Agent report: one agent's players for a month and the month before — hours, visit days, hours by game level.
+  if (parts[0] === 'groups' && parts.length === 3 && parts[2] === 'report' && method === 'GET') {
+    const g = groups.get(parts[1]);
+    if (!g) return bad(reply, 'Agent not found.', 404);
+    const today = (await businessDay(env, now)).day;
+    const qm = str(url.searchParams.get('month'), 7);
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(qm) ? qm : today.slice(0, 7);
+    const lastDay = (m) => plusDays(plusDays(m + '-01', 32).slice(0, 8) + '01', -1);
+    const prevMonth = plusDays(month + '-01', -1).slice(0, 7);
+    const level = (blinds, game) => (String(blinds || '').replace(/\s*\/\s*/g, '/').trim() || '?') + (game ? ' ' + game : '');
+    const bb = (lv) => { const n = Number(String(lv).split(' ')[0].split('/').pop().replace(/,/g, '')); return Number.isFinite(n) ? n : 0; };
+    const dups = await dupNicknames(env);
+    const players = new Map();
+    const player = (row) => {
+      if (!players.has(row.member_id)) players.set(row.member_id, { member_no: row.member_no, name: displayName(row), nickname: nickLabel(row, dups), in_group: row.current_group === g.id, playing_now: null,
+        months: { this: { seconds: 0, days: new Set(), levels: {} }, last: { seconds: 0, days: new Set(), levels: {} } } });
+      return players.get(row.member_id);
+    };
+    for (const row of await all(env.DB.prepare("SELECT id AS member_id, member_no, surname, middle_name, family_name, nickname, nationality, group_id AS current_group FROM members WHERE status='active' AND group_id=?").bind(g.id))) player(row);
+    const months = {};
+    const live = month === today.slice(0, 7) ? await liveSeats(env) : [];
+    for (const [key, m] of [['this', month], ['last', prevMonth]]) {
+      const to = key === 'this' && month === today.slice(0, 7) ? today : lastDay(m);
+      const r = await range(env, new URL(`https://x/?from=${m}-01&to=${to}`), now);
+      months[key] = { month: m, from: r.from, to: r.to };
+      const rows = await all(env.DB.prepare(`SELECT ps.member_id, ps.start_at, ps.active_seconds, ps.blinds, ps.game_type, m.member_no, m.surname, m.middle_name, m.family_name, m.nickname, m.nationality, m.group_id AS current_group
+        FROM play_sessions ps JOIN members m ON m.id=ps.member_id WHERE ps.group_id=? AND ps.start_at>=? AND ps.start_at<?`).bind(g.id, r.start, r.end));
+      const add = (p, t, secs, lv) => { const x = p.months[key]; x.seconds += secs; x.days.add(r.dayOf(t)); x.levels[lv] = (x.levels[lv] || 0) + secs; };
+      for (const row of rows) add(player(row), row.start_at, row.active_seconds || 0, level(row.blinds, row.game_type));
+      if (key === 'this') for (const x of live) {
+        if (!x.member_id || x.started == null || x.started < r.start || x.started >= r.end || !players.has(x.member_id) || !players.get(x.member_id).in_group) continue;
+        const p = players.get(x.member_id); p.playing_now = { table: x.table, seat: x.seat, seconds: x.active_seconds };
+        add(p, x.started, x.active_seconds, level(x.blinds, x.game_type));
+      }
+    }
+    const out = [...players.values()].map((p) => {
+      const m = {};
+      for (const k of ['this', 'last']) { const x = p.months[k]; m[k] = { seconds: x.seconds, days: x.days.size, levels: Object.entries(x.levels).map(([lv, s]) => ({ level: lv, seconds: s })).sort((a, b) => bb(b.level) - bb(a.level) || b.seconds - a.seconds) }; }
+      return { member_no: p.member_no, name: p.name, nickname: p.nickname, in_group: p.in_group, playing_now: p.playing_now, this: m.this, last: m.last };
+    }).sort((a, b) => b.this.seconds - a.this.seconds || b.last.seconds - a.last.seconds || a.member_no.localeCompare(b.member_no));
+    const totals = {};
+    for (const k of ['this', 'last']) {
+      const lv = {}; for (const p of out) for (const x of p[k].levels) lv[x.level] = (lv[x.level] || 0) + x.seconds;
+      totals[k] = { seconds: out.reduce((s, p) => s + p[k].seconds, 0), days: out.reduce((s, p) => s + p[k].days, 0), players: out.filter((p) => p[k].seconds > 0).length, levels: lv };
+    }
+    const levels = [...new Set([...Object.keys(totals.this.levels), ...Object.keys(totals.last.levels)])].sort((a, b) => bb(b) - bb(a) || a.localeCompare(b))
+      .map((lv) => ({ level: lv, this: totals.this.levels[lv] || 0, last: totals.last.levels[lv] || 0 }));
+    for (const k of ['this', 'last']) delete totals[k].levels;
+    return reply({ agent: { id: g.id, name: g.name, owner: g.owner, label: g.label || '' }, months, totals, levels, players: out });
+  }
+
   // ----- members list / search -----
   if (parts[0] === 'members' && parts.length === 1 && method === 'GET') {
     const q = str(url.searchParams.get('q'), 60);
