@@ -708,28 +708,36 @@ async function viewGroups(view) {
 const monthName = (m) => new Date(m + '-01T00:00:00Z').toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
 const diffChip = (a, b) => { if (!b) return a ? '<span class="chip green small">new</span>' : ''; const pct = Math.round((a - b) / b * 100); return `<span class="chip ${pct >= 0 ? 'green' : 'red'} small">${pct >= 0 ? '+' : '−'}${Math.abs(pct)}%</span>`; };
 function agentReportBody(r, forPrint) {
-  const T = r.totals, mt = monthName(r.months.this.month), ml = monthName(r.months.last.month);
-  const lvls = (list) => list.length ? list.map((l) => `<span class="lv">${esc(l.level)} <b>${hm(l.seconds)}</b></span>`).join(' ') : '<span class="muted">—</span>';
-  const played = r.players.filter((p) => p.this.seconds || p.last.seconds), idle = r.players.filter((p) => !p.this.seconds && !p.last.seconds);
-  return `<div class="grid">
-      ${tile(mt, hm(T.this.seconds), `${T.this.players} player${T.this.players === 1 ? '' : 's'} · ${T.this.days} visit days ${forPrint ? '' : diffChip(T.this.seconds, T.last.seconds)}`)}
-      ${tile(ml, hm(T.last.seconds), `${T.last.players} player${T.last.players === 1 ? '' : 's'} · ${T.last.days} visit days`)}
-      ${tile('Players under agent', r.players.filter((p) => p.in_group).length, played.length + ' played in these two months')}
-    </div>
-    <h2>Hours by game level</h2>
-    <div class="tbl"><table><thead><tr><th>Game level</th><th class="num">${esc(mt)}</th><th class="num">${esc(ml)}</th></tr></thead><tbody>
-      ${r.levels.map((l) => `<tr><td><b>${esc(l.level)}</b></td><td class="num"><b>${hm(l.this)}</b></td><td class="num">${hm(l.last)}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No play in these two months.</td></tr>'}
-      ${r.levels.length ? `<tr class="tot"><td>Total</td><td class="num"><b>${hm(T.this.seconds)}</b></td><td class="num"><b>${hm(T.last.seconds)}</b></td></tr>` : ''}
-    </tbody></table></div>
-    <h2>Players</h2>
-    <div class="tbl"><table><thead><tr><th>#</th><th>Player</th><th>Member no.</th><th class="num">${esc(mt)}<br>hours</th><th class="num">Visit<br>days</th><th>Hours by level · ${esc(mt)}</th><th class="num">${esc(ml)}<br>hours</th><th class="num">Visit<br>days</th><th>Hours by level · ${esc(ml)}</th></tr></thead><tbody>
-      ${played.map((p, i) => `<tr${forPrint ? '' : ` class="click" data-no="${esc(p.member_no)}"`}><td class="muted">${i + 1}</td><td><b>${esc(p.nickname || p.name)}</b>${p.nickname && p.name && p.name !== p.nickname ? `<div class="small muted">${esc(p.name)}</div>` : ''}${!p.in_group ? '<div><span class="chip small">No longer under this agent</span></div>' : ''}${p.playing_now && !forPrint ? `<div><span class="chip green small">Playing now · ${esc(p.playing_now.table)} S${p.playing_now.seat}</span></div>` : ''}</td>
-        <td class="mono">${esc(p.member_no)}</td><td class="num"><b>${hm(p.this.seconds)}</b></td><td class="num">${p.this.days}</td><td class="small">${lvls(p.this.levels)}</td>
-        <td class="num">${hm(p.last.seconds)}</td><td class="num">${p.last.days}</td><td class="small">${lvls(p.last.levels)}</td></tr>`).join('') || '<tr><td colspan="9" class="muted">No play in these two months.</td></tr>'}
-    </tbody></table></div>
+  // Two columns side by side: this month (left) and the month before (right). Each lists its players, then every game level with its players.
+  const col = (k) => {
+    const T = r.totals[k], mname = monthName(r.months[k].month);
+    const ps = r.players.filter((p) => p[k].seconds > 0);
+    const levels = r.levels.filter((l) => l[k] > 0).map((l) => ({ level: l.level, seconds: l[k],
+      players: ps.map((p) => ({ p, s: (p[k].levels.find((x) => x.level === l.level) || {}).seconds || 0 })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s) }));
+    const who = (p) => `<b>${esc(p.nickname || p.name)}</b> <span class="mono small muted">${esc(p.member_no)}</span>${!p.in_group ? ' <span class="chip small">moved</span>' : ''}${p.playing_now && !forPrint && k === 'this' ? ' <span class="chip green small">at ' + esc(p.playing_now.table) + '</span>' : ''}`;
+    return `<div class="arcol">
+      <div class="arhead"><div class="k">${k === 'this' ? 'This month' : 'Previous month'}</div><div class="m">${esc(mname)}</div>
+        <div class="v">${hm(T.seconds)}</div><div class="s">${T.players} player${T.players === 1 ? '' : 's'} · ${T.days} visit days${k === 'this' && !forPrint ? ' ' + diffChip(T.seconds, r.totals.last.seconds) : ''}${k === 'this' ? `<br>${esc(r.months.this.from)} → ${esc(r.months.this.to)}` : ''}</div></div>
+      <h3>Players</h3>
+      <table><thead><tr><th>Player</th><th class="num">Hours</th><th class="num">Visit days</th></tr></thead><tbody>
+        ${ps.map((p) => `<tr${forPrint ? '' : ` class="click" data-no="${esc(p.member_no)}"`}><td>${who(p)}</td><td class="num"><b>${hm(p[k].seconds)}</b></td><td class="num">${p[k].days}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No play this month.</td></tr>'}
+        ${ps.length ? `<tr class="tot"><td>Total</td><td class="num">${hm(T.seconds)}</td><td class="num">${T.days}</td></tr>` : ''}
+      </tbody></table>
+      <h3>By game level</h3>
+      ${levels.map((l) => `<div class="arlv"><div class="row between"><b>${esc(l.level)}</b><b>${hm(l.seconds)}</b></div>
+        <table><tbody>${l.players.map((x) => `<tr><td>${esc(x.p.nickname || x.p.name)}</td><td class="num">${hm(x.s)}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<p class="muted small">No play this month.</p>'}
+    </div>`;
+  };
+  const idle = r.players.filter((p) => p.in_group && !p.this.seconds && !p.last.seconds);
+  return `<div class="arcols">${col('this')}${col('last')}</div>
     ${idle.length ? `<p class="small muted">No play in these two months: ${idle.map((p) => esc(p.nickname || p.name) + ' (' + esc(p.member_no) + ')').join(', ')}</p>` : ''}
-    <p class="small muted">Playing hours from PPM (rest excluded), counted for the agent the player belonged to when they sat down. ${esc(mt)}: ${esc(r.months.this.from)} → ${esc(r.months.this.to)}.</p>`;
+    <p class="small muted">Playing hours from PPM (rest excluded), counted for the agent the player belonged to when they sat down.</p>`;
 }
+const AR_CSS = `.arcols{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.arcol{border:1px solid var(--line,#ccc);border-radius:12px;padding:14px}
+  .arcol h3{font-size:14px;margin:14px 0 6px}.arcol table{width:100%;border-collapse:collapse}.arcol td,.arcol th{padding:4px 6px;border-bottom:1px solid var(--line2,#e5e5e5);text-align:left}.arcol .num{text-align:right}
+  .arhead .k{font-size:12px;color:#666;text-transform:uppercase;letter-spacing:.04em}.arhead .m{font-size:17px;font-weight:700}.arhead .v{font-size:26px;font-weight:700;margin-top:4px}.arhead .s{font-size:12px;color:#555}
+  .arlv{border-left:3px solid var(--blue,#2563eb);padding:2px 0 2px 10px;margin:8px 0}.arlv table td{border:0;padding:2px 6px;font-size:13px}tr.tot td{border-top:2px solid #bbb;font-weight:700}
+  @media (max-width:760px){.arcols{grid-template-columns:1fr}}`;
 async function viewAgentReport(view) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const all_ = (await api('/groups')).groups.filter((g) => g.kind === 'host');
@@ -738,7 +746,7 @@ async function viewAgentReport(view) {
   if (!sel) { view.innerHTML = '<h1>Agent report</h1><p class="muted">No agents yet.</p>'; return; }
   const r = await api(`/groups/${encodeURIComponent(sel)}/report?month=${month}`);
   const go = (p) => { location.hash = '#/agentreport?' + new URLSearchParams({ g: sel, m: month, ...p }).toString(); };
-  view.innerHTML = `<style>.lv{display:inline-block;background:var(--line2);border-radius:8px;padding:2px 7px;margin:1px 2px;white-space:nowrap}tr.tot td{border-top:2px solid var(--line);font-weight:600}</style>
+  view.innerHTML = `<style>${AR_CSS}</style>
     <div class="row between" style="align-items:flex-end"><div><h1>Agent report</h1><p class="sub">Each agent's players at a glance: playing hours, visit days and game levels, this month and last month.</p></div>
       <div class="row"><label class="f">Agent<select id="arG">${all_.map((g) => `<option value="${esc(g.id)}" ${g.id === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
         <label class="f">Month<input type="month" id="arM" value="${month}" max="${today().slice(0, 7)}"></label>
@@ -750,10 +758,8 @@ async function viewAgentReport(view) {
   view.querySelector('#arPrint').onclick = () => {
     const w = window.open('', '_blank'); if (!w) return;
     w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest agent report ${esc(r.agent.name)} ${esc(r.months.this.month)}</title><style>
-      body{font:13px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:24px}h1{font-size:20px;margin:0}h2{font-size:15px;margin:18px 0 6px}.sub,.muted{color:#666}.small{font-size:11px}
-      .grid{display:flex;gap:10px}.tile{flex:1;border:1px solid #ccc;border-radius:8px;padding:8px 10px}.tile .k{color:#666;font-size:11px}.tile .v{font-size:20px;font-weight:700}.tile .s{font-size:11px;color:#444}
-      table{width:100%;border-collapse:collapse}th,td{border-bottom:1px solid #ddd;padding:4px 6px;text-align:left;vertical-align:top}th{font-size:11px;color:#555}.num{text-align:right}.mono{font-family:ui-monospace,monospace}
-      .lv{display:inline-block;background:#eee;border-radius:6px;padding:1px 5px;margin:1px}.chip{border:1px solid #999;border-radius:6px;padding:0 4px;font-size:10px}tr.tot td{border-top:2px solid #999;font-weight:600}
+      body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:20px}h1{font-size:19px;margin:0}.sub,.muted{color:#666}.small{font-size:10px}.mono{font-family:ui-monospace,monospace}
+      .row{display:flex}.between{justify-content:space-between}.chip{border:1px solid #999;border-radius:6px;padding:0 4px;font-size:10px}.arlv,tr{break-inside:avoid}${AR_CSS}
       @page{size:A4 landscape;margin:12mm}</style></head><body>
       <h1>EVEREST POKER ROOM · Agent report</h1><div class="sub">${esc(r.agent.name)}${r.agent.label ? ' · ' + esc(r.agent.label) : ''} · ${esc(monthName(r.months.this.month))} (with ${esc(monthName(r.months.last.month))})</div>
       ${agentReportBody(r, true)}<p class="small muted">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></body></html>`);
