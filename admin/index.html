@@ -187,6 +187,7 @@ function render() {
         <a href="../tournament/" target="_blank" rel="noopener">Tournaments ↗</a>
         ${link('members', 'Members')}
         ${link('playergroups', 'Agents')}
+        ${link('agentreport', 'Agent report')}
         ${link('unmatchedppm', 'Unmatched PPM')}
         <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a>
         ${link('rewards', 'Rewards')}
@@ -205,7 +206,7 @@ function render() {
   renderStaff();
   const view = document.getElementById('view');
   if (/^#\/schedule/.test(location.hash)) { location.replace('../staffing/'); return; }
-  const pages = { rewards: viewRewards, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
+  const pages = { rewards: viewRewards, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, agentreport: viewAgentReport, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
   refreshPending();
   (pages[page] || viewMembers)(view, parseHash().arg).catch((e) => { view.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; });
 }
@@ -699,6 +700,77 @@ async function viewGroups(view) {
       .concat(current.players.map((p) => [current.name, p.member_no, p.name, p.nickname, p.days, (p.seconds / 3600).toFixed(2), p.rewards, p.last ? day(p.last) : '', p.moved_to || '']));
     const csv = lines.map((r) => r.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['﻿' + csv], { type: 'text/csv' })); a.download = `everest-${current.name}-${from}-to-${to}.csv`; a.click();
+  };
+}
+
+// ---------- Agent report ----------
+// One agent's players: hours, visit days and hours by game level, this month and last month. Printable to give to the agent.
+const monthName = (m) => new Date(m + '-01T00:00:00Z').toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' });
+const diffChip = (a, b) => { if (!b) return a ? '<span class="chip green small">new</span>' : ''; const pct = Math.round((a - b) / b * 100); return `<span class="chip ${pct >= 0 ? 'green' : 'red'} small">${pct >= 0 ? '+' : '−'}${Math.abs(pct)}%</span>`; };
+function agentReportBody(r, forPrint) {
+  // Two columns side by side: this month (left) and the month before (right). Each lists its players, then every game level with its players.
+  const col = (k) => {
+    const T = r.totals[k], mname = monthName(r.months[k].month);
+    const ps = r.players.filter((p) => p[k].seconds > 0);
+    const levels = r.levels.filter((l) => l[k] > 0).map((l) => ({ level: l.level, seconds: l[k],
+      players: ps.map((p) => ({ p, s: (p[k].levels.find((x) => x.level === l.level) || {}).seconds || 0 })).filter((x) => x.s > 0).sort((a, b) => b.s - a.s) }));
+    const who = (p) => `<b>${esc(p.nickname || p.name)}</b> <span class="mono small muted">${esc(p.member_no)}</span>${!p.in_group ? ' <span class="chip small">moved</span>' : ''}${p.playing_now && !forPrint && k === 'this' ? ' <span class="chip green small">at ' + esc(p.playing_now.table) + '</span>' : ''}`;
+    return `<div class="arcol">
+      <div class="arhead"><div class="k">${k === 'this' ? 'This month' : 'Previous month'}</div><div class="m">${esc(mname)}</div>
+        <div class="v">${hm(T.seconds)}</div><div class="s">${T.players} player${T.players === 1 ? '' : 's'} · ${T.days} visit days${k === 'this' && !forPrint ? ' ' + diffChip(T.seconds, r.totals.last.seconds) : ''}${k === 'this' ? `<br>${esc(r.months.this.from)} → ${esc(r.months.this.to)}` : ''}</div></div>
+      <h3>Players</h3>
+      <table><thead><tr><th>Player</th><th class="num">Hours</th><th class="num">Visit days</th></tr></thead><tbody>
+        ${ps.map((p) => `<tr${forPrint ? '' : ` class="click" data-no="${esc(p.member_no)}"`}><td>${who(p)}</td><td class="num"><b>${hm(p[k].seconds)}</b></td><td class="num">${p[k].days}</td></tr>`).join('') || '<tr><td colspan="3" class="muted">No play this month.</td></tr>'}
+        ${ps.length ? `<tr class="tot"><td>Total</td><td class="num">${hm(T.seconds)}</td><td class="num">${T.days}</td></tr>` : ''}
+      </tbody></table>
+      <h3>By game level</h3>
+      ${levels.map((l) => `<div class="arlv"><div class="row between"><b>${esc(l.level)}</b><b>${hm(l.seconds)}</b></div>
+        <table><tbody>${l.players.map((x) => `<tr><td>${esc(x.p.nickname || x.p.name)}</td><td class="num">${hm(x.s)}</td></tr>`).join('')}</tbody></table></div>`).join('') || '<p class="muted small">No play this month.</p>'}
+    </div>`;
+  };
+  const idle = r.players.filter((p) => p.in_group && !p.this.seconds && !p.last.seconds);
+  return `<div class="arcols">${col('this')}${col('last')}</div>
+    ${idle.length ? `<p class="small muted">No play in these two months: ${idle.map((p) => esc(p.nickname || p.name) + ' (' + esc(p.member_no) + ')').join(', ')}</p>` : ''}
+    <p class="small muted">Playing hours from PPM (rest excluded), counted for the agent the player belonged to when they sat down.</p>`;
+}
+const AR_CSS = `.arcols{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}.arcol{border:1px solid var(--line,#ccc);border-radius:12px;padding:14px}
+  .arcol h3{font-size:14px;margin:14px 0 6px}.arcol table{width:100%;border-collapse:collapse}.arcol td,.arcol th{padding:4px 6px;border-bottom:1px solid var(--line2,#e5e5e5);text-align:left}.arcol .num{text-align:right}
+  .arhead .k{font-size:12px;color:#666;text-transform:uppercase;letter-spacing:.04em}.arhead .m{font-size:17px;font-weight:700}.arhead .v{font-size:26px;font-weight:700;margin-top:4px}.arhead .s{font-size:12px;color:#555}
+  .arlv{border-left:3px solid var(--blue,#2563eb);padding:2px 0 2px 10px;margin:8px 0}.arlv table td{border:0;padding:2px 6px;font-size:13px}tr.tot td{border-top:2px solid #bbb;font-weight:700}
+  @media (max-width:760px){.arcols{grid-template-columns:1fr}}`;
+async function viewAgentReport(view) {
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const all_ = (await api('/groups')).groups.filter((g) => g.kind === 'host');
+  const sel = params.get('g') && all_.some((g) => g.id === params.get('g')) ? params.get('g') : (all_[0] || {}).id;
+  const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
+  if (!sel) { view.innerHTML = '<h1>Agent report</h1><p class="muted">No agents yet.</p>'; return; }
+  const r = await api(`/groups/${encodeURIComponent(sel)}/report?month=${month}`);
+  const go = (p) => { location.hash = '#/agentreport?' + new URLSearchParams({ g: sel, m: month, ...p }).toString(); };
+  view.innerHTML = `<style>${AR_CSS}</style>
+    <div class="row between" style="align-items:flex-end"><div><h1>Agent report</h1><p class="sub">Each agent's players at a glance: playing hours, visit days and game levels, this month and last month.</p></div>
+      <div class="row"><label class="f">Agent<select id="arG">${all_.map((g) => `<option value="${esc(g.id)}" ${g.id === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+        <label class="f">Month<input type="month" id="arM" value="${month}" max="${today().slice(0, 7)}"></label>
+        <button class="btn" id="arPrint" style="align-self:flex-end">Print / PDF</button><button class="btn" id="arCsv" style="align-self:flex-end">Export CSV</button></div></div>
+    <section class="card"><h2 style="margin-top:0">${esc(r.agent.name)}${r.agent.label ? ` <span class="chip dark" style="vertical-align:middle">${esc(r.agent.label)}</span>` : ''}</h2>${agentReportBody(r, false)}</section>`;
+  view.querySelector('#arG').onchange = (e) => go({ g: e.target.value });
+  view.querySelector('#arM').onchange = (e) => e.target.value && go({ m: e.target.value });
+  view.querySelectorAll('tr.click').forEach((tr) => tr.onclick = () => location.hash = '#/member/' + encodeURIComponent(tr.dataset.no));
+  view.querySelector('#arPrint').onclick = () => {
+    const w = window.open('', '_blank'); if (!w) return;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest agent report ${esc(r.agent.name)} ${esc(r.months.this.month)}</title><style>
+      body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:20px}h1{font-size:19px;margin:0}.sub,.muted{color:#666}.small{font-size:10px}.mono{font-family:ui-monospace,monospace}
+      .row{display:flex}.between{justify-content:space-between}.chip{border:1px solid #999;border-radius:6px;padding:0 4px;font-size:10px}.arlv,tr{break-inside:avoid}${AR_CSS}
+      @page{size:A4 landscape;margin:12mm}</style></head><body>
+      <h1>EVEREST POKER ROOM · Agent report</h1><div class="sub">${esc(r.agent.name)}${r.agent.label ? ' · ' + esc(r.agent.label) : ''} · ${esc(monthName(r.months.this.month))} (with ${esc(monthName(r.months.last.month))})</div>
+      ${agentReportBody(r, true)}<p class="small muted">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></body></html>`);
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  };
+  view.querySelector('#arCsv').onclick = () => {
+    const lv = (l) => l.map((x) => `${x.level} ${(x.seconds / 3600).toFixed(2)}h`).join('; ');
+    const lines = [['Agent', 'Member no', 'Player', 'Nickname', `${r.months.this.month} hours`, `${r.months.this.month} visit days`, `${r.months.this.month} by level`, `${r.months.last.month} hours`, `${r.months.last.month} visit days`, `${r.months.last.month} by level`, 'Still under agent']]
+      .concat(r.players.map((p) => [r.agent.name, p.member_no, p.name, p.nickname, (p.this.seconds / 3600).toFixed(2), p.this.days, lv(p.this.levels), (p.last.seconds / 3600).toFixed(2), p.last.days, lv(p.last.levels), p.in_group ? 'yes' : 'no']));
+    const csv = lines.map((x) => x.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-agent-${r.agent.name}-${r.months.this.month}.csv`; a.click();
   };
 }
 
