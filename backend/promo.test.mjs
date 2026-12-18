@@ -112,13 +112,15 @@ assert.equal(r.body.available, 15); assert.equal(r.body.redeemed, 15); assert.eq
 
 // Ticket used at a tournament; not twice; master voids → points and reward come back / void.
 const tk = r.body.log.find((l) => l.kind === 'redeem');
-assert.equal((await call(`/promo-points/ledger/${tk.id}/used`, 'POST', { note: 'Wed bounty' }, maria)).status, 200);
-assert.equal((await call(`/promo-points/ledger/${tk.id}/used`, 'POST', {}, maria)).status, 409);
+assert.match(tk.ticket_serial, /^T\d{2}-\d{5}-[A-Z0-9]{3}$/, 'a redeemed ticket gets a serial number'); assert.equal(tk.ticket_status, 'issued');
+r = await call(`/promo-points/ledger/${tk.id}/used`, 'POST', { note: 'Wed bounty' }, maria);
+assert.equal(r.status, 409); assert.match(r.body.error, /serial/, 'used only through its serial at the tournament buy-in');
 assert.equal((await call(`/promo-points/ledger/${tk.id}/void`, 'POST', { reason: 'test' }, mgr)).status, 403, 'master only');
 assert.equal((await call(`/promo-points/ledger/${tk.id}/void`, 'POST', { reason: 'wrong player' }, boss)).status, 200);
 r = await call(`/promo-points/${id}/member/1`, 'GET', null, maria);
 assert.equal(r.body.available, 30);
 assert.equal(sql.prepare('SELECT voided FROM rewards WHERE id=?').get(tk.reward_id).voided, 1);
+assert.equal(sql.prepare('SELECT status FROM tickets WHERE serial=?').get(tk.ticket_serial).status, 'void', 'the ticket is cancelled with the redemption');
 
 // Items (e.g. a jacket): limited stock, handed over at once, Merchandise in Rewards.
 r = await call(`/promo-points/${id}`, 'PUT', { ...cfg, options: [...cfg.options, { key: 'jacket', name: 'Everest Jacket', points: 10, value: 2500, kind: 'item', stock: 1 }] }, mgr);

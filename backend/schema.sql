@@ -395,3 +395,22 @@ INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797357000,'setup
 -- Keep D1 rows-read low (the free plan allows 5 million a day): the operation report reads these on every refresh.
 CREATE INDEX IF NOT EXISTS cage_entries_date ON cage_docs(json_extract(data,'$.date')) WHERE coll='entries';
 CREATE INDEX IF NOT EXISTS table_runs_end ON table_runs(ifnull(closed_at,9223372036854775807));
+
+-- ===== Tournament tickets with a serial number (Cage → Tickets) =====
+-- Bearer tickets (whoever hands it in may use it); member_id / holder = who it was first given to, for tracking.
+-- reason: presale | prize | promo | leaderboard | compensation | marketing | other. status: issued | used | void | expired.
+-- reward_id: the Rewards cost record of a free ticket (voided again if the ticket expires unused).
+-- cage_id: the presale cash record; expire_cage_id: the "expired (kept)" record of a presale or prize ticket.
+-- prize_tx_id: the tournament prize payment that gave it; used_tx_id: the tournament buy-in / re-entry / add-on that used it.
+CREATE TABLE IF NOT EXISTS tickets(id INTEGER PRIMARY KEY AUTOINCREMENT, serial TEXT NOT NULL UNIQUE, year TEXT NOT NULL, seq INTEGER NOT NULL,
+ value INTEGER NOT NULL CHECK(value>0), only_for TEXT NOT NULL DEFAULT '', valid_to TEXT NOT NULL, reason TEXT NOT NULL, source TEXT NOT NULL DEFAULT '',
+ member_id INTEGER, holder TEXT NOT NULL DEFAULT '', note TEXT NOT NULL DEFAULT '',
+ issued_at INTEGER NOT NULL, issued_day TEXT NOT NULL, issued_by TEXT NOT NULL DEFAULT '', approved_by TEXT NOT NULL DEFAULT '',
+ paid_amount INTEGER NOT NULL DEFAULT 0, cage_id TEXT NOT NULL DEFAULT '', reward_id INTEGER, promo_ledger_id INTEGER, tourney_id INTEGER, entry_id INTEGER, prize_tx_id INTEGER,
+ status TEXT NOT NULL DEFAULT 'issued', used_at INTEGER, used_by TEXT NOT NULL DEFAULT '', used_member_id INTEGER, used_tourney_id INTEGER, used_kind TEXT NOT NULL DEFAULT '', used_tx_id INTEGER,
+ voided_at INTEGER, voided_by TEXT NOT NULL DEFAULT '', void_reason TEXT NOT NULL DEFAULT '', expired_at INTEGER, expire_cage_id TEXT NOT NULL DEFAULT '');
+CREATE UNIQUE INDEX IF NOT EXISTS tickets_year_seq ON tickets(year,seq);
+CREATE INDEX IF NOT EXISTS tickets_status ON tickets(status,valid_to);
+CREATE INDEX IF NOT EXISTS tickets_used_tx ON tickets(used_tx_id);
+CREATE INDEX IF NOT EXISTS tickets_prize_tx ON tickets(prize_tx_id);
+CREATE INDEX IF NOT EXISTS tickets_member ON tickets(member_id);

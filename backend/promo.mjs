@@ -6,6 +6,7 @@
 import { str, dayStart, localDate, displayName, normNo, liveSeats } from './members.mjs';
 import { dayOpenFromRuns, runsAround } from './operation.mjs';
 import { cageSupervisor } from './cardauth.mjs';
+import { newSerials, insertTicket, isSerialClash, cageDay, DEFAULT_DAYS } from './tickets.mjs';
 
 const DAY = 86400;
 const all = async (stmt) => (await stmt.all()).results || [];
@@ -129,12 +130,13 @@ async function loadSessions(env, c, memberId = null) {
 }
 
 async function ledgerFor(env, campaignId, memberId = null) {
-  return all(env.DB.prepare(`SELECT l.*, m.member_no, m.nickname, m.surname, m.middle_name, m.family_name FROM promo_ledger l JOIN members m ON m.id=l.member_id
+  return all(env.DB.prepare(`SELECT l.*, m.member_no, m.nickname, m.surname, m.middle_name, m.family_name, (SELECT serial||'|'||status FROM tickets WHERE promo_ledger_id=l.id) tk FROM promo_ledger l JOIN members m ON m.id=l.member_id
     WHERE l.campaign_id=? ${memberId ? 'AND l.member_id=?' : ''} ORDER BY l.id DESC`).bind(...[campaignId, ...(memberId ? [memberId] : [])]));
 }
 const ledgerOut = (l) => ({ id: l.id, kind: l.kind, points: pts(l.points_c), option_key: l.option_key, option_name: l.option_name, value: l.value, reward_id: l.reward_id, note: l.note,
   created_by: l.created_by, approved_by: l.approved_by, created_at: l.created_at, voided: !!l.voided, void_reason: l.void_reason, voided_by: l.voided_by,
-  used_at: l.used_at, used_by: l.used_by, used_note: l.used_note, member_no: l.member_no, name: displayName(l), nickname: l.nickname });
+  used_at: l.used_at, used_by: l.used_by, used_note: l.used_note, member_no: l.member_no, name: displayName(l), nickname: l.nickname,
+  ticket_serial: l.tk ? l.tk.split('|')[0] : '', ticket_status: l.tk ? l.tk.split('|')[1] : '' });
 
 function summarize(lines, ledger, campaign) {
   const earned_c = lines.reduce((a, l) => a + l.points_c, 0);
@@ -290,18 +292,31 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
       .bind(c.id, m.id, -cost, opt.key, opt.name, opt.value, str(b.note, 200), who, approver, now, c.id, m.id, ledgerSum).first();
     if (!row) return bad(reply, 'Points changed at the same time. Look the member up again.', 409);
     const detail = `${c.name}: ${opt.name}${str(b.note, 100) ? ' · ' + str(b.note, 100) : ''} (${opt.points} pts)`;
+    let ticket = null;
     try {
       const gh = await env.DB.prepare('SELECT group_id FROM member_group_history WHERE member_id=? AND effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1').bind(m.id, now).first();
       const rw = await env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
         .bind(m.id, gh ? gh.group_id : m.group_id, opt.reward_type, detail, opt.value, now, who, approver, now, now).first();
-      await env.DB.batch([
-        opt.kind === 'item' ? env.DB.prepare("UPDATE promo_ledger SET reward_id=?,used_at=?,used_by=?,used_note=? WHERE id=?").bind(rw.id, now, who, ('Handed over ' + str(b.note, 100)).trim(), row.id)
-          : env.DB.prepare('UPDATE promo_ledger SET reward_id=? WHERE id=?').bind(rw.id, row.id),
-        audit('promo.redeem', m.id, `${detail} · ₱${opt.value} · approved by ${approver}`),
-        audit('reward.add', m.id, `${opt.reward_type} ₱${opt.value} ${detail} · approved by ${approver}`)
-      ]);
+      // A ticket gets a serial number to write on the paper ticket (Cage → Tickets tracks it until it is used or expires).
+      const isTicket = opt.kind !== 'item' && opt.reward_type === 'tournament_ticket' && opt.value > 0;
+      for (let attempt = 0; ; attempt++) {
+        const sn = isTicket ? (await newSerials(env, now, 1))[0] : null;
+        if (sn) ticket = { serial: sn.serial, value: opt.value, valid_to: str(opt.valid_to, 10) || addDays(cageDay(now), Number(opt.ticket_days) || DEFAULT_DAYS), only_for: str(opt.ticket_for, 80) };
+        try {
+          await env.DB.batch([
+            opt.kind === 'item' ? env.DB.prepare("UPDATE promo_ledger SET reward_id=?,used_at=?,used_by=?,used_note=? WHERE id=?").bind(rw.id, now, who, ('Handed over ' + str(b.note, 100)).trim(), row.id)
+              : env.DB.prepare('UPDATE promo_ledger SET reward_id=? WHERE id=?').bind(rw.id, row.id),
+            ...(sn ? [insertTicket(env, now, sn, { value: opt.value, valid_to: ticket.valid_to, only_for: ticket.only_for, reason: 'promo', source: `${c.name}: ${opt.name}`, member_id: m.id, note: str(b.note, 100),
+              issued_by: who, approved_by: approver, reward_id: rw.id, promo_ledger_id: row.id })] : []),
+            audit('promo.redeem', m.id, `${detail} · ₱${opt.value} · approved by ${approver}${sn ? ' · ticket ' + sn.serial : ''}`),
+            audit('reward.add', m.id, `${opt.reward_type} ₱${opt.value} ${detail} · approved by ${approver}`),
+            ...(sn ? [audit('ticket.issue', m.id, `${sn.serial} · ₱${opt.value} each · Promotion points · ${c.name}: ${opt.name} · approved by ${approver}`)] : [])
+          ]);
+          break;
+        } catch (e) { if (sn && isSerialClash(e) && attempt < 2) continue; await env.DB.prepare('DELETE FROM rewards WHERE id=?').bind(rw.id).run(); throw e; }
+      }
     } catch (e) { await env.DB.prepare('DELETE FROM promo_ledger WHERE id=?').bind(row.id).run(); throw e; }
-    return reply({ ok: true, id: row.id, available: pts(s.available_c - cost) });
+    return reply({ ok: true, id: row.id, available: pts(s.available_c - cost), ticket });
   }
 
   // Manager: add or take off points by hand (a game PPM missed, a correction). Always with a reason.
@@ -324,7 +339,7 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
   if (parts[1] === 'ledger' && parts.length === 2 && method === 'GET') {
     const u = new URL(req.url), from = str(u.searchParams.get('from'), 10), to = str(u.searchParams.get('to'), 10), cid = Number(u.searchParams.get('campaign')) || 0;
     if (!isDate(from) || !isDate(to) || from > to) return bad(reply, 'Give from and to dates.');
-    const rows = await all(env.DB.prepare(`SELECT l.*, m.member_no, m.nickname, m.surname, m.middle_name, m.family_name, pc.name campaign_name, pc.options campaign_options FROM promo_ledger l
+    const rows = await all(env.DB.prepare(`SELECT l.*, m.member_no, m.nickname, m.surname, m.middle_name, m.family_name, (SELECT serial||'|'||status FROM tickets WHERE promo_ledger_id=l.id) tk, pc.name campaign_name, pc.options campaign_options FROM promo_ledger l
       JOIN members m ON m.id=l.member_id JOIN promo_campaigns pc ON pc.id=l.campaign_id WHERE l.created_at>=? AND l.created_at<? ${cid ? 'AND l.campaign_id=?' : ''} ORDER BY l.id DESC LIMIT 2000`)
       .bind(...[dayStart(from), dayStart(to) + DAY, ...(cid ? [cid] : [])]));
     const out = rows.map((l) => { const o = JSON.parse(l.campaign_options || '[]').find((x) => x.key === l.option_key); return { ...ledgerOut(l), campaign_id: l.campaign_id, campaign_name: l.campaign_name, option_kind: o && o.kind === 'item' ? 'item' : 'ticket' }; });
@@ -339,6 +354,8 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const l = await env.DB.prepare('SELECT * FROM promo_ledger WHERE id=?').bind(Number(parts[2])).first();
     if (!l || l.kind !== 'redeem') return bad(reply, 'Ticket not found.', 404);
     if (l.voided) return bad(reply, 'This ticket was voided.');
+    const tk = await env.DB.prepare('SELECT serial FROM tickets WHERE promo_ledger_id=?').bind(l.id).first();
+    if (tk) return bad(reply, `This ticket has serial ${tk.serial}: it is marked used when the cage enters that number at the tournament buy-in.`, 409);
     const undo = b.undo === true;
     if (undo && !manager) return bad(reply, 'Only a manager can undo "used".', 403);
     if (!undo && l.used_at) return bad(reply, `Already used ${localDate(l.used_at)} (${l.used_by}).`, 409);
@@ -360,6 +377,10 @@ export async function handlePromo(req, env, path, now, reply, user, role) {
     const stmts = [env.DB.prepare('UPDATE promo_ledger SET voided=1,void_reason=?,voided_by=?,voided_at=? WHERE id=?').bind(reason, who, now, l.id),
       audit('promo.void', l.member_id, `${l.kind === 'redeem' ? l.option_name : 'adjustment ' + pts(l.points_c) + ' pts'} voided · ${reason}`)];
     if (l.reward_id) stmts.push(env.DB.prepare('UPDATE rewards SET voided=1,void_reason=? WHERE id=?').bind('Promo redemption voided: ' + reason, l.reward_id));
+    const tk = await env.DB.prepare('SELECT serial,status FROM tickets WHERE promo_ledger_id=?').bind(l.id).first();
+    if (tk && tk.status === 'used') return bad(reply, `Ticket ${tk.serial} was already used at a tournament. Cancel that buy-in first.`, 409);
+    if (tk && tk.status !== 'void') stmts.push(env.DB.prepare("UPDATE tickets SET status='void',voided_at=?,voided_by=?,void_reason=? WHERE promo_ledger_id=?").bind(now, who, 'Promo redemption voided: ' + reason, l.id),
+      audit('ticket.void', l.member_id, `${tk.serial} cancelled with the promotion redemption: ${reason}`));
     await env.DB.batch(stmts);
     return reply({ ok: true });
   }

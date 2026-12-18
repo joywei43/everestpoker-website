@@ -191,10 +191,10 @@ function ledTable(rows, showMember) {
   return `<div class="card" style="padding:0;overflow:auto"><table><tr><th>Time</th>${showMember ? '<th>Player</th><th>Promotion</th>' : ''}<th>What</th><th class="r">Points</th><th class="r">Value</th><th>Staff · approved</th><th>Status</th><th></th></tr>
     ${rows.map((l) => { const item = l.option_kind === 'item' || /^Handed over/.test(l.used_note || ''); return `<tr class="${l.voided ? 'dim' : ''}"><td class="num sub">${when(l.created_at)}</td>
       ${showMember ? `<td><b>${esc(l.nickname || l.name)}</b><div class="sub">#${esc(l.member_no)}</div></td><td class="sub">${esc(l.campaign_name)}</td>` : ''}
-      <td>${l.kind === 'redeem' ? `<b>${esc(l.option_name)}</b>${item ? ' <span class="pill item">item</span>' : ''}` : '<span class="pill warn">Points adjusted</span>'}${l.note ? `<div class="sub">${esc(l.note)}</div>` : ''}${l.voided ? `<div class="sub">Voided: ${esc(l.void_reason)}</div>` : ''}</td>
+      <td>${l.kind === 'redeem' ? `<b>${esc(l.option_name)}</b>${item ? ' <span class="pill item">item</span>' : ''}${l.ticket_serial ? `<div><a href="/tickets/?serial=${encodeURIComponent(l.ticket_serial)}" target="_blank" class="num">${esc(l.ticket_serial)}</a></div>` : ''}` : '<span class="pill warn">Points adjusted</span>'}${l.note ? `<div class="sub">${esc(l.note)}</div>` : ''}${l.voided ? `<div class="sub">Voided: ${esc(l.void_reason)}</div>` : ''}</td>
       <td class="r num">${l.points > 0 ? '+' : ''}${pts(l.points)}</td><td class="r num">${l.kind === 'redeem' ? peso(l.value) : ''}</td>
       <td class="sub">${esc(l.created_by)}${l.approved_by && l.approved_by !== l.created_by ? ' · ' + esc(l.approved_by) : ''}</td>
-      <td>${l.kind !== 'redeem' || l.voided ? '' : l.used_at ? `<span class="pill">${item ? 'Handed over' : 'Used'} ${fmt(l.used_at, { day: 'numeric', month: 'short' })}</span>${l.used_note && !item ? `<div class="sub">${esc(l.used_note)}</div>` : ''}` : `<span class="pill ok">Not used</span>${readOnly() ? '' : ` <button class="sm" data-used="${l.id}">Mark used</button>`}`}</td>
+      <td>${l.kind !== 'redeem' || l.voided ? '' : l.used_at ? `<span class="pill">${item ? 'Handed over' : 'Used'} ${fmt(l.used_at, { day: 'numeric', month: 'short' })}</span>${l.used_note && !item ? `<div class="sub">${esc(l.used_note)}</div>` : ''}` : `<span class="pill ok">Not used</span>${readOnly() || l.ticket_serial ? '' : ` <button class="sm" data-used="${l.id}">Mark used</button>`}${l.ticket_serial && l.ticket_status === 'expired' ? ' <span class="pill warn">expired</span>' : ''}`}</td>
       <td class="r">${S.role === 'master' && !l.voided ? (S.voidId === l.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:130px"><button class="bad sm" data-void-go="${l.id}">Void</button></div>` : `<button class="link" data-void="${l.id}">Void</button>`) : ''}</td></tr>`; }).join('') || `<tr><td colspan="${showMember ? 9 : 7}" class="sub">Nothing yet.</td></tr>`}</table></div>`;
 }
 function vLedger() {
@@ -220,8 +220,8 @@ async function loadLedger() {
   render();
 }
 function csv() {
-  const rows = [['Time', 'Member no', 'Player', 'Promotion', 'Type', 'Item', 'Points', 'Value', 'Staff', 'Approved by', 'Status', 'Note']];
-  for (const l of S.led.rows) rows.push([when(l.created_at), l.member_no, l.nickname || l.name, l.campaign_name, l.kind === 'redeem' ? 'Redeem' : 'Adjustment', l.option_name, l.points, l.kind === 'redeem' ? l.value : '', l.created_by, l.approved_by,
+  const rows = [['Time', 'Member no', 'Player', 'Promotion', 'Type', 'Item', 'Ticket serial', 'Points', 'Value', 'Staff', 'Approved by', 'Status', 'Note']];
+  for (const l of S.led.rows) rows.push([when(l.created_at), l.member_no, l.nickname || l.name, l.campaign_name, l.kind === 'redeem' ? 'Redeem' : 'Adjustment', l.option_name, l.ticket_serial || '', l.points, l.kind === 'redeem' ? l.value : '', l.created_by, l.approved_by,
     l.voided ? 'Voided: ' + l.void_reason : l.kind !== 'redeem' ? '' : l.used_at ? (l.used_note || 'Used') + ' ' + when(l.used_at) : 'Not used', l.note]);
   const text = '﻿' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
   const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = `redeem-ledger-${S.ledFrom}-to-${S.ledTo}.csv`; a.click();
@@ -269,9 +269,10 @@ document.addEventListener('click', async (e) => {
     S.busy = true; render();
     const d = S.detail[p.c], o = d.campaign.options.find((x) => x.key === p.k), no = S.member.member_no;
     try {
-      await api(`/promo-points/${p.c}/member/${encodeURIComponent(no)}/redeem`, 'POST', { option: p.k, approved_by: appr, note: ($('rnote').value || '').trim() });
+      const res = await api(`/promo-points/${p.c}/member/${encodeURIComponent(no)}/redeem`, 'POST', { option: p.k, approved_by: appr, note: ($('rnote').value || '').trim() });
       S.busy = false; await loadMember(no);
       S.msg = { c: p.c, kind: 'ok', text: `✓ ${o.name} ${o.kind === 'item' ? 'handed over' : 'given'} to ${S.member.nickname || S.member.name}. Recorded in their Rewards. ${pts(S.detail[p.c].available)} points left.` }; render();
+      if (res.ticket) alert(`Ticket for ${S.member.nickname || S.member.name}:\n\nSERIAL NUMBER  ${res.ticket.serial}\nValue ${peso(res.ticket.value)} · valid until ${res.ticket.valid_to}${res.ticket.only_for ? ' · only for ' + res.ticket.only_for : ''}\n\nWrite this serial on the tournament ticket. 請把序號寫在門票上。`);
     } catch (err) { S.busy = false; S.msg = { c: p.c, kind: 'bad', text: err.message }; render(); }
     return;
   }
