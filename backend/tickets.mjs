@@ -196,10 +196,11 @@ export async function ticketFields(env, b, now, valueKey = 'value') {
   if (!DAY_RE.test(validTo) || validTo < today) throw err('Valid until: today or later.');
   return { value, qty, validTo, onlyFor: forT ? '' : str(b.only_for, 80), forTourneyId: forT ? forT.id : null, forName: forT ? `${forT.name} (${forT.day})` : '' };
 }
-// Tournaments a ticket can be issued for: not finished or cancelled, from today on (and running ones).
+// Tournaments a ticket can be issued for: not finished or cancelled, from today on (and running ones), no Day 2.
 async function events(env, today) {
   const rows = await all(env.DB.prepare("SELECT id,name,day,status,config FROM tourneys WHERE status NOT IN ('finished','cancelled') AND (day>=? OR status='running') ORDER BY day, id LIMIT 100").bind(today));
-  return rows.filter((t) => { try { return !JSON.parse(t.config).test; } catch { return true; } }).map((t) => {
+  // Day 2 (and later days) of a multi-day event is never a choice: players get there from a Day 1 flight (owner, 19 Dec 2026).
+  return rows.filter((t) => !/\bday\s*[2-9]\b/i.test(t.name)).filter((t) => { try { return !JSON.parse(t.config).test; } catch { return true; } }).map((t) => {
     let price = 0; try { const c = JSON.parse(t.config); price = (Number(c.buyin && c.buyin.contrib) || 0) + (Number(c.buyin && c.buyin.fee) || 0) + (Number(c.bounty && c.bounty.amount) || 0); } catch { /* old config */ }
     return { id: t.id, name: t.name, day: t.day, status: t.status, price };
   });

@@ -206,7 +206,9 @@ assert.equal((await call(`/tickets/${rw2}/void`, 'POST', { reason: 'not needed' 
 // refused at any other tournament.
 r = await call('/tournament/create', 'POST', { name: 'Christmas Gift Tournament', day: C.manilaDay(Date.now()), config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 20000 } } }, maria);
 const xmas = r.body.id;
+await call('/tournament/create', 'POST', { name: 'Super Saturday 250K GTD Day 2', day: C.manilaDay(Date.now()) }, maria);
 r = await call('/tickets/events', 'GET', null, maria);
+assert.ok(!r.body.events.some((x) => /Day 2/.test(x.name)), 'Day 2 is never offered');
 assert.deepEqual(r.body.events.find((x) => x.id === xmas), { id: xmas, name: 'Christmas Gift Tournament', day: C.manilaDay(Date.now()), status: 'setup', price: 1200 });
 r = await call('/rewards/issue', 'POST', { member_no: 'EV-000007', type: 'tournament_ticket', amount: 1200, detail: 'Freeroll 1st place', ticket_reason: 'other', for_tourney_id: xmas }, mgr);
 assert.equal(r.status, 200, JSON.stringify(r.body));
