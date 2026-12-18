@@ -232,6 +232,53 @@ assert.deepEqual((await call(`/tickets/for?tourney=${xmas}&member_no=EV-000007`,
 sql.prepare("UPDATE tourneys SET status='finished' WHERE id=?").run(pt);
 assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', type: 'tournament_ticket', amount: 1200, detail: 'x', for_tourney_id: pt }, mgr)).status, 400, 'not for a finished tournament');
 
+// Re-Entry 1,000 / Add-on 1,000 / Double Add-on 2,000 with ₱1,200 tickets: one ticket counts as one ₱1,000 (owner, 19 Dec 2026).
+// The second half of a Double: a second ticket, or cash / chips.
+{
+  r = await call('/tournament/create', 'POST', { name: 'Double test', config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 20000 }, rebuy: { ...C.defaultConfig().rebuy, enabled: true, contrib: 1000, fee: 0, stack: 20000 },
+    addon: { ...C.defaultConfig().addon, enabled: true, contrib: 1000, fee: 0, stack: 20000, max: 3, double: true, doubleContrib: 2000, doubleFee: 0 } } }, maria);
+  const dt = r.body.id, dreg = (b) => call(`/tournament/${dt}/register`, 'POST', b, maria);
+  const give = async (no, n, value = 1200) => (await call('/tickets/issue', 'POST', { reason: 'marketing', value, qty: n, member_no: no, approved_by: 'Joy' }, maria)).body.tickets.map((x) => x.serial);
+  const [a1, a2, a3, a4, a5] = await give('5', 5);
+  await dreg({ action: 'buyin', member_no: '5' }); await dreg({ action: 'buyin', member_no: '6' });
+  await call(`/tournament/${dt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${dt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(C.defaultConfig()) }, maria);
+  // Double Add-on: ticket + ₱1,000 cash.
+  r = await dreg({ action: 'addon', member_no: '5', double: true, method: 'ticket', ticket_serial: a1, rest_method: 'cash' });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.rest, 1000); assert.deepEqual(r.body.tickets.map((x) => x.counts), [1000]);
+  let ce = cage().pop();
+  assert.deepEqual(ce.legs, [{ a: 'cf', m: 'cash', v: -1000 }, { a: 'tour', m: 'cash', v: 1000 }, { a: 'tour', m: 'cash', v: 1000 }], 'ticket half from the cash float, cash half into the tournament cash');
+  assert.equal(ce.pl, null);
+  let v = (await call(`/tournament/${dt}`, 'GET', null, maria)).body;
+  let tx = v.tx.filter((x) => x.kind === 'addon').pop();
+  assert.equal(tx.amount, 1000); assert.equal(tx.ticket_value, 1000); assert.match(tx.note, new RegExp(`^Double · Ticket ${a1} \\+ cash ₱1,000$`)); assert.equal(C.units(tx), 2);
+  // Double Add-on: two tickets.
+  r = await dreg({ action: 'addon', member_no: '5', double: true, method: 'ticket', ticket_serial: a2, ticket_serial2: a3 });
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.deepEqual(r.body.tickets.map((x) => x.counts), [1000, 1000]); assert.equal(r.body.rest, 0);
+  assert.deepEqual(cage().pop().legs, [{ a: 'cf', m: 'cash', v: -2000 }, { a: 'tour', m: 'cash', v: 2000 }]);
+  assert.equal(row(a2).status, 'used'); assert.equal(row(a3).status, 'used'); assert.equal(row(a2).used_tx_id, row(a3).used_tx_id);
+  v = (await call(`/tournament/${dt}`, 'GET', null, maria)).body;
+  assert.equal(v.summary.contributions, 2000 + 2000 + 2000, 'prize pool full');
+  // Same ticket twice, or a second ticket on a single: refused.
+  assert.match((await dreg({ action: 'addon', member_no: '6', double: true, method: 'ticket', ticket_serial: a4, ticket_serial2: a4 })).body.error, /same ticket/);
+  assert.match((await dreg({ action: 'addon', member_no: '6', method: 'ticket', ticket_serial: a4, ticket_serial2: a5 })).body.error, /only for a Double/);
+  // Single Add-on with a ₱1,200 ticket: counts ₱1,000. A ₱600 ticket cannot pay ₱1,000.
+  r = await dreg({ action: 'addon', member_no: '6', method: 'ticket', ticket_serial: a4 }); assert.equal(r.status, 200); assert.deepEqual(r.body.tickets.map((x) => x.counts), [1000]);
+  const [low] = await give('6', 1, 600);
+  assert.match((await dreg({ action: 'addon', member_no: '6', double: true, method: 'ticket', ticket_serial: low, rest_method: 'chips' })).body.error, /worth ₱600; this costs ₱1,000/);
+  // Double with ticket + chips.
+  r = await dreg({ action: 'addon', member_no: '6', double: true, method: 'ticket', ticket_serial: a5, rest_method: 'chips' });
+  assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.deepEqual(cage().pop().legs, [{ a: 'cf', m: 'cash', v: -1000 }, { a: 'tour', m: 'cash', v: 1000 }, { a: 'chip', m: 'chips', v: 1000 }]);
+  // Cancelling the two-ticket Double gives both tickets back.
+  v = (await call(`/tournament/${dt}`, 'GET', null, maria)).body;
+  tx = v.tx.find((x) => x.note.includes(a2));
+  assert.equal((await call(`/tournament/${dt}/void`, 'POST', { tx_id: tx.id, reason: 'test' }, maria)).status, 200);
+  assert.equal(row(a2).status, 'issued'); assert.equal(row(a3).status, 'issued');
+  // Report: tickets counted one by one; the cash half is collected money.
+  const rep = C.buildReport((await call(`/tournament/${dt}`, 'GET', null, maria)).body);
+  assert.equal(rep.addon.collected, 1000 + 1000, 'cash half + chips half');
+}
+
 // A new month starts again at 001 (business month: 1 Jan 2027 10:00 Manila is still 31 Dec).
 assert.match((await newSerials(env, Date.UTC(2027, 0, 5, 6) / 1000, 1))[0].serial, /^27-01-001-[A-Z]$/);
 assert.match((await newSerials(env, Date.UTC(2027, 0, 1, 2) / 1000, 1))[0].serial, /^26-12-\d{3}-[A-Z]$/);

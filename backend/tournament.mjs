@@ -185,9 +185,14 @@ function moneyIn(method, paid, contrib, bounty = 0) {
 // Paid with a serial ticket: the prize pool (and bounty) part moves from the cash float into the tournament cash, so prizes
 // are paid from the tournament cash as usual. A free ticket's cost is already in Rewards and a prize ticket came out of a
 // prize pool, so neither books anything here; a presale ticket's fee part is registration fee income (70% kept).
-function ticketMoney(tk, listPrice, poolPart) {
-  const legs = poolPart ? [{ a: 'cf', m: 'cash', v: -poolPart }, { a: 'tour', m: 'cash', v: poolPart }] : [];
-  const fee = tk.reason === 'presale' ? Math.max(0, listPrice - poolPart) : 0;
+// tks / shares: each ticket and the fee + pool part it pays; restMethod / restShare: the second half of a Double paid in
+// cash (pool part → tournament cash, fee → cash float) or chips (chip float).
+function ticketMoney(tks, shares, restMethod, restShare) {
+  const pool = tks.reduce((a, t, i) => a + shares[i].pool, 0);
+  const legs = pool ? [{ a: 'cf', m: 'cash', v: -pool }, { a: 'tour', m: 'cash', v: pool }] : [];
+  if (restMethod === 'cash') { if (restShare.pool) legs.push({ a: 'tour', m: 'cash', v: restShare.pool }); if (restShare.fee) legs.push({ a: 'cf', m: 'cash', v: restShare.fee }); }
+  if (restMethod === 'chips' && restShare.pool + restShare.fee) legs.push({ a: 'chip', m: 'chips', v: restShare.pool + restShare.fee });
+  const fee = tks.reduce((a, t, i) => a + (t.reason === 'presale' ? shares[i].fee : 0), 0) + (restMethod ? restShare.fee : 0);
   return { medium: 'cash', legs, pl: fee ? { cat: FEE_CAT, v: Math.round(fee * GOV_KEEP * 100) / 100 } : null };
 }
 // Supervisors who may approve (the cage's own list, Cage → Settings).
@@ -234,6 +239,10 @@ async function register(env, id, now, user, b) {
   // Paid with a ticket: the serial number written on it (every ticket is tracked; see tickets.mjs).
   const tSerial = b.method === 'ticket' ? normSerial(b.ticket_serial) : '';
   if (b.method === 'ticket' && !tSerial) throw err('Type the serial number written on the ticket (like 26-12-001-A).');
+  // A Double paid with a ticket: the second half with a second ticket, or in cash / chips.
+  const tSerial2 = b.method === 'ticket' && b.ticket_serial2 ? normSerial(b.ticket_serial2) : '';
+  if (b.method === 'ticket' && b.ticket_serial2 && !tSerial2) throw err('The second ticket serial is not complete (like 26-12-002-C).');
+  const restMethod0 = b.rest_method === 'chips' ? 'chips' : 'cash';
   const reason = str(b.reason, 120), approvedBy = promo && promo !== 'dress' ? okApprover(await approversOf(env), b.approved_by) : '';
   if (promo && promo !== 'dress') {
     if (!approvedBy) throw err('Choose the supervisor who approved it.');
@@ -259,16 +268,34 @@ async function register(env, id, now, user, b) {
     if (amount && method === 'free') throw err('This costs ' + C.peso(amount) + ': choose cash, chips or ticket.');
     if (promo && method === 'ticket') throw err('A ticket already pays everything: no fee waiver or special price with it.');
     if (promo && !amount) throw err('This is free already.');
-    // The ticket must be good for this tournament and worth at least the list price (it pays everything or nothing).
-    let tk = null;
+    // Tickets (owner, 19 Dec 2026): one ticket pays ONE Buy-in / Re-Entry / Add-on and at most its price (a ₱1,200 ticket
+    // on a ₱1,000 Re-Entry counts as ₱1,000; the rest is not given back). A Double is two: the ticket pays the first half,
+    // the second half is a second ticket or cash / chips. Each ticket must be good here and worth at least its half.
+    // covers[i] = price paid by tickets[i]; rest = cash / chips for the second half.
+    const tks = [], covers = [];
+    let rest = 0, restMethod = null;
     if (method === 'ticket') {
-      tk = await ticketBySerial(env, tSerial);
-      const why = useProblem(tk && { ...tk, used_where: tk.used_tourney ? `${tk.used_tourney}, ${tk.used_kind}` : tk.used_kind }, { price: amount, tname: s.t.name, day: cageDay(now), tid: id });
-      if (why) throw err(why, 409);
+      const unit = double ? base0.contrib + base0.fee + bountyPart : amount;
+      const check = async (ser, price) => {
+        const t = await ticketBySerial(env, ser);
+        const why = useProblem(t && { ...t, used_where: t.used_tourney ? `${t.used_tourney}, ${t.used_kind}` : t.used_kind }, { price, tname: s.t.name, day: cageDay(now), tid: id });
+        if (why) throw err(why, 409);
+        return t;
+      };
+      tks.push(await check(tSerial, unit)); covers.push(unit);
+      if (double) {
+        if (tSerial2) { if (tSerial2 === tSerial) throw err('The same ticket cannot pay both halves.'); tks.push(await check(tSerial2, amount - unit)); covers.push(amount - unit); }
+        else { rest = amount - unit; restMethod = restMethod0; }
+      } else if (tSerial2) throw err('A second ticket is only for a Double.');
     }
+    const tk = tks[0] || null;
     const presale = !!tk && tk.reason === 'presale';
+    // Fee first (on the first payment), then the prize pool: what each payment adds to the fee and to the pool.
+    const shares = [...covers, ...(rest ? [rest] : [])].reduce((acc, c) => { const f = Math.min(c, Math.max(0, part.fee - acc.fee)); acc.list.push({ fee: f, pool: c - f }); acc.fee += f; return acc; }, { fee: 0, list: [] }).list;
+    const restShare = rest ? shares[shares.length - 1] : { fee: 0, pool: 0 };
+    const ticketFeeIncome = tks.reduce((a, t, i) => a + (t.reason === 'presale' ? shares[i].fee : 0), 0);
     // paid = money actually taken; fee = the fee part of it; discount = list price − paid; a ticket is worth the list price.
-    let paid = method === 'ticket' || method === 'free' ? 0 : amount;
+    let paid = method === 'ticket' ? rest : method === 'free' ? 0 : amount;
     if (promo === 'dress') {
       const pct = cfg.rebuy.promoPct || 0;
       if (action !== 'rebuy' || !pct) throw err(`No ${cfg.rebuy.label} discount is set for this tournament.`);
@@ -281,9 +308,9 @@ async function register(env, id, now, user, b) {
       if (!(paid >= 0 && paid < amount)) throw err(`Type the special price (less than ${C.peso(amount)}).`);
     }
     // A presale ticket was paid for, so its fee part is a real registration fee (PAGCOR / CDC apply); a free ticket has none.
-    const fee = method === 'ticket' ? (presale ? Math.max(0, amount - part.contrib - bountyPart) : 0) : Math.max(0, paid - part.contrib - bountyPart);
+    const fee = method === 'ticket' ? ticketFeeIncome + restShare.fee : Math.max(0, paid - part.contrib - bountyPart);
     const discount = method === 'ticket' || promo === 'dress' ? 0 : amount - paid; // dress: off the prize pool, not a house cost
-    const ticketValue = method === 'ticket' ? amount : 0;
+    const ticketValue = method === 'ticket' ? covers.reduce((a, c) => a + c, 0) : 0;
     const stmts = [];
     let entryId = null, seat = null, newEntry = false, waitPos = 0, revive = null;
 
@@ -362,30 +389,32 @@ async function register(env, id, now, user, b) {
         .bind(id, member ? member.id : null, base.member_no || '', member ? displayName(member) : guest || (last && last.name) || 'Guest', member ? base.nickname || '' : (last && last.nick) || '', base.nationality || (last && last.nationality) || '', seat ? 'active' : 'waiting', seat ? seat.table : '', seat ? seat.seat : 0, now, str(user || '', 60)));
     }
     const label = (double ? 'Double ' : '') + (action === 'rebuy' ? cfg.rebuy.label : KIND_LABEL[action]);
-    const cage = amount ? (tk ? ticketMoney(tk, amount, part.contrib + bountyPart) : moneyIn(method, paid, part.contrib, bountyPart)) : null;
+    const cage = amount ? (tk ? ticketMoney(tks, shares, restMethod, restShare) : moneyIn(method, paid, part.contrib, bountyPart)) : null;
+    const tkText = tks.length ? ` · paid with ticket${tks.length > 1 ? 's' : ''} ${tks.map((t, i) => `${t.serial} (${TICKET_REASONS[t.reason] || t.reason}, worth ${C.peso(t.value)}, counts ${C.peso(covers[i])})`).join(' + ')}${rest ? ` + ${C.peso(rest)} ${restMethod}` : ''} · ${C.peso(shares.slice(0, tks.length).reduce((a, x) => a + x.pool, 0))} cash float → tournament cash` : '';
     const lateTxt = late ? ` · LATE (approved by ${lateBy})` : '';
     const special = lateTxt + (promo === 'feewaived' ? ` · FEE WAIVED (${reason}, approved by ${approvedBy})` : promo === 'special' ? ` · SPECIAL PRICE ${C.peso(paid)} instead of ${C.peso(amount)} (${reason}, approved by ${approvedBy})` : promo === 'dress' ? ` · ${(cfg.rebuy.promoLabel || 'DISCOUNT').toUpperCase()} −${cfg.rebuy.promoPct}% ${C.peso(paid)} instead of ${C.peso(amount)} (prize pool gets ${C.peso(part.contrib)})` : '');
     const c = cage && (cage.legs.length || cage.pl) ? cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_in', method, medium: cage.medium, amount: tk ? part.contrib + bountyPart : paid, legs: cage.legs, pl: cage.pl, tourney: id,
-      summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${tk ? ` · paid with ticket ${tk.serial} (${TICKET_REASONS[tk.reason] || tk.reason}, worth ${C.peso(tk.value)}) · ${C.peso(part.contrib + bountyPart)} cash float → tournament cash` : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
+      summary: `Tournament ${s.t.name} · ${label} · ${who} · ${C.peso(paid)} (prize pool ${C.peso(part.contrib)}${bountyPart ? ', bounty ' + C.peso(bountyPart) : ''}${fee ? ', fee ' + C.peso(fee) : ''})${tk ? tkText : method === 'chips' ? ' · paid in chips' : ''}${special}` }) : null;
     const cid = c ? c.cid : '';
     // The money record right after the new entry (it takes the entry's id), the cage record after that.
-    const use = tk && !s.cfg.test ? useStmts(env, now, user, tk, { tourneyId: id, memberId: member ? member.id : (mine[0] && mine[0].member_id) || null, kind: `${label} · ${s.t.name} (${s.t.day})` }) : null;
-    if (use) stmts.push(use.guard);
+    const uses = s.cfg.test ? [] : tks.map((t) => useStmts(env, now, user, t, { tourneyId: id, memberId: member ? member.id : (mine[0] && mine[0].member_id) || null, kind: `${label} · ${s.t.name} (${s.t.day})` }));
+    for (const u of uses) stmts.push(u.guard);
     stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? 'last_insert_rowid()' : '?'},?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`)
-      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, [double ? 'Double' : '', promo === 'dress' ? `${cfg.rebuy.promoLabel || 'Discount'} −${cfg.rebuy.promoPct}%` : promo ? reason : '', tk ? `Ticket ${tk.serial}${presale ? ' (presale)' : ''}` : ''].filter(Boolean).join(' · '), promo ? approvedBy : '', bountyPart, cardUid]));
-    if (use) stmts.push(...use.after);
+      .bind(...[id, ...(newEntry ? [] : [entryId]), member ? member.id : (mine[0] && mine[0].member_id) || null, action, method, paid, part.contrib, fee, part.stack, now, str(user || '', 60), cid, amount, discount, ticketValue, promo, [double ? 'Double' : '', promo === 'dress' ? `${cfg.rebuy.promoLabel || 'Discount'} −${cfg.rebuy.promoPct}%` : promo ? reason : '', tks.length ? tks.map((t) => `Ticket ${t.serial}${t.reason === 'presale' ? ' (presale)' : ''}`).join(' + ') + (rest ? ` + ${restMethod} ${C.peso(rest)}` : '') : ''].filter(Boolean).join(' · '), promo ? approvedBy : '', bountyPart, cardUid]));
+    for (const u of uses) stmts.push(u.update); // all right after the money record (they take its id)
+    for (const u of uses) stmts.push(...u.after);
     if (c) stmts.push(...c.stmts);
-    // A presale ticket worth more than this entry: the rest was paid for and is not given back, so the house keeps it.
-    const unusedValue = presale ? tk.value - amount : 0;
-    if (unusedValue > 0) { const k = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: unusedValue, legs: [], pl: { cat: 'Tournament tickets not fully used (kept)', v: unusedValue }, tourney: id,
-      summary: `Tournament ${s.t.name} · ${label} · ${who} · presale ticket ${tk.serial} worth ${C.peso(tk.value)} used for ${C.peso(amount)}: the other ${C.peso(unusedValue)} is kept` }); stmts.push(...k.stmts); }
+    // A presale ticket worth more than what it paid here: the rest was paid for and is not given back, so the house keeps it.
+    tks.forEach((t, i) => { const unusedValue = t.reason === 'presale' ? t.value - covers[i] : 0;
+      if (unusedValue > 0) { const k = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: unusedValue, legs: [], pl: { cat: 'Tournament tickets not fully used (kept)', v: unusedValue }, tourney: id,
+        summary: `Tournament ${s.t.name} · ${label} · ${who} · presale ticket ${t.serial} worth ${C.peso(t.value)} used for ${C.peso(covers[i])}: the other ${C.peso(unusedValue)} is kept` }); stmts.push(...k.stmts); } });
     if ((newEntry || revive) && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
     else if (newEntry || revive) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
     if (late) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.late', `${s.t.name}: ${who} ${label} after the deadline · approved by ${lateBy}`, member ? member.id : null));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
-    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, ticket: tk ? { serial: tk.serial, value: tk.value, reason: tk.reason } : null, seat, waiting: waitPos, entry_id: entryId, cash_split: method === 'cash' && cage ? { pool: (cage.legs.find((l) => l.a === 'tour') || {}).v || 0, fee: (cage.legs.find((l) => l.a === 'cf') || {}).v || 0 } : null } };
+    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, ticket: tk ? { serial: tk.serial, value: tk.value, reason: tk.reason } : null, tickets: tks.map((t, i) => ({ serial: t.serial, value: t.value, counts: covers[i] })), rest, rest_method: restMethod, seat, waiting: waitPos, entry_id: entryId, cash_split: method === 'cash' && cage ? { pool: (cage.legs.find((l) => l.a === 'tour') || {}).v || 0, fee: (cage.legs.find((l) => l.a === 'cf') || {}).v || 0 } : null } };
   });
 }
 
@@ -901,7 +930,8 @@ export function tourneyMoney(s, sum) {
   let regFee = 0, discount = 0, tickets = 0, ticketValue = 0, waived = 0, free = 0;
   for (const x of live) {
     const paid = x.method === 'cash' || x.method === 'chips' ? x.amount : 0, part = x.contrib + (x.bounty || 0);
-    if (x.method === 'ticket') { tickets++; ticketValue += x.ticket_value || x.amount || 0; regFee += x.fee || 0; continue; } // fee: presale tickets only
+    // fee: presale tickets' fee part + the fee in a cash / chips second half; amount = that cash / chips (0 when tickets only)
+    if (x.method === 'ticket') { tickets += (String(x.note || '').match(/Ticket \d/g) || [1]).length; ticketValue += x.ticket_value || 0; regFee += x.fee || 0; continue; }
     if (x.method === 'free') free++;
     if (x.promo === 'feewaived') waived++;
     regFee += Math.max(0, paid - part);
@@ -941,7 +971,7 @@ async function monthReport(env, month, now) {
       const p = P.get(k) || { key: k, member_id: e.member_id || null, member_no: e.member_no || '', name: e.nick || e.name || '', guest: !e.member_id, tournaments: new Set(), buyins: 0, rebuys: 0, addons: 0, spent: 0, won: 0, itm: 0 };
       p.tournaments.add(s.t.id);
       for (const x of live.filter((y) => y.entry_id === e.id)) {
-        if (x.kind === 'buyin' || x.kind === 'rebuy' || x.kind === 'addon') { p[x.kind + 's'] += C.units(x); p.spent += x.method === 'ticket' ? (x.ticket_value || x.amount || 0) : x.amount; }
+        if (x.kind === 'buyin' || x.kind === 'rebuy' || x.kind === 'addon') { p[x.kind + 's'] += C.units(x); p.spent += x.method === 'ticket' ? (x.ticket_value || 0) + (x.amount || 0) : x.amount; }
         if (x.kind === 'bounty') p.won += x.amount;
       }
       const pr = e.place ? prizeOf(e, s.entries, sum.payouts.rows) : 0;
