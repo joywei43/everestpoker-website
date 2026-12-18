@@ -11,7 +11,7 @@ const S = {
   token: sessionStorage.getItem(KEY) || sessionStorage.getItem('cage-token') || sessionStorage.getItem('ppm-session') || '',
   user: '', role: '', route: { page: 'lobby' }, list: null, data: null, tid: null, skew: 0, loading: false,
   sel: null, selErr: '', method: 'cash', ticket: null, guest: '', search: [], tile: null, multi: false, picked: [], moveTo: null, plan: null,
-  promo: '', pprice: '', preason: '', pappr: '', tserial: '', mtk: { k: '', list: [] }, payCard: null, payAmt: null, payNote: '', payAppr: '', selTable: '', drag: null,
+  promo: '', pprice: '', preason: '', pappr: '', tserial: '', tcheck: null, mtk: { k: '', list: [] }, payCard: null, payAmt: null, payNote: '', payAppr: '', selTable: '', drag: null,
   draft: null, payEdit: null, deal: null, voidId: null, payFor: null, lb: null, lbSeries: null, member: null, seriesEdit: null, filter: 'active', q: '',
 };
 const $ = (id) => document.getElementById(id);
@@ -362,13 +362,42 @@ function planBox() {
 }
 
 /* ---------------- cage / registration ---------------- */
+// Typed (or picked) ticket serial: checked at once, so the cage knows before pressing Buy-in whether it can be used.
+const SERIAL_RE = /^(\d{2})(0[1-9]|1[0-2])(\d{3,4})([A-Z])$/;
+const serialOf = (v) => { const m = SERIAL_RE.exec(String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '')); return m ? `${m[1]}-${m[2]}-${m[3]}-${m[4]}` : ''; };
+let tcheckTimer;
+function checkTicket() {
+  clearTimeout(tcheckTimer);
+  const v = S.tserial.trim(), s = serialOf(v);
+  const redraw = () => { const a = document.activeElement, pos = a && a.id === 'tserial' ? a.selectionStart : null; render(); if (pos != null) { const n = $('tserial'); if (n) { n.focus(); n.setSelectionRange(pos, pos); } } };
+  if (!v) { S.tcheck = null; redraw(); return; }
+  if (!s) { S.tcheck = { serial: '', partial: true }; redraw(); return; }
+  if (S.tcheck && S.tcheck.serial === s && !S.tcheck.loading) return;
+  S.tcheck = { serial: s, loading: true }; redraw();
+  tcheckTimer = setTimeout(async () => {
+    try { const r = await api(`/tickets/${encodeURIComponent(s)}?tourney=${S.tid}`); if (S.tcheck && S.tcheck.serial === s) S.tcheck = { serial: s, t: r.ticket, problem: r.problem }; }
+    catch (e) { if (S.tcheck && S.tcheck.serial === s) S.tcheck = { serial: s, problem: e.message }; }
+    redraw();
+  }, 250);
+}
+function ticketCheckBox() {
+  const c = S.tcheck; if (!c) return '';
+  if (c.partial) return '<div class="sub" style="margin-top:6px">Type the whole serial: like 26-12-001-A (year-month-number-letter).</div>';
+  if (c.loading) return '<div class="sub" style="margin-top:6px">Checking the ticket…</div>';
+  const t = c.t;
+  if (!t || c.problem) return `<div class="note bad" style="margin-top:6px">✕ <b>Cannot use this ticket.</b> ${esc(c.problem || 'Not found.')}${t ? `<div class="sub">${esc(t.serial)} · ${C.peso(t.value)} · ${esc(t.reason_label)} · given to ${esc(t.member_name || '—')}${t.member_no ? ' #' + esc(t.member_no) : ''}</div>` : ''}</div>`;
+  return `<div class="note ok" style="margin-top:6px">✓ <b>Good ticket ${esc(t.serial)} · worth ${C.peso(t.value)}</b> · ${t.for_tourney ? 'for this tournament' : t.only_for ? 'only ' + esc(t.only_for) : 'any tournament'} · valid until ${esc(t.valid_to)}
+    <div class="sub">${esc(t.reason_label)}${t.source ? ' · ' + esc(t.source) : ''} · given to ${esc(t.member_name || '—')}${t.member_no ? ' #' + esc(t.member_no) : ''}${t.member_no && S.sel && S.sel.member_no && t.member_no !== S.sel.member_no ? ' — <b>another player\'s ticket: fine, anyone holding it may use it</b>' : ''}<div class="sub">A button it cannot pay (price above ${C.peso(t.value)}) is greyed out.</div></div></div>`;
+}
+// A button the checked ticket cannot pay (not good, or worth less than this price).
+const ticketBlocks = (price) => S.method === 'ticket' && (!S.tcheck || !S.tcheck.t || !!S.tcheck.problem || S.tcheck.t.value < price);
 // The selected member's tickets that can pay in this tournament (for this one, or any): picked with one tap.
 function myTickets() {
   const m = S.sel; if (!m || !m.member_no) return [];
   const k = S.tid + '|' + m.member_no;
   if (S.mtk.k !== k) {
     // Another player: forget the ticket chosen for the one before.
-    S.mtk = { k, list: [] }; S.tserial = ''; if (S.method === 'ticket') S.method = 'cash';
+    S.mtk = { k, list: [] }; S.tserial = ''; S.tcheck = null; if (S.method === 'ticket') S.method = 'cash';
     api(`/tickets/for?tourney=${S.tid}&member_no=${encodeURIComponent(m.member_no)}`).then((r) => { if (S.mtk.k === k) { S.mtk.list = r.tickets || []; if (S.mtk.list.length) safeRender(); } }).catch(() => {});
   }
   return S.mtk.list;
@@ -388,7 +417,7 @@ function cageView() {
   const promo = S.method === 'ticket' ? '' : S.promo;
   const bPart = (p) => (p === cfg.addon ? 0 : bty);
   const priceText = (p, k) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'dress' && k === 'rebuy' ? `${C.peso(Math.round(p.contrib * (100 - cfg.rebuy.promoPct) / 100) + p.fee + bty)} · −${cfg.rebuy.promoPct}% (list ${C.peso(price(p))})` : promo === 'dress' ? `${C.peso(price(p))} · no discount` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
-  const btn = (k, label, p, cls, dbl) => { if (dbl) p = { ...p, contrib: p.doubleContrib ?? p.contrib * 2, fee: p.doubleFee ?? p.fee, stack: p.stack * 2 }; return `<button class="${can[k] ? cls : ''} big" data-act="register" data-k="${k}" ${dbl ? 'data-double="1"' : ''} ${can[k] && !readOnly() ? '' : 'disabled'} style="flex:1">${dbl ? 'Double ' : ''}${label}<br><small>${priceText(p, k)} · ${C.fmt(p.stack)} chips</small></button>`; };
+  const btn = (k, label, p, cls, dbl) => { if (dbl) p = { ...p, contrib: p.doubleContrib ?? p.contrib * 2, fee: p.doubleFee ?? p.fee, stack: p.stack * 2 }; const tb = ticketBlocks(price(p)); return `<button class="${can[k] && !tb ? cls : ''} big" data-act="register" data-k="${k}" ${dbl ? 'data-double="1"' : ''} ${can[k] && !readOnly() && !tb ? '' : 'disabled'} ${tb && S.tcheck && S.tcheck.t && !S.tcheck.problem ? `title="The ticket is worth ${C.peso(S.tcheck.t.value)}; this costs ${C.peso(price(p))}"` : ''} style="flex:1">${dbl ? 'Double ' : ''}${label}<br><small>${priceText(p, k)} · ${C.fmt(p.stack)} chips</small></button>`; };
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? (C.addonClosed(cfg, at) ? ` · <span class="sub">${esc(C.addonClosed(cfg, at))}</span>` : ' · <b>Add-on open now</b>') : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
@@ -403,7 +432,7 @@ function cageView() {
       <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : waitE ? ` · <b style="color:var(--gold)">waiting list #${waitNo(waitE)}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket 門票' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
       ${myTickets().length ? `<div class="note ok" style="margin-top:8px">🎟 <b>${esc(m.nickname || m.name)} has ${myTickets().length} ticket${myTickets().length > 1 ? 's' : ''} for this tournament</b> — tap one to use it:<div class="row" style="margin-top:6px">${myTickets().map((t) => `<button data-act="usetk" data-k="${esc(t.serial)}" class="${S.method === 'ticket' && S.tserial.toUpperCase() === t.serial ? 'gold' : ''}">${esc(t.serial)} · ${C.peso(t.value)}<br><small>${t.for_tourney ? 'for this tournament' : t.only_for ? 'only ' + esc(t.only_for) : 'any tournament'} · until ${esc(t.valid_to)} · ${esc(t.reason_label)}</small></button>`).join('')}</div></div>` : ''}
-      ${S.method === 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Serial on the ticket</span><input id="tserial" placeholder="26-12-001-A" value="${esc(S.tserial)}" autocomplete="off" style="width:200px;text-transform:uppercase;letter-spacing:.05em;font-weight:600"><span class="sub">Anyone holding the ticket may use it. It pays the whole price (no change given). Checked when you press the button.</span></div>` : ''}
+      ${S.method === 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Serial on the ticket</span><input id="tserial" placeholder="26-12-001-A" value="${esc(S.tserial)}" autocomplete="off" style="width:200px;text-transform:uppercase;letter-spacing:.05em;font-weight:600"><span class="sub">Anyone holding the ticket may use it. It pays the whole price (no change given). Checked as you type.</span></div>${ticketCheckBox()}` : ''}
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ...(cfg.rebuy.enabled && cfg.rebuy.promoPct ? [['dress', `${esc(cfg.rebuy.promoLabel || 'Discount')} −${cfg.rebuy.promoPct}%`]] : []), ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo === 'dress' ? `<div class="note ok" style="margin-top:6px">${esc(cfg.rebuy.label)} only · ${esc(cfg.rebuy.promoLabel || 'Discount')}: pays ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100) + cfg.rebuy.fee + bty)} instead of ${C.peso(price(cfg.rebuy))} · only ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100))} goes into the prize pool · full chips.</div>` : ''}
       ${S.promo && S.promo !== 'dress' ? `<div class="row" style="margin-top:6px">${S.promo === 'special' ? `<input id="pprice" type="number" placeholder="Price ₱" value="${esc(S.pprice)}" style="width:120px">` : ''}<input id="preason" placeholder="Reason (printed on the receipt)" value="${esc(S.preason)}" style="flex:1;min-width:160px"><select id="pappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option ${S.pappr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>` : ''}` : ''}
@@ -1069,7 +1098,7 @@ document.addEventListener('input', (e) => {
   if (el.id === 'guest') { S.guest = el.value; return; }
   if (el.id === 'lateby') { S.lateBy = el.value; render(); return; }
   if (el.id === 'pprice') { S.pprice = el.value; return; }
-  if (el.id === 'tserial') { S.tserial = el.value; return; }
+  if (el.id === 'tserial') { S.tserial = el.value; checkTicket(); return; }
   if (el.id === 'preason') { S.preason = el.value; return; }
   if (el.id === 'payamt') { S.payAmt = el.value; return; }
   if (el.id === 'paynote') { S.payNote = el.value; return; }
@@ -1245,7 +1274,7 @@ const H = {
   'guest-pick'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return; S.sel = { member_no: '', name: e.name, nickname: e.nick || e.name, guest: true, entry_id: e.id }; S.guest = ''; S.selErr = ''; render(); },
   guest() { const n = S.guest.trim(); if (!n) { toast('Type the guest name.', true); return; } const e = S.data.entries.find((x) => !x.member_no && x.name.toLowerCase() === n.toLowerCase() && x.status !== 'void'); S.sel = { member_no: '', name: n, nickname: n, guest: true, entry_id: e ? e.id : null }; S.selErr = ''; render(); },
   method(b) { S.method = b.dataset.k; render(); },
-  usetk(b) { S.method = 'ticket'; S.tserial = b.dataset.k; S.promo = ''; render(); },
+  usetk(b) { S.method = 'ticket'; S.tserial = b.dataset.k; S.promo = ''; S.tcheck = null; checkTicket(); },
   promo(b) { S.promo = b.dataset.k; render(); },
   async register(b) {
     const m = S.sel; if (!m) return;
@@ -1256,7 +1285,7 @@ const H = {
     if (S.method === 'ticket' && !S.tserial.trim()) { toast('Type the serial number written on the ticket.', true); const i = $('tserial'); if (i) i.focus(); return; }
     const r = await act('register', { action: b.dataset.k, ticket_serial: S.method === 'ticket' ? S.tserial.trim() : undefined, record_only: outOnly || undefined, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo && promo !== 'dress' ? S.preason : undefined, approved_by: promo && promo !== 'dress' ? S.pappr : undefined });
-    if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; S.tserial = ''; S.mtk = { k: '', list: [] }; if (S.method === 'ticket') S.method = 'cash'; }
+    if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; S.tserial = ''; S.tcheck = null; S.mtk = { k: '', list: [] }; if (S.method === 'ticket') S.method = 'cash'; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
   },
   print() { printSlips(slipsFor(S.ticket, 'both')); },
