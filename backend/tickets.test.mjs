@@ -221,6 +221,9 @@ r = await call(`/tickets/for?tourney=${xmas}&member_no=EV-000007`, 'GET', null, 
 assert.deepEqual(r.body.tickets.map((x) => x.serial), [xt.serial], 'offered at the buy-in of that tournament');
 assert.equal(r.body.tickets[0].for_tourney, `Christmas Gift Tournament (${xday})`);
 assert.deepEqual((await call(`/tickets/for?tourney=${tid}&member_no=EV-000007`, 'GET', null, maria)).body.tickets, [], 'not offered elsewhere');
+// The buy-in page checks a typed serial at once: ?tourney says whether it can be used there.
+assert.match((await call(`/tickets/${xt.serial}?tourney=${tid}`, 'GET', null, maria)).body.problem, /only for Christmas Gift Tournament/);
+assert.equal((await call(`/tickets/${xt.serial}?tourney=${xmas}`, 'GET', null, maria)).body.problem, '');
 r = await call(`/tournament/${tid}/register`, 'POST', { action: 'addon', member_no: '3', method: 'ticket', ticket_serial: xt.serial }, maria);
 assert.equal(r.status, 409); assert.match(r.body.error, new RegExp(`only for Christmas Gift Tournament \\(${xday}\\)`));
 r = await call(`/tournament/${xmas}/register`, 'POST', { action: 'buyin', member_no: '7', method: 'ticket', ticket_serial: xt.serial }, maria);

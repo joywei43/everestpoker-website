@@ -287,7 +287,11 @@ async function route(req, env, path, now, reply, user, role) {
 
   if (parts.length === 2 && method === 'GET') {
     const log = await all(env.DB.prepare("SELECT at,actor,action,detail FROM audit_log WHERE action LIKE 'ticket.%' AND detail LIKE ? ORDER BY id").bind('%' + serial + '%'));
-    return reply({ ticket: out(t), log, today });
+    // ?tourney=<id>: can it pay in that tournament? (status, date, which tournament; the price is checked by the page per button)
+    const tid = Number(new URL(req.url).searchParams.get('tourney')) || 0;
+    const tn = tid ? await env.DB.prepare('SELECT name FROM tourneys WHERE id=?').bind(tid).first() : null;
+    const problem = tn ? useProblem({ ...t, used_where: t.used_tourney ? `${t.used_tourney}, ${t.used_kind}` : t.used_kind }, { price: 0, tname: tn.name, day: today, tid }) : '';
+    return reply({ ticket: out(t), log: tid ? [] : log, today, problem });
   }
 
   if (parts[2] === 'void' && write) {
