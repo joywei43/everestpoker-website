@@ -112,7 +112,7 @@ assert.equal(r.body.available, 15); assert.equal(r.body.redeemed, 15); assert.eq
 
 // Ticket used at a tournament; not twice; master voids → points and reward come back / void.
 const tk = r.body.log.find((l) => l.kind === 'redeem');
-assert.match(tk.ticket_serial, /^T\d{2}-\d{5}-[A-Z0-9]{3}$/, 'a redeemed ticket gets a serial number'); assert.equal(tk.ticket_status, 'issued');
+assert.match(tk.ticket_serial, /^\d{2}-\d{2}-\d{3}-[A-Z]$/, 'a redeemed ticket gets a serial number'); assert.equal(tk.ticket_status, 'issued');
 r = await call(`/promo-points/ledger/${tk.id}/used`, 'POST', { note: 'Wed bounty' }, maria);
 assert.equal(r.status, 409); assert.match(r.body.error, /serial/, 'used only through its serial at the tournament buy-in');
 assert.equal((await call(`/promo-points/ledger/${tk.id}/void`, 'POST', { reason: 'test' }, mgr)).status, 403, 'master only');
