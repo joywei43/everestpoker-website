@@ -208,6 +208,27 @@ async function events(env, today) {
   });
 }
 
+/* ---------------- cage close: tickets of one business day ---------------- */
+// Business day D runs from D 12:00 to D+1 12:00 Manila (the cage close). Issued that day (by issue day), used / cancelled /
+// expired that day, and what was still owed at the end of the day (issued by then and not yet used, cancelled or expired).
+export async function dayReport(env, day) {
+  const start = Date.parse(day + 'T12:00:00+08:00') / 1000, end = start + 86400;
+  const issued = await all(env.DB.prepare(`${SELECT} WHERE k.issued_day=? ORDER BY k.id`).bind(day));
+  const used = await all(env.DB.prepare(`${SELECT} WHERE k.used_at>=? AND k.used_at<? ORDER BY k.used_at`).bind(start, end));
+  const voided = await all(env.DB.prepare(`${SELECT} WHERE k.voided_at>=? AND k.voided_at<? ORDER BY k.voided_at`).bind(start, end));
+  const expired = await all(env.DB.prepare(`${SELECT} WHERE k.status='expired' AND k.valid_to<? AND k.valid_to>=?`).bind(day, addDays(day, -1)));
+  // Owed at the end of the day: issued by then, and not used / cancelled by then, and still valid that day.
+  const owed = await all(env.DB.prepare(`SELECT reason, COUNT(*) n, COALESCE(SUM(value),0) value, COALESCE(SUM(paid_amount),0) paid FROM tickets
+    WHERE issued_day<=? AND (used_at IS NULL OR used_at>=?) AND (voided_at IS NULL OR voided_at>=?) AND valid_to>=? GROUP BY reason`).bind(day, end, end, day));
+  const ever = await env.DB.prepare(`SELECT COUNT(*) n, COALESCE(SUM(value),0) value FROM tickets WHERE issued_day<=? AND (voided_at IS NULL OR voided_at>=?)`).bind(day, end).first();
+  const sum = (l) => ({ count: l.length, value: l.reduce((a, t) => a + t.value, 0) });
+  const byReason = (l) => Object.values(l.reduce((m, t) => { const x = m[t.reason] || (m[t.reason] = { reason: t.reason, label: REASONS[t.reason] || t.reason, count: 0, value: 0 }); x.count++; x.value += t.value; return m; }, {}));
+  return { day, issued: { ...sum(issued.filter((t) => t.status !== 'void' || t.voided_at >= end)), by_reason: byReason(issued), list: issued.map(out) }, used: { ...sum(used), list: used.map(out) },
+    voided: { ...sum(voided), list: voided.map(out) }, expired: { ...sum(expired), list: expired.map(out) },
+    owed: { count: owed.reduce((a, r) => a + r.n, 0), value: owed.reduce((a, r) => a + r.value, 0), presale_cash: owed.reduce((a, r) => a + r.paid, 0), by_reason: owed.map((r) => ({ reason: r.reason, label: REASONS[r.reason] || r.reason, count: r.n, value: r.value })) },
+    issued_to_date: { count: ever.n, value: ever.value } };
+}
+
 /* ---------------- API ---------------- */
 const isManager = (role) => role === 'admin' || role === 'master';
 const out = (t) => ({
@@ -272,6 +293,11 @@ async function route(req, env, path, now, reply, user, role) {
 
   if (parts[1] === 'issue' && write) return reply(await issue(env, now, user, role, await body(req)));
   if (parts[1] === 'events' && method === 'GET') return reply({ today, events: await events(env, today) });
+  if (parts[1] === 'day' && method === 'GET') {
+    const day = str(new URL(req.url).searchParams.get('day') || today, 10);
+    if (!DAY_RE.test(day)) throw err('Day like 2026-12-19.');
+    return reply(await dayReport(env, day));
+  }
   // A member's tickets that can pay in this tournament (the cage picks one at the buy-in instead of typing the serial).
   if (parts[1] === 'for' && method === 'GET') {
     const u = new URL(req.url), tid = Number(u.searchParams.get('tourney')), no = normNo(u.searchParams.get('member_no') || '');

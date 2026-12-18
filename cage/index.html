@@ -933,6 +933,7 @@ function repPage2(c){const ci=closeInfoOf(c),pl=c.players||{},md=S.midori[c.day]
  <div style="margin-top:8px;padding:8px 12px;border:2px solid #1f1e1b;border-radius:8px;font-size:13px"><b>Chips gone today (rake + BBJ + lost): ${pesoE(c.short||0)}</b>${mdT!=null?` · MIDORI rake + BBJ ${pesoE(mdT)} · lost ${pesoE((c.short||0)-mdT)}`:' · compare with MIDORI tomorrow'}</div>
  <h3>Tips · ${tpeso(ci.tipTotal||0)} to tip reserves</h3>${Object.keys(ci.tips||{}).length?`<table>${Object.entries(ci.tips).map(([n,v])=>tr(esc(n),c2(v))).join('')}</table>`:'<div class="cap">No tips</div>'}
  ${ci.tipsHeld?`<h3>Tips to be paid · each person after this close</h3><table><tr><th>Name</th><th style="text-align:right">Held before</th><th style="text-align:right">Today</th><th style="text-align:right">To be paid</th></tr>${Object.entries(ci.tipsHeld).map(([n,r])=>`<tr><td>${esc(n)}</td><td style="text-align:right">${c2(r.before)}</td><td style="text-align:right">${r.today?c2(r.today):''}</td><td style="text-align:right"><b>${c2(r.held)}</b></td></tr>`).join('')}<tr><td><b>Total</b></td><td></td><td></td><td style="text-align:right"><b>${c2(Object.values(ci.tipsHeld).reduce((s,r)=>s+r.held,0))}</b></td></tr></table><div class="cap">Paid on Monday for Monday–Sunday: each person is rounded up to a whole peso, the Incentive fund pays the rounding.</div>`:''}
+ ${repTickets(c.day)}
  <h3>Foreign cash held</h3><div class="cap" style="font-size:12px;color:#1f1e1b">${c.fxCount?FX_CUR.filter(k=>(c.fxCount[k]||{}).counted).map(k=>`${k} ${c.fxCount[k].counted.toLocaleString('en-US')}`).join(' · ')||'None':'None'}</div>
  <h3>Other cash today · in ${pesoE(ti)} · out ${pesoE(to)}</h3>${ins.concat(outs).length?`<table>${ins.map(x=>tr(esc(x.s),'+'+x.v.toLocaleString('en-US'))).join('')}${outs.map(x=>tr(esc(x.s),'-'+x.v.toLocaleString('en-US'))).join('')}</table>`:'<div class="cap">None</div>'}
  ${repByCashier(c.day)}
@@ -1186,6 +1187,19 @@ function wdSubNote(q){const p=findPlayer(q.player),h=acctOf(p);if(!p||!h||h.id==
 function pBal(pid,b=balances()){return (b.dep[pid]||0)-(b.loan[pid]||0)}
 /* Insurance comes from the insurance page (tickets settled by the supervisor). From INS_LINK on, it is not typed at the cage. */
 const INS_LINK='2026-11-15';let INS_LIVE=null;
+/* Tournament tickets of one business day for the close report (from the server: issued, used, cancelled, still owed). */
+let TK_DAY={};
+function tkDay(day){const c=TK_DAY[day];if((!c||(!c.loading&&Date.now()-c.at>60000))&&typeof api==='function'&&!MEM&&typeof TOKEN!=='undefined'&&TOKEN){TK_DAY[day]={...(c||{}),loading:true,at:c?c.at:0};
+  api('/tickets/day?day='+day).then(r=>{const ch=!c||JSON.stringify(c.d)!==JSON.stringify(r);TK_DAY[day]={d:r,at:Date.now()};if(ch&&canRender())render()}).catch(e=>{TK_DAY[day]={d:c&&c.d,err:errMsg(e),at:Date.now()};if(canRender())render()})}
+ return c&&c.d?c.d:null}
+function repTickets(day){const d=tkDay(day),tr=(l,v,b)=>`<tr><td>${b?'<b>':''}${l}${b?'</b>':''}</td><td style="text-align:right">${b?'<b>':''}${v}${b?'</b>':''}</td></tr>`;
+ if(!d)return `<h3>Tournament tickets 門票</h3><div class="cap">${TK_DAY[day]&&TK_DAY[day].err?'Could not load: '+esc(TK_DAY[day].err):'Loading…'}</div>`;
+ const who=t=>esc(t.member_name||'—')+(t.member_no?' #'+esc(t.member_no):'');
+ const list=(l,extra)=>l.length?`<table><tr><th>Serial</th><th style="text-align:right">Value</th><th>Why</th><th>${extra==='used'?'Used for · by':'Given to'}</th></tr>${l.map(t=>`<tr${t.status==='void'&&extra!=='void'?' style="text-decoration:line-through;color:#888"':''}><td>${esc(t.serial)}</td><td style="text-align:right">${t.value.toLocaleString('en-US')}</td><td>${esc(t.reason_label)}${t.paid_amount?' · paid '+t.paid_amount.toLocaleString('en-US')+' cash':''}${t.for_tourney?' · for '+esc(t.for_tourney):''}</td><td>${extra==='used'?esc(t.used_kind)+(t.used_member_no?' · '+esc(t.used_member_name)+' #'+esc(t.used_member_no):''):extra==='void'?esc(t.void_reason):who(t)}</td></tr>`).join('')}</table>`:'';
+ return `<h3>Tournament tickets 門票 · issued today ${d.issued.count} · ${pesoE(d.issued.value)}</h3>
+ <table>${tr('Issued today 今日出票',`${d.issued.count} · ${pesoE(d.issued.value)}`)}${d.issued.by_reason.map(r=>tr('&nbsp;&nbsp;'+esc(r.label),`${r.count} · ${pesoE(r.value)}`)).join('')}${tr('Used today 今日使用',`${d.used.count} · ${pesoE(d.used.value)}`)}${d.voided.count?tr('Cancelled today 今日作廢',`${d.voided.count} · ${pesoE(d.voided.value)}`):''}${d.expired.count?tr('Expired today (not used) 今日過期',`${d.expired.count} · ${pesoE(d.expired.value)}`):''}
+ ${tr('Issued to date (not cancelled) 累計出票',`${d.issued_to_date.count} · ${pesoE(d.issued_to_date.value)}`)}${tr('Still not used at close 尚未使用（累計）',`${d.owed.count} · ${pesoE(d.owed.value)}`,1)}${d.owed.presale_cash?tr('&nbsp;&nbsp;of which presale cash held 預售現金',pesoE(d.owed.presale_cash)):''}</table>
+ ${list(d.issued.list)}${d.used.count?`<div class="cap" style="margin-top:6px">Used today</div>${list(d.used.list,'used')}`:''}${d.voided.count?`<div class="cap" style="margin-top:6px">Cancelled today</div>${list(d.voided.list,'void')}`:''}`}
 function insLive(){const st=settings(),from=[st.openDate||INS_LINK,INS_LINK].sort()[1],to=bizDay(),key=from+'|'+to,c=INS_LIVE;
  if(from>to)return {days:{},tickets:[],at:Date.now()};
  if((!c||c.key!==key||Date.now()-c.at>30000)&&!(c&&c.loading)&&typeof api==='function'&&!MEM&&typeof TOKEN!=='undefined'&&TOKEN&&DB){INS_LIVE={...(c||{}),loading:true,at:c?c.at:0};
