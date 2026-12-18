@@ -279,6 +279,20 @@ assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', typ
   assert.equal(rep.addon.collected, 1000 + 1000, 'cash half + chips half');
 }
 
+// Cage close: the day's tickets (issued / used / cancelled) and what is still owed at the end of the day.
+{
+  const d = (await call('/tickets/day?day=' + today, 'GET', null, maria)).body;
+  const all = sql.prepare('SELECT * FROM tickets').all();
+  const issuedToday = all.filter((t) => t.issued_day === today);
+  assert.equal(d.issued.list.length, issuedToday.length);
+  assert.equal(d.issued.count, issuedToday.filter((t) => t.status !== 'void').length, 'cancelled the same day: not counted');
+  assert.ok(d.used.count >= 1 && d.used.list.every((t) => t.used_at));
+  const open = all.filter((t) => t.status === 'issued' && t.valid_to >= today);
+  assert.equal(d.owed.count, open.length); assert.equal(d.owed.value, open.reduce((a, t) => a + t.value, 0));
+  assert.equal(d.issued_to_date.count, all.filter((t) => t.status !== 'void').length);
+  assert.equal((await call('/tickets/day?day=2026-01-01', 'GET', null, maria)).body.owed.count, 0, 'nothing owed before any ticket');
+}
+
 // A new month starts again at 001 (business month: 1 Jan 2027 10:00 Manila is still 31 Dec).
 assert.match((await newSerials(env, Date.UTC(2027, 0, 5, 6) / 1000, 1))[0].serial, /^27-01-001-[A-Z]$/);
 assert.match((await newSerials(env, Date.UTC(2027, 0, 1, 2) / 1000, 1))[0].serial, /^26-12-\d{3}-[A-Z]$/);
