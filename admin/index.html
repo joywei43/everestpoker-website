@@ -1722,9 +1722,42 @@ async function viewStaff(view) {
   view.querySelectorAll('[data-act]').forEach((b) => b.onclick = () => { const a = list[b.dataset.act]; if (a.active && !confirm(`Disable ${a.display_name}? They are signed out at once.`)) return; put(a, { active: !a.active }, a.active ? 'Account disabled.' : 'Account enabled.'); });
 }
 
+// ---------- Waiting list posters (pop-up over /waiting-list/) ----------
+// Shrink a poster so its long side is at most 1400 px (JPEG, ~200–500 KB).
+function posterImage(file) {
+  return new Promise((resolve, reject) => {
+    const url = URL.createObjectURL(file); const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, 1400 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement('canvas');
+      c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k);
+      const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(img, 0, 0, c.width, c.height);
+      URL.revokeObjectURL(url); let q = 0.85, out = c.toDataURL('image/jpeg', q);
+      while (out.length > 1400000 && q > 0.4) { q -= 0.1; out = c.toDataURL('image/jpeg', q); }
+      resolve(out);
+    };
+    img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('This file is not a picture the browser can read (use JPG or PNG).')); };
+    img.src = url;
+  });
+}
+const posterLive = (p, today) => p.active && (!p.starts || p.starts <= today) && (!p.ends || p.ends >= today);
+function posterForm(p) {
+  const dis = isManager() ? '' : 'disabled';
+  return `<form class="form" data-poster="${p ? p.id : ''}" style="background:#F6F7F9;border-radius:10px;padding:14px">
+    <img alt="" ${p ? `src="${API}/posters/${p.id}.jpg?v=${p.v}"` : 'hidden'} style="grid-column:1/-1;width:100%;max-height:320px;object-fit:contain;background:#fff;border-radius:8px">
+    <label class="f wide">Title<input type="text" name="title" maxlength="120" value="${esc(p ? p.title : '')}" placeholder="e.g. Fun Friday 60K GTD" ${dis}></label>
+    ${isManager() ? `<label class="f wide">${p ? 'Replace picture' : 'Poster picture'}<input type="file" name="file" accept="image/*" ${p ? '' : 'required'}></label>` : '<input type="hidden" name="file">'}
+    <label class="f">Show from<input type="date" name="starts" value="${esc(p ? p.starts : '')}" ${dis}></label>
+    <label class="f">Show until<input type="date" name="ends" value="${esc(p ? p.ends : '')}" ${dis}></label>
+    <label class="f">Order<input type="number" name="sort" value="${p ? p.sort : 0}" ${dis}></label>
+    <label class="f" style="flex-direction:row;align-items:center;gap:8px;align-self:end"><input type="checkbox" name="active" ${!p || p.active ? 'checked' : ''} ${dis} style="height:auto"> Show</label>
+    ${isManager() ? `<div class="row" style="align-self:end;grid-column:1/-1"><button class="btn ${p ? '' : 'primary'}">${p ? 'Save' : 'Add poster'}</button>${p ? '<button type="button" class="btn" data-del style="color:var(--red)">Delete</button>' : ''}</div>` : ''}
+  </form>`;
+}
+const posterCard = (p) => { const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date()); return `<section class="card"><div class="row between" style="margin-bottom:8px"><b>${esc(p.title || 'Poster #' + p.id)}</b><span class="chip ${posterLive(p, today) ? 'green' : ''}">${posterLive(p, today) ? 'Showing now' : 'Not showing'}</span></div>${posterForm(p)}</section>`; };
+
 // ---------- Promotions: point promotions (each with its own tracking) + announcements in the member app ----------
 async function viewPromotions(view) {
-  const [{ promotions }, pp] = await Promise.all([api('/promotions'), api('/promo-points')]);
+  const [{ promotions }, pp, ps] = await Promise.all([api('/promotions'), api('/promo-points'), api('/posters/all').catch(() => ({ posters: [] }))]);
   const today = pp.today || new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
   const live = (p) => p.active && (!p.starts || p.starts <= today) && (!p.ends || p.ends >= today);
   // Running first, then the newest.
@@ -1759,7 +1792,22 @@ async function viewPromotions(view) {
     <h2 style="margin-top:10px">Announcements in the member app</h2>
     <p class="sub" style="margin-top:-12px">Text members see under "Promotions" in the member app. Leave dates empty to show it until you turn it off.${isManager() ? '' : ' Only managers can edit.'}</p>
     ${promotions.map((p) => `<section class="card"><div class="row between" style="margin-bottom:10px"><h2>${esc(p.title)}</h2><span class="chip ${live(p) ? 'green' : ''}">${live(p) ? 'Showing now' : 'Not showing'}</span></div>${form(p)}</section>`).join('') || '<p class="muted">No announcements yet.</p>'}
-    ${isManager() ? `<details class="card"><summary style="cursor:pointer;font-weight:600">+ New announcement</summary><div style="margin-top:10px">${form(null)}</div></details>` : ''}`;
+    ${isManager() ? `<details class="card"><summary style="cursor:pointer;font-weight:600">+ New announcement</summary><div style="margin-top:10px">${form(null)}</div></details>` : ''}
+    <h2 style="margin-top:10px">Posters on the waiting list</h2>
+    <p class="sub" style="margin-top:-12px">Pop up over the public waiting list page (<a href="/waiting-list/" target="_blank">open</a>); players close them with ✕. Several posters show one after another. Leave dates empty to show until you turn it off.${isManager() ? '' : ' Only managers can edit.'}</p>
+    <div id="psm"></div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${ps.posters.map(posterCard).join('') || '<p class="muted">No poster yet.</p>'}</div>
+    ${isManager() ? `<details class="card"><summary style="cursor:pointer;font-weight:600">+ New poster</summary><div style="margin-top:10px">${posterForm(null)}</div></details>` : ''}`;
+  view.querySelectorAll('form[data-poster]').forEach((f) => {
+    f.querySelector('[name=file]').onchange = async () => { const file = f.file.files[0]; if (!file) return; try { f.dataset.img = await posterImage(file); f.querySelector('img').src = f.dataset.img; f.querySelector('img').hidden = false; } catch (err) { flash(view.querySelector('#psm'), err.message, 'err'); } };
+    f.onsubmit = async (e) => {
+      e.preventDefault();
+      const id = f.dataset.poster, body = { title: f.title.value, starts: f.starts.value, ends: f.ends.value, sort: Number(f.sort.value) || 0, active: f.active.checked, ...(f.dataset.img ? { data: f.dataset.img } : {}) };
+      try { await api(id ? '/posters/' + id : '/posters/new', 'POST', body); viewPromotions(view); } catch (err) { flash(view.querySelector('#psm'), err.message, 'err'); }
+    };
+    const del = f.querySelector('[data-del]');
+    if (del) del.onclick = async () => { if (!confirm('Delete this poster?')) return; try { await api('/posters/' + f.dataset.poster + '/delete', 'POST', {}); viewPromotions(view); } catch (err) { flash(view.querySelector('#psm'), err.message, 'err'); } };
+  });
   view.querySelectorAll('form[data-id]').forEach((f) => f.onsubmit = async (e) => {
     e.preventDefault();
     const body = { title: f.title.value, starts: f.starts.value, ends: f.ends.value, body: f.body.value, sort: Number(f.sort.value) || 0, active: f.active.checked };

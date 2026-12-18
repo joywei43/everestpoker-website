@@ -415,3 +415,6 @@ CREATE INDEX IF NOT EXISTS tickets_status ON tickets(status,valid_to);
 CREATE INDEX IF NOT EXISTS tickets_used_tx ON tickets(used_tx_id);
 CREATE INDEX IF NOT EXISTS tickets_prize_tx ON tickets(prize_tx_id);
 CREATE INDEX IF NOT EXISTS tickets_member ON tickets(member_id);
+
+-- Event posters shown as a pop-up over the public waiting list (Admin → Promotions). data = image data URL.
+CREATE TABLE IF NOT EXISTS wait_posters(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, starts TEXT NOT NULL DEFAULT '', ends TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '');

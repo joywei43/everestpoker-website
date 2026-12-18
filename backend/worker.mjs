@@ -11,6 +11,8 @@ import { auditStmt, ppmChanges, handleAudit } from './audit.mjs';
 import { handleTournament, handleTournamentPublic, handleTournamentNotify, isTournamentPath } from './tournament.mjs';
 import { handlePromo, isPromoPath } from './promo.mjs';
 import { handleTickets, isTicketsPath } from './tickets.mjs';
+import { seatedPlayers, dropSeated } from './waitguard.mjs';
+import { handlePosters, handlePostersPublic, isPostersPath } from './posters.mjs';
 const enc = new TextEncoder();
 // Master accounts are fixed in wrangler.toml (MASTER_USERS) so nobody can grant themselves master from the console.
 const isMaster=(env,u)=>!!u&&(env.MASTER_USERS||'').split(',').map(s=>s.trim().toLowerCase()).filter(Boolean).includes(String(u).toLowerCase());
@@ -67,6 +69,8 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   return reply({token,expires:now+28800,user,role});
  }
  if(path==='/lineup'&&req.method==='GET')return handleLineupPublic(req,env,now);
+ // Waiting list pop-up posters: no sign-in (list + images).
+ if((path==='/posters'||/^\/posters\/\d+\.jpg$/.test(path))&&req.method==='GET')return handlePostersPublic(req,env,path,now,reply,headers);
  // Tournament TV screen: no sign-in, nicknames only.
  if(path==='/tournament/public'&&req.method==='GET')return handleTournamentPublic(req,env,now,reply);
  // Telegram bot: today's tournaments (times, seats, levels; no player names).
@@ -83,7 +87,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
  if(path==='/state'&&req.method==='GET'){
   const row=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();return reply({version:row.version,state:withCounters(JSON.parse(row.data))});
  }
- if((path==='/state'&&req.method==='PUT')||(path==='/logout'&&req.method==='POST')||(path==='/ppm'&&['GET','PUT'].includes(req.method))||path==='/me'||path==='/promotions'||path.startsWith('/promotions/')||path==='/staff'||path.startsWith('/staff/')||path==='/operation'||path.startsWith('/operation/')||path==='/report'||path.startsWith('/report/')||path==='/audit'||path==='/announce'||path==='/insurance'||path.startsWith('/insurance/')||path==='/cage'||path.startsWith('/cage/')||path==='/staffing'||path.startsWith('/staffing/')||isPpmLinkPath(path)||isTournamentPath(path)||isPromoPath(path)||isTicketsPath(path)||isMemberApi(path)){
+ if((path==='/state'&&req.method==='PUT')||(path==='/logout'&&req.method==='POST')||(path==='/ppm'&&['GET','PUT'].includes(req.method))||path==='/me'||path==='/promotions'||path.startsWith('/promotions/')||path==='/staff'||path.startsWith('/staff/')||path==='/operation'||path.startsWith('/operation/')||path==='/report'||path.startsWith('/report/')||path==='/audit'||path==='/announce'||path==='/insurance'||path.startsWith('/insurance/')||path==='/cage'||path.startsWith('/cage/')||path==='/staffing'||path.startsWith('/staffing/')||isPpmLinkPath(path)||isTournamentPath(path)||isPromoPath(path)||isTicketsPath(path)||isPostersPath(path)||isMemberApi(path)){
   const bearer=req.headers.get('Authorization')||'';if(!/^Bearer [a-f0-9]{64}$/.test(bearer))return reply({error:'Login required'},401);
   const hashed=await digest(bearer.slice(7));const session=await env.DB.prepare('SELECT expires FROM sessions WHERE token=?').bind(hashed).first();if(!session||session.expires<=now)return reply({error:'Session expired'},401);
   if(path==='/logout'){await env.DB.batch([env.DB.prepare('DELETE FROM sessions WHERE token=?').bind(hashed),env.DB.prepare('DELETE FROM session_users WHERE token=?').bind(hashed)]);return reply({ok:true});}
@@ -104,6 +108,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   if(path==='/insurance'||path.startsWith('/insurance/')){const res=await handleInsurance(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(path==='/cage'||path.startsWith('/cage/')){const res=await handleCage(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(path==='/staffing'||path.startsWith('/staffing/')){const res=await handleStaffing(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
+  if(isPostersPath(path)){const res=await handlePosters(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(isTicketsPath(path)){const res=await handleTickets(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(isPromoPath(path)){const res=await handlePromo(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(isTournamentPath(path)){const res=await handleTournament(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
@@ -123,6 +128,8 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
    const room=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();const state=JSON.parse(room.data);
    state.occupied=ts.map(t=>t.seats.map(s=>t.isRunning&&s.status!=='idle'?1:0));
    state.games=ts.map(t=>t.blinds);state.tableTypes=ts.map(t=>t.gameType);state.tableOpen=ts.map(t=>t.isRunning);state.count='4';
+   // A player who sits down comes off every waiting list (and their call is cleared), on the server, whichever device seated them.
+   const offList=dropSeated(state,seatedPlayers(ts));
    const results=await env.DB.batch([
     env.DB.prepare('UPDATE ppm SET version=version+1,data=? WHERE id=1 AND version=? AND (SELECT version FROM room WHERE id=1)=?').bind(JSON.stringify(ts),body.version,room.version),
     env.DB.prepare('UPDATE room SET version=version+1,data=? WHERE id=1 AND changes()=1').bind(JSON.stringify(state))
@@ -134,6 +141,7 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
    let sync={inserted:0};try{sync=await ingestPpm(env,ts,now);}catch(e){sync={error:String(e&&e.message||e).slice(0,200)};try{await auditStmt(env,now,user||'staff','ppm.sync_error','Could not copy finished PPM sessions: '+sync.error).run();}catch(e2){}}
    try{await recordTableRuns(env,ts,now);}catch(e){}
    try{const ch=ppmChanges(JSON.parse(row.data),ts);if(ch.length)await env.DB.batch(ch.slice(0,60).map(c=>auditStmt(env,now,user||'staff',c.action,c.detail)));}catch(e){}
+   try{if(offList.length)await auditStmt(env,now,user||'staff','wait.seated','Seated, taken off the waiting list: '+offList.join(', ').slice(0,300)).run();}catch(e){}
    return reply({version:body.version+1,tables:ts,sync});
   }
   if(Number(req.headers.get('content-length'))>100000)return reply({error:'Too large'},413);
@@ -141,9 +149,11 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   if(!Number.isSafeInteger(body.version)||body.version<0||!validate(withCounters(body.state)))return reply({error:'Invalid room data'},400);
   const ppm=await env.DB.prepare('SELECT version,data FROM ppm WHERE id=1').first();
   if(ppm&&ppm.version>0){const room=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();const live=JSON.parse(room.data);for(const key of ['occupied','games','tableTypes','tableOpen','count'])body.state[key]=live[key];}
+  // Never put a player who is sitting at a table on the waiting list: they are dropped and named in the reply.
+  const removed=ppm?dropSeated(body.state,seatedPlayers(JSON.parse(ppm.data))):[];
   const result=await env.DB.prepare('UPDATE room SET version=version+1,data=? WHERE id=1 AND version=? RETURNING version').bind(JSON.stringify(body.state),body.version).first();
   if(!result)return reply({error:'其他員工已更新資料，請查看最新狀態後重試。'},409);
-  return reply({version:result.version});
+  return reply({version:result.version,removed});
  }
  return reply({error:'Not found'},404);
  }catch(e){if(e&&e.status===413)return reply({error:'Too large'},413);return reply({error:e instanceof SyntaxError?'Invalid JSON':'Service error'},e instanceof SyntaxError?400:500);}
