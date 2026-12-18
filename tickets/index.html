@@ -106,7 +106,7 @@ async function api(path, method = 'GET', body) {
   if (!res.ok) throw new Error(d.error || 'Error ' + res.status);
   return d;
 }
-const newForm = () => ({ reason: 'presale', value: '', qty: 1, only_for: '', valid_to: addDays(S.meta.today, S.meta.default_days), appr: '', note: '', holder: '' });
+const newForm = () => ({ reason: 'presale', value: '', qty: 1, for_id: '', only_for: '', valid_to: addDays(S.meta.today, S.meta.default_days), appr: '', note: '', holder: '' });
 
 /* ---------------- issue ---------------- */
 function vIssue() {
@@ -117,7 +117,7 @@ function vIssue() {
     const x = S.issued;
     h += `<div class="tk printme"><div class="sub">${esc(x.what)} · ${esc(x.who)}</div>
       ${x.tickets.map((t) => `<div style="margin-top:10px"><div class="sub">SERIAL NUMBER · write it on the ticket 寫在門票上</div><div class="serial">${esc(t.serial)}</div>
-        <div class="sub">Value <b style="color:var(--ink)">${peso(t.value)}</b> · Valid until <b style="color:var(--ink)">${esc(t.valid_to)}</b> · Issued ${esc(S.meta.today)}${t.only_for ? ` · Only for <b style="color:var(--ink)">${esc(t.only_for)}</b>` : ''}</div></div>`).join('')}
+        <div class="sub">Value <b style="color:var(--ink)">${peso(t.value)}</b> · Valid until <b style="color:var(--ink)">${esc(t.valid_to)}</b> · Issued ${esc(S.meta.today)}${t.for_tourney ? ` · For <b style="color:var(--ink)">${esc(t.for_tourney)}</b>` : t.only_for ? ` · Only for <b style="color:var(--ink)">${esc(t.only_for)}</b>` : ''}</div></div>`).join('')}
       <div class="note ${x.presale ? 'info' : 'ok'} noprint">${x.presale ? `Take <b>${peso(x.total)}</b> cash. It goes into the <b>cash float</b> as money owed (not income) until the ticket is used. No refunds. 現金放現金流，用掉前不算收入，不退款。` : `Cost ${peso(x.total)} recorded in ${esc(x.who)}'s Rewards. 成本記在會員 Rewards。`}</div>
       <div class="row noprint" style="margin-top:10px"><button onclick="window.print()">🖨 Print</button><button data-act="issued-ok" class="go">OK · next</button></div></div>`;
     return h;
@@ -134,7 +134,8 @@ function vIssue() {
       <div><label>Value per ticket ₱ 面額</label><input id="f-value" type="number" min="1" value="${esc(f.value)}" placeholder="1200"><div class="row" style="margin-top:4px">${[600, 1000, 1200, 1500].map((v) => `<button class="sm" data-val="${v}">${peso(v)}</button>`).join('')}</div></div>
       <div><label>How many 張數</label><input id="f-qty" type="number" min="1" max="20" value="${esc(f.qty)}"></div>
       <div><label>Valid until 有效期限</label><input id="f-valid" type="date" value="${esc(f.valid_to)}" min="${esc(S.meta.today)}"></div>
-      <div><label>Only for (optional) 限定賽事</label><input id="f-only" value="${esc(f.only_for)}" placeholder="e.g. SuperSunday — empty = any"><div class="sub">Matched against the tournament name.</div></div>
+      <div><label>For tournament 指定賽事</label><select id="f-for"><option value="">Any tournament</option>${(S.meta.events || []).map((t) => `<option value="${t.id}" ${String(f.for_id) === String(t.id) ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)}${t.price ? ' · ' + peso(t.price) : ''}</option>`).join('')}</select></div>
+      ${f.for_id ? '' : `<div><label>Only for (optional) 限定賽事</label><input id="f-only" value="${esc(f.only_for)}" placeholder="e.g. SuperSunday — empty = any"><div class="sub">Matched against the tournament name.</div></div>`}
       <div><label>Approved by ${isFree ? '(required)' : '(optional)'} 核准</label><select id="f-appr"><option value="">— choose —</option>${S.meta.supervisors.map((s) => `<option ${f.appr === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
       <div><label>Note 備註</label><input id="f-note" value="${esc(f.note)}" maxlength="200" placeholder="${f.reason === 'compensation' ? 'what happened' : f.reason === 'marketing' ? 'event / campaign' : ''}"></div>
     </div>
@@ -155,7 +156,7 @@ function vLook() {
     <div class="kv" style="margin-top:10px">
       <div>Value</div><div><b>${peso(t.value)}</b> · pays a Buy-in, Re-Entry or Add-on up to this price (the rest is not given back)</div>
       <div>Valid until</div><div><b>${esc(t.valid_to)}</b>${t.status === 'issued' && t.valid_to < x.today ? ' <span class="pill warn">past date</span>' : ''}</div>
-      <div>Only for</div><div>${t.only_for ? esc(t.only_for) + ' tournaments' : 'Any tournament'}</div>
+      <div>For</div><div>${t.for_tourney ? '<b>' + esc(t.for_tourney) + '</b> only' : t.only_for ? esc(t.only_for) + ' tournaments' : 'Any tournament'}</div>
       <div>Why</div><div><b>${esc(t.reason_label)}</b> ${esc(ZH[t.reason] || '')}${t.source ? ' · ' + esc(t.source) : ''}${t.note ? ' · ' + esc(t.note) : ''}</div>
       <div>Given to</div><div>${t.member_no ? `<b>${esc(t.member_name)}</b> #${esc(t.member_no)}` : esc(t.member_name || '—')} <span class="sub">(anyone holding the ticket may use it)</span></div>
       <div>Issued</div><div>${when(t.issued_at)} by ${esc(t.issued_by)}${t.approved_by ? ' · approved by ' + esc(t.approved_by) : ''}${t.paid_amount ? ` · <b>paid ${peso(t.paid_amount)} cash</b>` : ''}</div>
@@ -190,7 +191,7 @@ function vLedger() {
     ${d.tickets.map((t) => `<tr class="${t.status === 'void' ? 'dim' : ''}"><td><button class="link" data-open="${esc(t.serial)}"><b class="num">${esc(t.serial)}</b></button></td><td class="r num">${peso(t.value)}</td>
       <td>${esc(t.reason_label)}<div class="sub">${esc(t.source)}${t.only_for ? ' · only ' + esc(t.only_for) : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></td>
       <td>${esc(t.member_name)}${t.member_no ? ` <span class="sub">#${esc(t.member_no)}</span>` : ''}</td><td class="sub num">${esc(t.issued_day)}<div>${esc(t.issued_by)}${t.approved_by ? ' · ' + esc(t.approved_by) : ''}</div></td>
-      <td class="num">${esc(t.valid_to)}</td><td>${pill(t.status)}</td><td class="sub">${t.used_at ? `${esc(t.used_kind)}${t.used_member_no ? ' · ' + esc(t.used_member_name) + ' #' + esc(t.used_member_no) : ''}` : t.void_reason ? esc(t.void_reason) : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">No tickets.</td></tr>'}</table></div>`;
+      <td class="num">${esc(t.valid_to)}${t.for_tourney ? `<div class="sub">for ${esc(t.for_tourney)}</div>` : ''}</td><td>${pill(t.status)}</td><td class="sub">${t.used_at ? `${esc(t.used_kind)}${t.used_member_no ? ' · ' + esc(t.used_member_name) + ' #' + esc(t.used_member_no) : ''}` : t.void_reason ? esc(t.void_reason) : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">No tickets.</td></tr>'}</table></div>`;
   return h;
 }
 async function loadLedger() {
@@ -233,7 +234,7 @@ async function pickMember(no) {
   render();
 }
 const readForm = () => { const f = S.f; if (!f || S.tab !== 'issue' || S.issued) return; const v = (id) => ($(id) ? $(id).value : undefined);
-  if ($('f-value')) { f.value = v('f-value'); f.qty = v('f-qty'); f.valid_to = v('f-valid'); f.only_for = v('f-only'); f.appr = v('f-appr'); f.note = v('f-note'); } if ($('holder')) f.holder = v('holder'); };
+  if ($('f-value')) { f.value = v('f-value'); f.qty = v('f-qty'); f.valid_to = v('f-valid'); f.only_for = $('f-only') ? v('f-only') : ''; f.appr = v('f-appr'); f.note = v('f-note'); } if ($('holder')) f.holder = v('holder'); };
 
 let qTimer;
 document.addEventListener('input', (e) => {
@@ -248,7 +249,10 @@ document.addEventListener('input', (e) => {
   if (['f-value', 'f-qty'].includes(e.target.id)) { readForm(); render(); }
   else readForm();
 });
-document.addEventListener('change', (e) => { if (e.target.id && e.target.id.startsWith('lf-')) { S.lf[e.target.id.slice(3)] = e.target.value; if (e.target.tagName === 'SELECT') loadLedger(); } else readForm(); });
+document.addEventListener('change', (e) => {
+  // A ticket for one tournament: valid until that day; the value its buy-in price if none typed yet.
+  if (e.target.id === 'f-for') { readForm(); const t = (S.meta.events || []).find((x) => String(x.id) === e.target.value); S.f.for_id = t ? t.id : ''; if (t) { S.f.valid_to = t.day; S.f.only_for = ''; if (!S.f.value && t.price) S.f.value = t.price; } render(); return; }
+  if (e.target.id && e.target.id.startsWith('lf-')) { S.lf[e.target.id.slice(3)] = e.target.value; if (e.target.tagName === 'SELECT') loadLedger(); } else readForm(); });
 document.addEventListener('keydown', (e) => {
   if (e.target.id === 'q' && e.key === 'Enter' && S.q.trim()) { e.preventDefault(); readForm(); pickMember(S.sugg[0] ? S.sugg[0].member_no : S.q.trim()); }
   if (e.target.id === 'look' && e.key === 'Enter') { e.preventDefault(); lookUp(S.look); }
@@ -267,7 +271,7 @@ document.addEventListener('click', async (e) => {
   if (act === 'issued-ok') { S.issued = null; S.f = newForm(); S.member = null; render(); return; }
   if (act === 'issue') {
     readForm(); const f = S.f;
-    const body = { reason: f.reason, value: Number(f.value), qty: Number(f.qty) || 1, valid_to: f.valid_to, only_for: f.only_for.trim(), approved_by: f.appr || undefined, note: f.note.trim(), member_no: S.member ? S.member.member_no : undefined, holder: S.member ? undefined : f.holder.trim() };
+    const body = { reason: f.reason, value: Number(f.value), qty: Number(f.qty) || 1, valid_to: f.valid_to, only_for: f.only_for.trim(), for_tourney_id: f.for_id || undefined, approved_by: f.appr || undefined, note: f.note.trim(), member_no: S.member ? S.member.member_no : undefined, holder: S.member ? undefined : f.holder.trim() };
     const who = S.member ? `${S.member.nickname || S.member.name} #${S.member.member_no}` : body.holder || 'walk-in';
     if (!confirm(`${body.qty} × ${peso(body.value)} ticket${body.qty > 1 ? 's' : ''} · ${S.meta.reasons[f.reason]} · ${who}${f.reason === 'presale' ? `\nTake ${peso(body.value * body.qty)} cash now.` : ''}\nIssue?`)) return;
     S.busy = true; S.msg = null; render();

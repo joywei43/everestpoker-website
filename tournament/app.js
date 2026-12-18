@@ -11,7 +11,7 @@ const S = {
   token: sessionStorage.getItem(KEY) || sessionStorage.getItem('cage-token') || sessionStorage.getItem('ppm-session') || '',
   user: '', role: '', route: { page: 'lobby' }, list: null, data: null, tid: null, skew: 0, loading: false,
   sel: null, selErr: '', method: 'cash', ticket: null, guest: '', search: [], tile: null, multi: false, picked: [], moveTo: null, plan: null,
-  promo: '', pprice: '', preason: '', pappr: '', tserial: '', payCard: null, payAmt: null, payNote: '', payAppr: '', selTable: '', drag: null,
+  promo: '', pprice: '', preason: '', pappr: '', tserial: '', mtk: { k: '', list: [] }, payCard: null, payAmt: null, payNote: '', payAppr: '', selTable: '', drag: null,
   draft: null, payEdit: null, deal: null, voidId: null, payFor: null, lb: null, lbSeries: null, member: null, seriesEdit: null, filter: 'active', q: '',
 };
 const $ = (id) => document.getElementById(id);
@@ -362,8 +362,20 @@ function planBox() {
 }
 
 /* ---------------- cage / registration ---------------- */
+// The selected member's tickets that can pay in this tournament (for this one, or any): picked with one tap.
+function myTickets() {
+  const m = S.sel; if (!m || !m.member_no) return [];
+  const k = S.tid + '|' + m.member_no;
+  if (S.mtk.k !== k) {
+    // Another player: forget the ticket chosen for the one before.
+    S.mtk = { k, list: [] }; S.tserial = ''; if (S.method === 'ticket') S.method = 'cash';
+    api(`/tickets/for?tourney=${S.tid}&member_no=${encodeURIComponent(m.member_no)}`).then((r) => { if (S.mtk.k === k) { S.mtk.list = r.tickets || []; if (S.mtk.list.length) safeRender(); } }).catch(() => {});
+  }
+  return S.mtk.list;
+}
 function cageView() {
   const d = S.data, cfg = d.config, at = clockNow(), reg = regInfo(at), m = S.sel;
+  myTickets(); // first: a new player resets the ticket choice before anything is drawn
   const bty = cfg.bounty ? cfg.bounty.amount : 0;
   const price = (p) => p.contrib + p.fee + (p === cfg.addon ? 0 : bty);
   const pay = d.entries.filter((e) => e.place && !e.paid_at && (e.due > 0 || e.due_note) && e.status !== 'void').sort((a, b) => a.place - b.place);
@@ -390,6 +402,7 @@ function cageView() {
       <div class="cond" style="font-size:30px;font-weight:700">${esc(m.nickname || m.name)}</div><div>${esc(m.name)} ${m.member_no ? `· <b>#${esc(m.member_no)}</b>` : `· guest${m.entry_id ? ' <b>G-' + m.entry_id + '</b>' : ''}`} ${m.nationality ? '· ' + esc(m.nationality) : ''} ${m.card_uid ? '<span class="pill run">card ✓</span>' : m.member_no ? '<span class="pill setup">typed, no card</span>' : ''}</div>
       <div class="sub" style="margin-top:4px">${mine.length ? `In this tournament: ${1 + rebuysUsed} entr${rebuysUsed ? 'ies' : 'y'}${activeE ? ` · playing at <b>${esc(activeE.tbl)} seat ${activeE.seat}</b>` : waitE ? ` · <b style="color:var(--gold)">waiting list #${waitNo(waitE)}</b>` : ' · busted'}${activeE && activeE.addons ? ' · add-on taken' : ''}` : 'Not in this tournament yet.'}</div>
       <div class="row" style="margin-top:10px"><span class="sub">Paid with</span><div class="seg">${['cash', 'chips', 'ticket'].map((k) => `<button data-act="method" data-k="${k}" class="${S.method === k ? 'on' : ''}">${{ cash: 'Cash', chips: 'Chips', ticket: 'Ticket 門票' }[k]}</button>`).join('')}</div><button class="link" data-act="sel-clear" style="margin-left:auto">Clear</button></div>
+      ${myTickets().length ? `<div class="note ok" style="margin-top:8px">🎟 <b>${esc(m.nickname || m.name)} has ${myTickets().length} ticket${myTickets().length > 1 ? 's' : ''} for this tournament</b> — tap one to use it:<div class="row" style="margin-top:6px">${myTickets().map((t) => `<button data-act="usetk" data-k="${esc(t.serial)}" class="${S.method === 'ticket' && S.tserial.toUpperCase() === t.serial ? 'gold' : ''}">${esc(t.serial)} · ${C.peso(t.value)}<br><small>${t.for_tourney ? 'for this tournament' : t.only_for ? 'only ' + esc(t.only_for) : 'any tournament'} · until ${esc(t.valid_to)} · ${esc(t.reason_label)}</small></button>`).join('')}</div></div>` : ''}
       ${S.method === 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Serial on the ticket</span><input id="tserial" placeholder="T26-00042-K7M" value="${esc(S.tserial)}" autocomplete="off" style="width:200px;text-transform:uppercase;letter-spacing:.05em;font-weight:600"><span class="sub">Anyone holding the ticket may use it. It pays the whole price (no change given). Checked when you press the button.</span></div>` : ''}
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ...(cfg.rebuy.enabled && cfg.rebuy.promoPct ? [['dress', `${esc(cfg.rebuy.promoLabel || 'Discount')} −${cfg.rebuy.promoPct}%`]] : []), ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo === 'dress' ? `<div class="note ok" style="margin-top:6px">${esc(cfg.rebuy.label)} only · ${esc(cfg.rebuy.promoLabel || 'Discount')}: pays ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100) + cfg.rebuy.fee + bty)} instead of ${C.peso(price(cfg.rebuy))} · only ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100))} goes into the prize pool · full chips.</div>` : ''}
@@ -1232,6 +1245,7 @@ const H = {
   'guest-pick'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return; S.sel = { member_no: '', name: e.name, nickname: e.nick || e.name, guest: true, entry_id: e.id }; S.guest = ''; S.selErr = ''; render(); },
   guest() { const n = S.guest.trim(); if (!n) { toast('Type the guest name.', true); return; } const e = S.data.entries.find((x) => !x.member_no && x.name.toLowerCase() === n.toLowerCase() && x.status !== 'void'); S.sel = { member_no: '', name: n, nickname: n, guest: true, entry_id: e ? e.id : null }; S.selErr = ''; render(); },
   method(b) { S.method = b.dataset.k; render(); },
+  usetk(b) { S.method = 'ticket'; S.tserial = b.dataset.k; S.promo = ''; render(); },
   promo(b) { S.promo = b.dataset.k; render(); },
   async register(b) {
     const m = S.sel; if (!m) return;
@@ -1242,7 +1256,7 @@ const H = {
     if (S.method === 'ticket' && !S.tserial.trim()) { toast('Type the serial number written on the ticket.', true); const i = $('tserial'); if (i) i.focus(); return; }
     const r = await act('register', { action: b.dataset.k, ticket_serial: S.method === 'ticket' ? S.tserial.trim() : undefined, record_only: outOnly || undefined, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo && promo !== 'dress' ? S.preason : undefined, approved_by: promo && promo !== 'dress' ? S.pappr : undefined });
-    if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; S.tserial = ''; }
+    if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; S.tserial = ''; S.mtk = { k: '', list: [] }; if (S.method === 'ticket') S.method = 'cash'; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
   },
   print() { printSlips(slipsFor(S.ticket, 'both')); },

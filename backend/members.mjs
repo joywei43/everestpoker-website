@@ -953,9 +953,9 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (type === 'tournament_ticket') {
       if (!approved) return bad(reply, 'A tournament ticket needs a manager to issue or approve it.', 403);
       if (pay) return bad(reply, 'A tournament ticket is not paid in cash or chips.');
-      let f; try { f = ticketFields({ ...b, value: amount }, now); } catch (e) { return bad(reply, e.message); }
+      let f; try { f = await ticketFields(env, { ...b, value: amount }, now); } catch (e) { return bad(reply, e.message); }
       const reason = TICKET_REASONS_FREE.includes(b.ticket_reason) ? b.ticket_reason : 'other';
-      const tickets = await issueFreeTickets(env, now, { member: m, groupId, qty: f.qty, value: f.value, validTo: f.validTo, onlyFor: f.onlyFor, reason, detail: fullDetail, givenAt, user: who(b) || 'staff', approver });
+      const tickets = await issueFreeTickets(env, now, { member: m, groupId, qty: f.qty, value: f.value, validTo: f.validTo, onlyFor: f.onlyFor, forTourneyId: f.forTourneyId, forName: f.forName, reason, detail: fullDetail, givenAt, user: who(b) || 'staff', approver });
       return reply({ ok: true, approved: true, approved_by: approver, cage: null, tickets });
     }
     const row = await env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')

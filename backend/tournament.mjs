@@ -263,7 +263,7 @@ async function register(env, id, now, user, b) {
     let tk = null;
     if (method === 'ticket') {
       tk = await ticketBySerial(env, tSerial);
-      const why = useProblem(tk && { ...tk, used_where: tk.used_tourney ? `${tk.used_tourney}, ${tk.used_kind}` : tk.used_kind }, { price: amount, tname: s.t.name, day: cageDay(now) });
+      const why = useProblem(tk && { ...tk, used_where: tk.used_tourney ? `${tk.used_tourney}, ${tk.used_kind}` : tk.used_kind }, { price: amount, tname: s.t.name, day: cageDay(now), tid: id });
       if (why) throw err(why, 409);
     }
     const presale = !!tk && tk.reason === 'presale';

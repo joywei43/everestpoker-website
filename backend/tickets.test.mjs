@@ -202,4 +202,28 @@ assert.equal((await call('/rewards/' + t.reward_id + '/void', 'POST', { reason: 
 assert.equal(row(rw1).status, 'void'); assert.equal(row(rw2).status, 'issued');
 assert.equal((await call(`/tickets/${rw2}/void`, 'POST', { reason: 'not needed' }, mgr)).status, 200, 'a manager cancels without picking a supervisor');
 
+// A ticket for one tournament (chosen in Rewards): valid until that day, listed for the member at that tournament's buy-in,
+// refused at any other tournament.
+r = await call('/tournament/create', 'POST', { name: 'Christmas Gift Tournament', day: C.manilaDay(Date.now()), config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 20000 } } }, maria);
+const xmas = r.body.id;
+r = await call('/tickets/events', 'GET', null, maria);
+assert.deepEqual(r.body.events.find((x) => x.id === xmas), { id: xmas, name: 'Christmas Gift Tournament', day: C.manilaDay(Date.now()), status: 'setup', price: 1200 });
+r = await call('/rewards/issue', 'POST', { member_no: 'EV-000007', type: 'tournament_ticket', amount: 1200, detail: 'Freeroll 1st place', ticket_reason: 'other', for_tourney_id: xmas }, mgr);
+assert.equal(r.status, 200, JSON.stringify(r.body));
+const xt = r.body.tickets[0];
+const xday = C.manilaDay(Date.now());
+assert.equal(xt.valid_to, xday, 'valid until the tournament day'); assert.equal(xt.for_tourney, `Christmas Gift Tournament (${xday})`);
+assert.match(sql.prepare('SELECT detail FROM rewards WHERE id=?').get(row(xt.serial).reward_id).detail, new RegExp(`for Christmas Gift Tournament \\(${xday}\\)`));
+r = await call(`/tickets/for?tourney=${xmas}&member_no=EV-000007`, 'GET', null, maria);
+assert.deepEqual(r.body.tickets.map((x) => x.serial), [xt.serial], 'offered at the buy-in of that tournament');
+assert.equal(r.body.tickets[0].for_tourney, `Christmas Gift Tournament (${xday})`);
+assert.deepEqual((await call(`/tickets/for?tourney=${tid}&member_no=EV-000007`, 'GET', null, maria)).body.tickets, [], 'not offered elsewhere');
+r = await call(`/tournament/${tid}/register`, 'POST', { action: 'addon', member_no: '3', method: 'ticket', ticket_serial: xt.serial }, maria);
+assert.equal(r.status, 409); assert.match(r.body.error, new RegExp(`only for Christmas Gift Tournament \\(${xday}\\)`));
+r = await call(`/tournament/${xmas}/register`, 'POST', { action: 'buyin', member_no: '7', method: 'ticket', ticket_serial: xt.serial }, maria);
+assert.equal(r.status, 200, JSON.stringify(r.body));
+assert.deepEqual((await call(`/tickets/for?tourney=${xmas}&member_no=EV-000007`, 'GET', null, maria)).body.tickets, [], 'used: no longer offered');
+sql.prepare("UPDATE tourneys SET status='finished' WHERE id=?").run(pt);
+assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', type: 'tournament_ticket', amount: 1200, detail: 'x', for_tourney_id: pt }, mgr)).status, 400, 'not for a finished tournament');
+
 console.log('PASS tickets: serials, issue (free / presale), use at buy-in (bearer, value, only-for, expiry, double use), money, cancel, edit, expiry, prize tickets');
