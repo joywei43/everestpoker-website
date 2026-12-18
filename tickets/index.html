@@ -1,0 +1,318 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<link rel="icon" type="image/png" href="../admin/favicon.png">
+<title>Everest Tickets</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap">
+<script src="/config.js"></script>
+<style>
+:root{--bg:#0b1626;--panel:#11223a;--panel2:#16304f;--line:#24405f;--ink:#e8eef6;--sub:#93a6bd;--gold:#e7c27a;--blue:#2f7fd6;--green:#1f8a52;--red:#c2372f;--amber:#d8a12a}
+*{box-sizing:border-box}[hidden]{display:none!important}
+html{color-scheme:dark}
+body{margin:0;background:var(--bg);color:var(--ink);font:14.5px/1.45 'IBM Plex Sans',system-ui,sans-serif}
+button,input,select{font:inherit;color:inherit}
+a{color:#9cc6f5}
+.cond{font-family:'Barlow Condensed',sans-serif;letter-spacing:.02em}
+nav.tabs{display:flex;gap:4px;flex-wrap:wrap;align-items:center;padding:8px 14px;border-bottom:1px solid var(--line);background:#0d1b2e}
+nav.tabs button{padding:8px 16px;border-radius:9px;color:var(--sub);background:none;border:0;font-weight:600;cursor:pointer}
+nav.tabs button.on{background:var(--panel2);color:var(--ink)}
+nav.tabs .who{margin-left:auto;color:var(--sub);font-size:12.5px}
+main{padding:16px;max-width:1400px;margin:0 auto}
+h2{font-size:13px;margin:20px 0 8px;color:var(--sub);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:14px 16px}
+.sub{color:var(--sub);font-size:13px}
+.num{font-variant-numeric:tabular-nums;white-space:nowrap}.r{text-align:right}
+table{width:100%;border-collapse:collapse}
+th,td{padding:7px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:middle}
+th{color:var(--sub);font-weight:500;font-size:12.5px}
+tr.dim td{opacity:.45;text-decoration:line-through}
+input,select{background:#0b1a2c;border:1px solid var(--line);border-radius:9px;padding:8px 10px}
+label{display:block;font-size:12.5px;color:var(--sub);margin:0 0 4px}
+button{border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:8px 14px;cursor:pointer;font-weight:500}
+button:hover{border-color:#3c6390}button:disabled{opacity:.45;cursor:not-allowed}
+button.go{background:var(--green);border-color:var(--green);color:#fff;font-weight:700}
+button.bad{background:var(--red);border-color:var(--red);color:#fff;font-weight:600}
+button.link{background:none;border:0;color:#9cc6f5;padding:2px 4px}
+button.sm{padding:4px 10px;font-size:13px}
+.row{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.pill{display:inline-block;border-radius:999px;padding:1px 9px;font-size:12px;font-weight:600;background:var(--panel2);color:var(--sub);white-space:nowrap}
+.pill.ok{background:rgba(31,138,82,.22);color:#7fe0a8}.pill.warn{background:rgba(216,161,42,.2);color:#f2c46b}.pill.bad{background:rgba(194,55,47,.22);color:#ff9d95}.pill.item{background:rgba(47,127,214,.22);color:#9cc6f5}
+.tap{display:flex;gap:14px;align-items:center;flex-wrap:wrap;border:2px dashed var(--line);border-radius:14px;padding:16px}
+.tap .icon{font-size:34px}
+.sugg{position:absolute;z-index:5;left:0;right:0;top:100%;background:#0f2036;border:1px solid var(--line);border-radius:10px;margin-top:4px;max-height:280px;overflow:auto}
+.sugg button{display:block;width:100%;text-align:left;border:0;border-radius:0;background:none;padding:9px 12px}.sugg button:hover{background:var(--panel2)}
+.mcard{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+.photo{width:74px;height:74px;border-radius:50%;background:#3a3220;color:var(--gold);display:grid;place-items:center;font-weight:700;font-size:24px;border:3px solid var(--gold);overflow:hidden;flex:none}
+.photo img{width:100%;height:100%;object-fit:cover}
+.big{font-family:'Barlow Condensed';font-size:52px;font-weight:700;line-height:1;color:var(--gold)}
+.opts{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));margin-top:10px}
+.opt{text-align:left;border:2px solid var(--line);border-radius:14px;padding:14px;background:var(--panel2);display:flex;flex-direction:column;gap:4px}
+.opt.can{border-color:var(--green);cursor:pointer}.opt.can:hover{background:#1a3a5f}
+.opt.sel{border-color:var(--gold);box-shadow:0 0 0 3px rgba(231,194,122,.25)}
+.opt.no{opacity:.5}
+.opt .p{font-family:'Barlow Condensed';font-size:28px;font-weight:700}
+.opt .n{font-weight:700;font-size:16px}
+.confirm{margin-top:14px;border:2px solid var(--gold);border-radius:14px;padding:14px;background:rgba(231,194,122,.08)}
+.note{padding:10px 14px;border-radius:10px;margin-top:10px}.note.ok{background:rgba(31,138,82,.18);color:#9fe8bd}.note.bad{background:rgba(194,55,47,.18);color:#ffb3ad}.note.info{background:rgba(47,127,214,.15);color:#b9d8fa}
+.stats{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(170px,1fr))}
+.stat{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px 14px}
+.stat b{display:block;font-family:'Barlow Condensed';font-size:30px;font-weight:600;line-height:1.1}
+.stat span{font-size:11.5px;color:var(--sub);text-transform:uppercase;letter-spacing:.08em;font-weight:600}
+.login{max-width:360px;margin:12vh auto}
+.login input{width:100%;margin-bottom:10px}
+.serial{font-family:'Barlow Condensed';font-size:46px;font-weight:700;letter-spacing:.06em;color:var(--gold);line-height:1.05}
+.tk{border:2px solid var(--gold);border-radius:14px;padding:14px 18px;background:rgba(231,194,122,.07);margin-top:12px}
+.seg{display:inline-flex;flex-wrap:wrap;gap:4px}.seg button{padding:7px 12px}.seg button.on{background:var(--gold);border-color:var(--gold);color:#1b1407;font-weight:700}
+.grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+.grid input,.grid select{width:100%}
+.kv{display:grid;grid-template-columns:160px 1fr;gap:4px 14px}.kv div:nth-child(odd){color:var(--sub)}
+@media print{body{background:#fff;color:#000}nav,.noprint,main>*:not(.printme){display:none!important}.printme{display:block!important}.tk{border:1px solid #000;background:none}.serial{color:#000}.sub{color:#333}}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+(() => {
+'use strict';
+// Cage → Tickets: tournament tickets with a serial number. Issue (presale / compensation / marketing / leaderboard),
+// look a serial up (status, where it was used, history), and the ledger of every ticket with what is still owed.
+// Prize tickets are issued by the tournament when the prize is paid; promotion tickets by Redeem. Used at the tournament buy-in.
+const API = (window.EVEREST_API_URL || 'https://everest-waiting-api.drumsjw47.workers.dev').replace(/\/$/, '');
+const KEY = 'tickets-token';
+const S = { token: sessionStorage.getItem(KEY) || sessionStorage.getItem('cage-token') || sessionStorage.getItem('redeem-token') || sessionStorage.getItem('ppm-session') || '', user: '', role: '',
+  tab: 'issue', meta: null, f: null, member: null, q: '', sugg: [], busy: false, msg: null, issued: null,
+  look: '', found: null, act: null, led: null, lf: { status: 'open', reason: '', from: '', to: '', q: '' } };
+const $ = (id) => document.getElementById(id);
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const peso = (n) => '₱' + Math.round(Number(n) || 0).toLocaleString('en-US');
+const fmt = (t, o) => t ? new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Manila', ...o }).format(new Date(t * 1000)) : '';
+const when = (t) => fmt(t, { day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false });
+const isManager = () => S.role === 'admin' || S.role === 'master';
+const readOnly = () => S.role === 'senior' || S.role === 'dealer';
+const addDays = (d, n) => new Date(Date.parse(d + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+const ZH = { presale: '預售（付現）', compensation: '補償', marketing: '行銷贈送', leaderboard: '排行榜', other: '其他', prize: '比賽獎品', promo: '積分兌換' };
+const STATUS = { issued: ['ok', 'Not used 未使用'], used: ['', 'Used 已使用'], expired: ['warn', 'Expired 已過期'], void: ['bad', 'Cancelled 已作廢'] };
+const pill = (st) => `<span class="pill ${STATUS[st] ? STATUS[st][0] : ''}">${esc(STATUS[st] ? STATUS[st][1] : st)}</span>`;
+const free = (r) => r !== 'presale';
+
+async function api(path, method = 'GET', body) {
+  const res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: 'Bearer ' + S.token } : {}) }, ...(body ? { body: JSON.stringify(body) } : {}) });
+  const d = await res.json().catch(() => ({}));
+  if (res.status === 401) { S.token = ''; sessionStorage.removeItem(KEY); render(); throw new Error('Please sign in again.'); }
+  if (!res.ok) throw new Error(d.error || 'Error ' + res.status);
+  return d;
+}
+const newForm = () => ({ reason: 'presale', value: '', qty: 1, for_id: '', only_for: '', valid_to: addDays(S.meta.today, S.meta.default_days), appr: '', note: '', holder: '' });
+
+/* ---------------- issue ---------------- */
+function vIssue() {
+  const f = S.f, m = S.member, isFree = free(f.reason);
+  const total = (Number(f.value) || 0) * (Number(f.qty) || 1);
+  let h = '';
+  if (S.issued) {
+    const x = S.issued;
+    h += `<div class="tk printme"><div class="sub">${esc(x.what)} · ${esc(x.who)}</div>
+      ${x.tickets.map((t) => `<div style="margin-top:10px"><div class="sub">SERIAL NUMBER · write it on the ticket 寫在門票上</div><div class="serial">${esc(t.serial)}</div>
+        <div class="sub">Value <b style="color:var(--ink)">${peso(t.value)}</b> · Valid until <b style="color:var(--ink)">${esc(t.valid_to)}</b> · Issued ${esc(S.meta.today)}${t.for_tourney ? ` · For <b style="color:var(--ink)">${esc(t.for_tourney)}</b>` : t.only_for ? ` · Only for <b style="color:var(--ink)">${esc(t.only_for)}</b>` : ''}</div></div>`).join('')}
+      <div class="note ${x.presale ? 'info' : 'ok'} noprint">${x.presale ? `Take <b>${peso(x.total)}</b> cash. It goes into the <b>cash float</b> as money owed (not income) until the ticket is used. No refunds. 現金放現金流，用掉前不算收入，不退款。` : `Cost ${peso(x.total)} recorded in ${esc(x.who)}'s Rewards. 成本記在會員 Rewards。`}</div>
+      <div class="row noprint" style="margin-top:10px"><button onclick="window.print()">🖨 Print</button><button data-act="issued-ok" class="go">OK · next</button></div></div>`;
+    return h;
+  }
+  h += `<div class="card"><label>Why is the ticket given? 出票原因</label><div class="seg">${S.meta.hand_reasons.filter((r) => r === 'presale' || S.f.reason === r).map((r) => `<button data-reason="${r}" class="${f.reason === r ? 'on' : ''}">${esc(S.meta.reasons[r])} ${esc(ZH[r] || '')}</button>`).join('')}</div>
+    <div class="sub" style="margin-top:6px">${f.reason === 'presale' ? 'The guest pays now for a tournament later. Cash → cash float, owed until used. No refunds. Anyone holding the ticket may use it.' : 'Free ticket: the cost (its value) goes into the member\'s Rewards now. If it expires unused, the cost is taken back. A supervisor must approve.'}
+      <b>Free tickets</b> (compensation, marketing, leaderboard) are issued in Admin → Rewards → Tournament Tickets. Prize tickets come from the tournament (when the prize is paid); promotion tickets from Redeem.</div>
+    <div class="tap" style="margin-top:12px"><div class="icon">💳</div><div style="flex:1;min-width:260px"><b>${isFree ? 'Member (required)' : 'Member (optional)'}</b> — tap the card, or type a number / name.
+      <div style="position:relative;margin-top:8px;max-width:420px"><input id="q" placeholder="Member number or name" value="${esc(S.q)}" style="width:100%" autocomplete="off">
+      ${S.sugg.length ? `<div class="sugg">${S.sugg.map((x) => `<button data-pick="${esc(x.member_no)}"><b>${esc(x.nick_label || x.nickname || x.name)}</b> <span class="sub">${esc(x.member_no)} · ${esc(x.name)}${x.nationality ? ' · ' + esc(x.nationality) : ''}</span></button>`).join('')}</div>` : ''}</div>
+      ${!isFree && !m ? `<div style="margin-top:8px;max-width:420px"><input id="holder" placeholder="or the guest's name (not a member)" value="${esc(f.holder)}" style="width:100%"></div>` : ''}</div>
+      ${m ? `<div class="mcard"><div class="photo">${esc((m.nickname || m.name || '?').slice(0, 2).toUpperCase())}</div><div><div class="cond" style="font-size:26px;font-weight:700">${esc(m.nickname || m.name)}</div><div class="sub">${esc(m.name)} · #${esc(m.member_no)}</div><button class="link" data-act="m-clear">✕ change</button></div></div>` : ''}</div>
+    <div class="grid" style="margin-top:14px">
+      <div><label>Value per ticket ₱ 面額</label><input id="f-value" type="number" min="1" value="${esc(f.value)}" placeholder="1200"><div class="row" style="margin-top:4px">${[600, 1000, 1200, 1500].map((v) => `<button class="sm" data-val="${v}">${peso(v)}</button>`).join('')}</div></div>
+      <div><label>How many 張數</label><input id="f-qty" type="number" min="1" max="20" value="${esc(f.qty)}"></div>
+      <div><label>Valid until 有效期限</label><input id="f-valid" type="date" value="${esc(f.valid_to)}" min="${esc(S.meta.today)}"></div>
+      <div><label>For tournament 指定賽事</label><select id="f-for"><option value="">Any tournament</option>${(S.meta.events || []).map((t) => `<option value="${t.id}" ${String(f.for_id) === String(t.id) ? 'selected' : ''}>${esc(t.day)} · ${esc(t.name)}${t.price ? ' · ' + peso(t.price) : ''}</option>`).join('')}</select></div>
+      ${f.for_id ? '' : `<div><label>Only for (optional) 限定賽事</label><input id="f-only" value="${esc(f.only_for)}" placeholder="e.g. SuperSunday — empty = any"><div class="sub">Matched against the tournament name.</div></div>`}
+      <div><label>Approved by ${isFree ? '(required)' : '(optional)'} 核准</label><select id="f-appr"><option value="">— choose —</option>${S.meta.supervisors.map((s) => `<option ${f.appr === s ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select></div>
+      <div><label>Note 備註</label><input id="f-note" value="${esc(f.note)}" maxlength="200" placeholder="${f.reason === 'compensation' ? 'what happened' : f.reason === 'marketing' ? 'event / campaign' : ''}"></div>
+    </div>
+    <div class="confirm"><div class="cond" style="font-size:22px;font-weight:700">${Number(f.qty) > 1 ? f.qty + ' tickets' : '1 ticket'} × ${f.value ? peso(f.value) : '₱…'} ${!total ? '' : f.reason === 'presale' ? `· take ${peso(total)} cash` : `· cost ${peso(total)} in Rewards`}</div>
+      ${S.msg ? `<div class="note ${S.msg.kind}">${esc(S.msg.text)}</div>` : ''}
+      <div class="row" style="margin-top:10px"><button class="go" data-act="issue" ${S.busy || readOnly() ? 'disabled' : ''}>✓ Issue ${Number(f.qty) > 1 ? 'tickets' : 'ticket'} 出票</button><button data-act="reset">Clear</button></div></div></div>`;
+  return h;
+}
+
+/* ---------------- look up ---------------- */
+function vLook() {
+  const x = S.found;
+  let h = `<div class="card"><div class="row"><div style="flex:1;min-width:240px"><label>Serial number on the ticket 門票序號</label><input id="look" placeholder="T26-00042-K7M" value="${esc(S.look)}" style="width:100%;font-size:20px;letter-spacing:.06em;text-transform:uppercase" autocomplete="off"></div><button class="go" data-act="look">Check 查詢</button></div>
+    ${S.msg && S.tab === 'look' ? `<div class="note ${S.msg.kind}">${esc(S.msg.text)}</div>` : ''}</div>`;
+  if (!x) return h;
+  const t = x.ticket, a = S.act;
+  h += `<div class="tk"><div class="row" style="justify-content:space-between"><div class="serial">${esc(t.serial)}</div><div style="font-size:18px">${pill(t.status)}</div></div>
+    <div class="kv" style="margin-top:10px">
+      <div>Value</div><div><b>${peso(t.value)}</b> · pays a Buy-in, Re-Entry or Add-on up to this price (the rest is not given back)</div>
+      <div>Valid until</div><div><b>${esc(t.valid_to)}</b>${t.status === 'issued' && t.valid_to < x.today ? ' <span class="pill warn">past date</span>' : ''}</div>
+      <div>For</div><div>${t.for_tourney ? '<b>' + esc(t.for_tourney) + '</b> only' : t.only_for ? esc(t.only_for) + ' tournaments' : 'Any tournament'}</div>
+      <div>Why</div><div><b>${esc(t.reason_label)}</b> ${esc(ZH[t.reason] || '')}${t.source ? ' · ' + esc(t.source) : ''}${t.note ? ' · ' + esc(t.note) : ''}</div>
+      <div>Given to</div><div>${t.member_no ? `<b>${esc(t.member_name)}</b> #${esc(t.member_no)}` : esc(t.member_name || '—')} <span class="sub">(anyone holding the ticket may use it)</span></div>
+      <div>Issued</div><div>${when(t.issued_at)} by ${esc(t.issued_by)}${t.approved_by ? ' · approved by ' + esc(t.approved_by) : ''}${t.paid_amount ? ` · <b>paid ${peso(t.paid_amount)} cash</b>` : ''}</div>
+      ${t.used_at ? `<div>Used</div><div><b>${esc(t.used_kind)}</b> · ${when(t.used_at)} by ${esc(t.used_by)}${t.used_member_no ? ` · player ${esc(t.used_member_name)} #${esc(t.used_member_no)}` : ''}</div>` : ''}
+      ${t.voided_at ? `<div>Cancelled</div><div>${when(t.voided_at)} · ${esc(t.void_reason)} · ${esc(t.voided_by)}</div>` : ''}
+      ${t.expired_at ? `<div>Expired</div><div>${esc(t.valid_to)} · never used · ${t.reason === 'presale' || t.reason === 'prize' ? 'the house keeps the money' : 'the cost was taken back from Rewards'}</div>` : ''}
+    </div>
+    ${t.status === 'issued' && !readOnly() ? `<div class="row noprint" style="margin-top:12px">${['promo', 'prize'].includes(t.reason) ? `<span class="sub">${t.reason === 'promo' ? 'To cancel: Redeem → Ledger (gives the points back).' : 'To cancel: cancel the prize payment in the tournament.'}</span>` : '<button class="bad sm" data-act="void-open">Cancel ticket 作廢</button>'}${isManager() ? '<button class="sm" data-act="edit-open">Change date / only for</button>' : ''}</div>` : ''}
+    ${a && a.kind === 'void' ? `<div class="confirm"><b>Cancel ${esc(t.serial)}?</b> <span class="sub">${t.paid_amount ? 'The presale cash record is cancelled too: give the cash back or fix the record (mistakes only, no refunds).' : 'The cost in Rewards is taken back.'}</span>
+      <div class="row" style="margin-top:8px"><input id="v-reason" placeholder="Why? 原因" style="flex:1;min-width:200px">${S.role === 'master' ? '' : `<select id="v-appr"><option value="">Approved by…</option>${S.meta.supervisors.map((s) => `<option>${esc(s)}</option>`).join('')}</select>`}<button class="bad" data-act="void-go">Cancel ticket</button><button data-act="act-close">Back</button></div></div>` : ''}
+    ${a && a.kind === 'edit' ? `<div class="confirm"><div class="row"><div><label>Valid until</label><input id="e-valid" type="date" value="${esc(t.valid_to)}"></div><div style="flex:1"><label>Only for (empty = any)</label><input id="e-only" value="${esc(t.only_for)}" style="width:100%"></div><button class="go" data-act="edit-go">Save</button><button data-act="act-close">Back</button></div></div>` : ''}
+    ${x.log.length ? `<h2>History</h2><table>${x.log.map((l) => `<tr><td class="num sub">${when(l.at)}</td><td class="sub">${esc(l.actor)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</table>` : ''}
+  </div>`;
+  return h;
+}
+
+/* ---------------- ledger ---------------- */
+function vLedger() {
+  const d = S.led, lf = S.lf;
+  let h = `<div class="row" style="align-items:flex-end"><div><label>Status</label><select id="lf-status">${[['open', 'Not used (owed)'], ['', 'All'], ['used', 'Used'], ['expired', 'Expired'], ['void', 'Cancelled']].map(([k, l]) => `<option value="${k}" ${lf.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select></div>
+    <div><label>Why</label><select id="lf-reason"><option value="">All</option>${Object.entries(S.meta.reasons).map(([k, l]) => `<option value="${k}" ${lf.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select></div>
+    <div><label>Issued from</label><input type="date" id="lf-from" value="${esc(lf.from)}"></div><div><label>to</label><input type="date" id="lf-to" value="${esc(lf.to)}"></div>
+    <div style="flex:1;min-width:180px"><label>Search (serial, member, note)</label><input id="lf-q" value="${esc(lf.q)}" style="width:100%"></div>
+    <button data-act="led-go">Show</button><button data-act="led-csv" ${d ? '' : 'disabled'}>⬇ CSV</button></div>`;
+  if (!d) return h + '<div class="sub" style="margin-top:12px">Loading…</div>';
+  const o = d.outstanding;
+  h += `<div class="stats" style="margin-top:14px"><div class="stat"><span>Tickets not used (owed)</span><b>${o.count}</b></div><div class="stat"><span>Value owed</span><b>${peso(o.value)}</b></div>
+    <div class="stat"><span>Presale cash held 預售現金</span><b>${peso(o.presale_cash)}</b></div><div class="stat"><span>Expire within 7 days</span><b style="${o.expiring_7d ? 'color:var(--amber)' : ''}">${o.expiring_7d}</b></div></div>
+    ${o.by_reason.length ? `<div class="sub" style="margin-top:8px">Not used by reason: ${o.by_reason.map((r) => `${esc(r.label)} ${r.count} · ${peso(r.value)}`).join(' &nbsp;·&nbsp; ')}</div>` : ''}
+    <h2>${d.tickets.length} ticket${d.tickets.length === 1 ? '' : 's'}${d.tickets.length >= 1000 ? ' (first 1,000)' : ''}</h2>
+    <div class="card" style="padding:0;overflow:auto"><table><tr><th>Serial</th><th class="r">Value</th><th>Why</th><th>Given to</th><th>Issued</th><th>Valid until</th><th>Status</th><th>Used at</th></tr>
+    ${d.tickets.map((t) => `<tr class="${t.status === 'void' ? 'dim' : ''}"><td><button class="link" data-open="${esc(t.serial)}"><b class="num">${esc(t.serial)}</b></button></td><td class="r num">${peso(t.value)}</td>
+      <td>${esc(t.reason_label)}<div class="sub">${esc(t.source)}${t.only_for ? ' · only ' + esc(t.only_for) : ''}${t.note ? ' · ' + esc(t.note) : ''}</div></td>
+      <td>${esc(t.member_name)}${t.member_no ? ` <span class="sub">#${esc(t.member_no)}</span>` : ''}</td><td class="sub num">${esc(t.issued_day)}<div>${esc(t.issued_by)}${t.approved_by ? ' · ' + esc(t.approved_by) : ''}</div></td>
+      <td class="num">${esc(t.valid_to)}${t.for_tourney ? `<div class="sub">for ${esc(t.for_tourney)}</div>` : ''}</td><td>${pill(t.status)}</td><td class="sub">${t.used_at ? `${esc(t.used_kind)}${t.used_member_no ? ' · ' + esc(t.used_member_name) + ' #' + esc(t.used_member_no) : ''}` : t.void_reason ? esc(t.void_reason) : ''}</td></tr>`).join('') || '<tr><td colspan="8" class="sub">No tickets.</td></tr>'}</table></div>`;
+  return h;
+}
+async function loadLedger() {
+  S.led = null; render();
+  const q = new URLSearchParams(); for (const [k, v] of Object.entries(S.lf)) if (v) q.set(k, v);
+  try { S.led = await api('/tickets?' + q); S.meta = { ...S.meta, ...S.led, tickets: undefined }; } catch (e) { S.led = { tickets: [], outstanding: { count: 0, value: 0, presale_cash: 0, expiring_7d: 0, by_reason: [] } }; alert(e.message); }
+  render();
+}
+function csv() {
+  const rows = [['Serial', 'Value', 'Reason', 'Source', 'Only for', 'Given to', 'Member no', 'Issued', 'Issued by', 'Approved by', 'Paid cash', 'Valid until', 'Status', 'Used', 'Used by player', 'Note / cancelled']];
+  for (const t of S.led.tickets) rows.push([t.serial, t.value, t.reason_label, t.source, t.only_for, t.member_name, t.member_no, t.issued_day, t.issued_by, t.approved_by, t.paid_amount || '', t.valid_to, t.status, t.used_at ? t.used_kind + ' ' + when(t.used_at) : '', t.used_member_no ? t.used_member_name + ' #' + t.used_member_no : '', t.void_reason || t.note]);
+  const text = '\ufeff' + rows.map((r) => r.map((v) => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\r\n');
+  const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' })); a.download = `tickets-${S.meta.today}.csv`; a.click();
+}
+
+/* ---------------- shell ---------------- */
+function render() {
+  const root = $('root');
+  if (!S.token) {
+    root.innerHTML = `<form class="card login" id="lform"><div class="cond" style="font-size:24px;color:var(--gold);font-weight:700;letter-spacing:.1em">EVEREST · TICKETS</div><p class="sub">Staff sign in</p>
+      <input id="un" placeholder="Username" autocomplete="username"><input id="pw" type="password" placeholder="Password" autocomplete="current-password"><button class="go" style="width:100%">Sign in</button><div id="lmsg"></div></form>`;
+    $('lform').onsubmit = async (e) => { e.preventDefault(); try { const r = await fetch(API + '/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: $('un').value.trim(), password: $('pw').value }) }); const d = await r.json(); if (!r.ok) throw new Error(d.error || 'Sign in failed'); S.token = d.token; sessionStorage.setItem(KEY, d.token); start(); } catch (err) { $('lmsg').innerHTML = `<div class="note bad">${esc(err.message)}</div>`; } };
+    return;
+  }
+  if (!S.meta) { root.innerHTML = '<main class="sub">Loading…</main>'; return; }
+  const focus = document.activeElement && document.activeElement.id, pos = focus && $(focus) && 'selectionStart' in $(focus) ? $(focus).selectionStart : null;
+  const tab = (k, l) => `<button class="${S.tab === k ? 'on' : ''}" data-tab="${k}">${l}</button>`;
+  root.innerHTML = `<nav class="tabs">${tab('issue', '🎟 Issue 出票')}${tab('look', '🔎 Look up 查票')}${tab('ledger', '📒 Ledger 門票總帳')}<span class="who">${esc(S.user)}${readOnly() ? ' · read only' : ''}</span></nav>
+    <main>${S.tab === 'issue' ? vIssue() : S.tab === 'look' ? vLook() : vLedger()}</main>`;
+  if (focus && $(focus)) { $(focus).focus(); try { if (pos != null) $(focus).setSelectionRange(pos, pos); } catch {} }
+}
+async function lookUp(serial) {
+  S.tab = 'look'; S.look = serial; S.act = null; S.msg = null; S.found = null; render();
+  try { S.found = await api('/tickets/' + encodeURIComponent(serial.trim())); S.look = S.found.ticket.serial; } catch (e) { S.msg = { kind: 'bad', text: e.message }; }
+  render();
+}
+async function pickMember(no) {
+  S.q = ''; S.sugg = []; S.msg = null;
+  try { const r = await api('/members?limit=1&q=' + encodeURIComponent(no)); S.member = r.members.find((x) => x.member_no === no) || r.members[0] || null; if (!S.member) throw new Error('Member not found.'); } catch (e) { S.msg = { kind: 'bad', text: e.message }; }
+  render();
+}
+const readForm = () => { const f = S.f; if (!f || S.tab !== 'issue' || S.issued) return; const v = (id) => ($(id) ? $(id).value : undefined);
+  if ($('f-value')) { f.value = v('f-value'); f.qty = v('f-qty'); f.valid_to = v('f-valid'); f.only_for = $('f-only') ? v('f-only') : ''; f.appr = v('f-appr'); f.note = v('f-note'); } if ($('holder')) f.holder = v('holder'); };
+
+let qTimer;
+document.addEventListener('input', (e) => {
+  if (e.target.id === 'q') {
+    S.q = e.target.value; clearTimeout(qTimer);
+    if (!S.q.trim()) { S.sugg = []; readForm(); render(); return; }
+    qTimer = setTimeout(async () => { try { S.sugg = (await api('/members?limit=8&q=' + encodeURIComponent(S.q.trim()))).members; } catch { S.sugg = []; } readForm(); render(); }, 200);
+    return;
+  }
+  if (e.target.id === 'look') S.look = e.target.value;
+  if (e.target.id.startsWith('lf-')) S.lf[e.target.id.slice(3)] = e.target.value;
+  if (['f-value', 'f-qty'].includes(e.target.id)) { readForm(); render(); }
+  else readForm();
+});
+document.addEventListener('change', (e) => {
+  // A ticket for one tournament: valid until that day; the value its buy-in price if none typed yet.
+  if (e.target.id === 'f-for') { readForm(); const t = (S.meta.events || []).find((x) => String(x.id) === e.target.value); S.f.for_id = t ? t.id : ''; if (t) { S.f.valid_to = t.day; S.f.only_for = ''; if (!S.f.value && t.price) S.f.value = t.price; } render(); return; }
+  if (e.target.id && e.target.id.startsWith('lf-')) { S.lf[e.target.id.slice(3)] = e.target.value; if (e.target.tagName === 'SELECT') loadLedger(); } else readForm(); });
+document.addEventListener('keydown', (e) => {
+  if (e.target.id === 'q' && e.key === 'Enter' && S.q.trim()) { e.preventDefault(); readForm(); pickMember(S.sugg[0] ? S.sugg[0].member_no : S.q.trim()); }
+  if (e.target.id === 'look' && e.key === 'Enter') { e.preventDefault(); lookUp(S.look); }
+  if (e.target.id === 'lf-q' && e.key === 'Enter') { e.preventDefault(); loadLedger(); }
+});
+document.addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.tab) { readForm(); S.tab = b.dataset.tab; S.msg = null; if (S.tab === 'ledger') loadLedger(); else render(); if (S.tab === 'look') setTimeout(() => $('look') && $('look').focus(), 0); return; }
+  if (b.dataset.reason) { readForm(); S.f.reason = b.dataset.reason; S.msg = null; render(); return; }
+  if (b.dataset.val) { readForm(); S.f.value = b.dataset.val; render(); return; }
+  if (b.dataset.pick) { readForm(); pickMember(b.dataset.pick); return; }
+  if (b.dataset.open) { lookUp(b.dataset.open); return; }
+  const act = b.dataset.act;
+  if (act === 'm-clear') { readForm(); S.member = null; render(); return; }
+  if (act === 'reset') { S.f = newForm(); S.member = null; S.msg = null; render(); return; }
+  if (act === 'issued-ok') { S.issued = null; S.f = newForm(); S.member = null; render(); return; }
+  if (act === 'issue') {
+    readForm(); const f = S.f;
+    const body = { reason: f.reason, value: Number(f.value), qty: Number(f.qty) || 1, valid_to: f.valid_to, only_for: f.only_for.trim(), for_tourney_id: f.for_id || undefined, approved_by: f.appr || undefined, note: f.note.trim(), member_no: S.member ? S.member.member_no : undefined, holder: S.member ? undefined : f.holder.trim() };
+    const who = S.member ? `${S.member.nickname || S.member.name} #${S.member.member_no}` : body.holder || 'walk-in';
+    if (!confirm(`${body.qty} × ${peso(body.value)} ticket${body.qty > 1 ? 's' : ''} · ${S.meta.reasons[f.reason]} · ${who}${f.reason === 'presale' ? `\nTake ${peso(body.value * body.qty)} cash now.` : ''}\nIssue?`)) return;
+    S.busy = true; S.msg = null; render();
+    try { const r = await api('/tickets/issue', 'POST', body); S.issued = { tickets: r.tickets, who, what: S.meta.reasons[f.reason], presale: f.reason === 'presale', total: body.value * body.qty }; }
+    catch (err) { S.msg = { kind: 'bad', text: err.message }; }
+    S.busy = false; render(); return;
+  }
+  if (act === 'look') { lookUp(S.look); return; }
+  if (act === 'void-open') { S.act = { kind: 'void' }; render(); return; }
+  if (act === 'edit-open') { S.act = { kind: 'edit' }; render(); return; }
+  if (act === 'act-close') { S.act = null; render(); return; }
+  if (act === 'void-go') {
+    const reason = ($('v-reason').value || '').trim(), appr = $('v-appr') ? $('v-appr').value : '';
+    try { await api(`/tickets/${S.found.ticket.serial}/void`, 'POST', { reason, approved_by: appr }); await lookUp(S.found.ticket.serial); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (act === 'edit-go') {
+    try { await api(`/tickets/${S.found.ticket.serial}/edit`, 'POST', { valid_to: $('e-valid').value, only_for: $('e-only').value }); await lookUp(S.found.ticket.serial); } catch (err) { alert(err.message); }
+    return;
+  }
+  if (act === 'led-go') { loadLedger(); return; }
+  if (act === 'led-csv') { csv(); return; }
+});
+// Card taps come from the Cage (it owns the reader) while this page is open in its Tickets tab.
+window.addEventListener('message', async (e) => {
+  if (e.origin !== location.origin || !e.data || e.data.type !== 'everest-card' || !S.token || !S.meta) return;
+  try {
+    const r = await api('/cage/card/' + encodeURIComponent(e.data.uid));
+    if (r.unknown || r.inactive) { S.msg = { kind: 'bad', text: r.unknown ? 'This card is not linked to a member.' : 'This card was replaced and no longer works.' }; render(); return; }
+    readForm(); S.tab = 'issue'; S.issued = null; await pickMember(r.member.member_no);
+  } catch (err) { S.msg = { kind: 'bad', text: err.message }; render(); }
+});
+async function start() {
+  if (!S.token) return render();
+  try { const me = await api('/me'); S.user = me.user || ''; S.role = me.role || ''; sessionStorage.setItem(KEY, S.token); } catch { return; }
+  try { const d = await api('/tickets?status=open'); S.meta = d; S.f = newForm(); } catch (e) { $('root').innerHTML = `<main><div class="note bad">${esc(e.message)}</div></main>`; return; }
+  const p = new URLSearchParams(location.search).get('serial');
+  if (p) lookUp(p); else render();
+}
+start();
+})();
+</script>
+</body>
+</html>

@@ -191,6 +191,7 @@ function render() {
         ${link('unmatchedppm', 'Unmatched PPM')}
         <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a>
         ${link('rewards', 'Rewards')}
+        ${link('tickets', 'Tickets')}
         ${link('approvals', 'Approvals', '<span class="pill" id="pendingPill" hidden></span>')}
         ${link('promotions', 'Promotions')}
         ${link('telegrampost', 'Telegram post')}
@@ -206,7 +207,7 @@ function render() {
   renderStaff();
   const view = document.getElementById('view');
   if (/^#\/schedule/.test(location.hash)) { location.replace('../staffing/'); return; }
-  const pages = { rewards: viewRewards, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, agentreport: viewAgentReport, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
+  const pages = { rewards: viewRewards, tickets: viewTickets, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, agentreport: viewAgentReport, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
   refreshPending();
   (pages[page] || viewMembers)(view, parseHash().arg).catch((e) => { view.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; });
 }
@@ -1544,7 +1545,7 @@ async function viewApprovals(view) {
 async function viewRewards(view) {
   const approvers = isManager() ? await loadApprovers() : [];
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || monthRange(0)[0];
-  const data = await api(`/rewards/list?from=${from}&to=${to}`);
+  const [data, ev] = await Promise.all([api(`/rewards/list?from=${from}&to=${to}`), api('/tickets/events').catch(() => ({ events: [] }))]);
   const live = data.rewards.filter((r) => !r.voided), tot = live.reduce((a, r) => a + r.amount, 0), byType = {};
   for (const r of live) { const k = TYPES[r.type] || r.type; byType[k] = (byType[k] || 0) + r.amount; }
   view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Record a comp given to a member. This is the reward record only. If the cage pays cash or chips for it, the cage records that itself (Operation → Player comps).</p></div>
@@ -1553,7 +1554,15 @@ async function viewRewards(view) {
       <div class="f" style="align-self:end"><button type="button" class="btn sm" id="rwAdd" title="Give the same comp to several members">+ Add member</button></div>
       <div class="small" id="rwList" style="grid-column:1/-1" hidden></div>
       <label class="f">Type<select id="rwType">${ISSUE_TYPES.map((k) => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
-      <label class="f">Value (₱)<input type="number" min="1" step="1" id="rwAmt" required></label>
+      <label class="f"><span id="rwAmtL">Value (₱)</span><input type="number" min="1" step="1" id="rwAmt" required></label>
+      <div id="rwTk" style="display:contents" hidden>
+        <label class="f">Why<select id="rwTkWhy"><option value="marketing">Marketing / giveaway</option><option value="compensation">Compensation</option><option value="leaderboard">Leaderboard</option><option value="other">Other</option></select></label>
+        <label class="f wide">For tournament<select id="rwTkFor"><option value="">Any tournament</option>${ev.events.map((t) => `<option value="${t.id}" data-day="${esc(t.day)}" data-price="${t.price}">${esc(t.day)} · ${esc(t.name)}${t.price ? ' · ' + peso(t.price) : ''}</option>`).join('')}</select></label>
+        <label class="f">How many tickets<input type="number" min="1" max="20" step="1" id="rwTkQty" value="1"></label>
+        <label class="f">Valid until<input type="date" id="rwTkValid" min="${today()}" value="${new Date(Date.parse(today() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10)}"></label>
+        <label class="f" id="rwTkOnlyL">Only for (optional)<input type="text" id="rwTkOnly" maxlength="80" placeholder="e.g. SuperSunday — empty = any tournament"></label>
+        <div class="small muted" style="grid-column:1/-1">Each ticket gets a serial number to write on the paper ticket (Admin → Tickets). Anyone holding it may use it; it pays a Buy-in, Re-Entry or Add-on up to its value. Not used by the date: the cost is taken back.${isManager() ? '' : ' <b>Only a manager can issue tournament tickets.</b>'}</div>
+      </div>
       <label class="f">Date<input id="rwDate" type="date" value="${today()}" max="${today()}"></label>
       <label class="f wide">Detail<input type="text" maxlength="180" id="rwDetail" placeholder="e.g. Manila → Cebu flight, hotel to club taxi, PromoChip code" required></label>
       ${isManager() ? `<label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>` : '<div class="small muted">A manager approves it before it counts in cost totals.</div>'}
@@ -1578,8 +1587,12 @@ async function viewRewards(view) {
   const addMember = () => { const v = $('rwMember').value.trim(); if (!v) return; if (!picked.some((n) => n.toLowerCase() === v.toLowerCase())) picked.push(v); $('rwMember').value = ''; drawList(); $('rwMember').focus(); };
   $('rwAdd').onclick = addMember;
   memberPicker($('rwMember'), addMember);
-  const sync = () => {};
+  // Tournament Tickets: value per ticket, how many, why, valid until, only for (each ticket gets a serial).
+  const sync = () => { const tk = type.value === 'tournament_ticket'; const box = $('rwTk'); box.hidden = !tk; box.style.display = tk ? 'contents' : 'none'; $('rwAmtL').textContent = tk ? 'Value per ticket (₱)' : 'Value (₱)'; };
   type.onchange = sync; sync();
+  // A ticket for one tournament: valid until that day, the value its buy-in price (both can still be changed).
+  $('rwTkFor').onchange = () => { const o = $('rwTkFor').selectedOptions[0], one = !!$('rwTkFor').value;
+    $('rwTkOnlyL').style.display = one ? 'none' : ''; if (one) { $('rwTkOnly').value = ''; $('rwTkValid').value = o.dataset.day; if (!$('rwAmt').value && Number(o.dataset.price)) $('rwAmt').value = o.dataset.price; } };
   $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
   view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
   $('rwForm').onsubmit = async (e) => {
@@ -1589,11 +1602,13 @@ async function viewRewards(view) {
     if (!members.length) return flash(msg, 'Choose a member.', 'err');
     const body = { type: type.value, sub: '', amount: Number(String($('rwAmt').value).replace(/,/g, '')),
       date: $('rwDate').value, detail: $('rwDetail').value.trim(), approved_by: $('rwAppr') ? $('rwAppr').value.trim() : '' };
+    if (body.type === 'tournament_ticket') Object.assign(body, { ticket_reason: $('rwTkWhy').value, for_tourney_id: Number($('rwTkFor').value) || undefined, qty: Number($('rwTkQty').value) || 1, valid_to: $('rwTkValid').value, only_for: $('rwTkOnly').value.trim() });
+    if (body.type === 'tournament_ticket' && !confirm(`${body.qty} tournament ticket${body.qty > 1 ? 's' : ''} × ${peso(body.amount)} to each of: ${members.join(', ')}${body.for_tourney_id ? '\nFor ' + $('rwTkFor').selectedOptions[0].textContent : ''}\nValid until ${body.valid_to}${body.only_for ? ' · only for ' + body.only_for : ''}\nCost ${peso(body.amount * body.qty * members.length)} in Rewards.\n\nIssue?`)) return;
     if (members.length > 1 && !confirm(`Issue ${TYPES[body.type]} ${peso(body.amount)} to each of these ${members.length} members?\n\n${members.join(', ')}\n\nTotal ${peso(body.amount * members.length)}`)) return;
     const btn = view.querySelector('#rwForm .btn.primary'); btn.disabled = true;
-    const done = [], failed = []; let last = null;
+    const done = [], failed = [], serials = []; let last = null;
     for (const m of members) {
-      try { last = await api('/rewards/issue', 'POST', { ...body, member_no: m }); done.push(m); } catch (err) { failed.push(m + ': ' + err.message); }
+      try { last = await api('/rewards/issue', 'POST', { ...body, member_no: m }); done.push(m); for (const t of last.tickets || []) serials.push({ ...t, who: m }); } catch (err) { failed.push(m + ': ' + err.message); }
     }
     btn.disabled = false;
     if (!done.length) return flash(msg, failed.join(' · '), 'err');
@@ -1608,11 +1623,70 @@ async function viewRewards(view) {
       for (const k of keep) { v('rwMember').value = k; v('rwAdd').click(); }
       flash(view.querySelector('#rwMsg'), text + ' Not issued: ' + failed.join(' · ') + ' (still in the list above).', 'err');
     } else flash(view.querySelector('#rwMsg'), text, 'ok');
+    if (serials.length) view.querySelector('#rwMsg').insertAdjacentHTML('beforeend', `<div class="card" style="margin-top:10px;border:2px solid var(--gold)"><b>Write each serial number on its paper ticket</b>
+      <div class="tbl"><table><thead><tr><th>Serial number</th><th>Player</th><th class="num">Value</th><th>Issue date</th><th>Valid date</th></tr></thead><tbody>
+      ${serials.map((t) => `<tr><td><a href="#/tickets/${encodeURIComponent(t.serial)}" class="mono" style="font-size:18px;font-weight:700">${esc(t.serial)}</a></td><td>${esc(t.who)}</td><td class="num">${peso(t.value)}</td><td>${today()}</td><td>${esc(t.valid_to)}${t.for_tourney ? ' · for ' + esc(t.for_tourney) : t.only_for ? ' · only ' + esc(t.only_for) : ''}</td></tr>`).join('')}</tbody></table></div></div>`);
   };
   view.querySelectorAll('[data-void]').forEach((b) => b.onclick = async () => {
     const reason = (prompt('Why is this reward being voided? A cage payment is voided too.') || '').trim(); if (!reason) return;
     try { await api('/rewards/' + b.dataset.void + '/void', 'POST', { reason }); viewRewards(view); } catch (e) { alert(e.message); }
   });
+}
+
+// ---------- Tickets: every tournament ticket with its serial number ----------
+// Issued from Rewards (Tournament Tickets), the Cage (presale), Redeem (promotion points) and tournament prizes.
+const TK_STATUS = { issued: ['green', 'Not used'], used: ['', 'Used'], expired: ['amber', 'Expired'], void: ['red', 'Cancelled'] };
+async function viewTickets(view, arg) {
+  const q = new URLSearchParams(location.hash.split('?')[1] || '');
+  const f = { status: q.get('status') ?? 'open', reason: q.get('reason') || '', from: q.get('from') || '', to: q.get('to') || '', q: q.get('q') || '' };
+  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+  const d = await api('/tickets?' + qs), o = d.outstanding;
+  const one = arg ? await api('/tickets/' + encodeURIComponent(arg)).catch((e) => ({ error: e.message })) : null;
+  const st = (s) => `<span class="chip ${TK_STATUS[s] ? TK_STATUS[s][0] : ''}">${TK_STATUS[s] ? TK_STATUS[s][1] : esc(s)}</span>`;
+  const used = (t) => t.used_at ? `${esc(t.used_kind)}${t.used_member_no ? ` · by ${esc(t.used_member_name)} <span class="mono">${esc(t.used_member_no)}</span>` : ''}<div class="small muted">${day(t.used_at)} · ${esc(t.used_by)}</div>` : t.void_reason ? `<span class="small muted">${esc(t.void_reason)}</span>` : '';
+  let detail = '';
+  if (one && one.error) detail = `<div class="msg err">${esc(one.error)}</div>`;
+  else if (one) {
+    const t = one.ticket;
+    detail = `<section class="card" style="border:2px solid var(--gold)"><div class="row between"><div><div class="small muted">Serial number</div><div class="mono" style="font-size:30px;font-weight:700">${esc(t.serial)}</div></div><div>${st(t.status)} <a class="btn sm" href="#/tickets">✕</a></div></div>
+      <div class="tbl"><table><tbody>
+        <tr><th>Given to</th><td>${t.member_no ? `<a href="#/member/${encodeURIComponent(t.member_no)}"><b>${esc(t.member_name)}</b></a> <span class="mono small">${esc(t.member_no)}</span>` : esc(t.member_name || '—')} <span class="small muted">(anyone holding the ticket may use it)</span></td></tr>
+        <tr><th>Value</th><td><b>${peso(t.value)}</b></td></tr><tr><th>Issue date</th><td>${esc(t.issued_day)} · by ${esc(t.issued_by)}${t.approved_by ? ' · approved by ' + esc(t.approved_by) : ''}${t.paid_amount ? ` · paid ${peso(t.paid_amount)} cash` : ''}</td></tr>
+        <tr><th>Valid date</th><td><b>${esc(t.valid_to)}</b></td></tr><tr><th>For</th><td>${t.for_tourney ? '<b>' + esc(t.for_tourney) + '</b> only' : t.only_for ? esc(t.only_for) + ' tournaments' : 'Any tournament'}</td></tr>
+        <tr><th>Why</th><td>${esc(t.reason_label)}${t.source ? ' · ' + esc(t.source) : ''}${t.note ? ' · ' + esc(t.note) : ''}</td></tr>
+        ${t.used_at || t.voided_at || t.expired_at ? `<tr><th>${t.used_at ? 'Used' : t.voided_at ? 'Cancelled' : 'Expired'}</th><td>${t.used_at ? used(t) : t.voided_at ? `${day(t.voided_at)} · ${esc(t.void_reason)} · ${esc(t.voided_by)}` : `${esc(t.valid_to)}, never used · ${['presale', 'prize'].includes(t.reason) ? 'the house keeps the money' : 'the cost was taken back from Rewards'}`}</td></tr>` : ''}
+      </tbody></table></div>
+      ${t.status === 'issued' && isManager() ? `<div class="row" style="margin-top:10px">${['promo', 'prize'].includes(t.reason) ? `<span class="small muted">${t.reason === 'promo' ? 'Cancel it in Cage → Redeem → Ledger (gives the points back).' : 'Cancel the prize payment in the tournament to cancel it.'}</span>` : '<button class="btn sm" id="tkVoid">Cancel ticket</button>'}<button class="btn sm" id="tkEdit">Change valid date / only for</button></div>` : ''}
+      ${one.log.length ? `<h2 style="margin-top:12px">History</h2><div class="tbl"><table><tbody>${one.log.map((l) => `<tr><td class="small">${day(l.at)}</td><td class="small">${esc(l.actor)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>`;
+  }
+  view.innerHTML = `<div><h1>Tickets</h1><p class="sub">Every tournament ticket with its serial number. Issue free tickets in <a href="#/rewards">Rewards</a> (type Tournament Tickets); presale tickets are sold in the Cage (Tickets tab); promotion and prize tickets are made by Redeem and the tournament. The cage types the serial at the buy-in.</p></div>
+    ${detail}
+    <div class="grid">${tile('Not used (owed)', o.count, peso(o.value))}${tile('Presale cash held', peso(o.presale_cash), 'cash float, owed')}${tile('Expire within 7 days', o.expiring_7d, '')}${o.by_reason.map((r) => tile(esc(r.label), r.count, peso(r.value))).join('')}</div>
+    <section class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><h2>Serial numbers</h2><div class="row" style="flex-wrap:wrap;gap:6px">
+      <select id="tkS">${[['open', 'Not used'], ['', 'All'], ['used', 'Used'], ['expired', 'Expired'], ['void', 'Cancelled']].map(([k, l]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
+      <select id="tkR"><option value="">Any reason</option>${Object.entries(d.reasons).map(([k, l]) => `<option value="${k}" ${f.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <input type="date" id="tkF" value="${f.from}" title="Issued from"> – <input type="date" id="tkT" value="${f.to}" title="Issued to">
+      <input type="text" id="tkQ" value="${esc(f.q)}" placeholder="Serial, member, note"><button class="btn sm" id="tkGo">Show</button><button class="btn sm" id="tkCsv">Export CSV</button></div></div>
+    <div class="tbl"><table><thead><tr><th>Serial number</th><th>Given to</th><th class="num">Value</th><th>Issue date</th><th>Valid date</th><th>Why</th><th>Status</th><th>Used</th></tr></thead><tbody>
+    ${d.tickets.map((t) => `<tr style="${t.status === 'void' ? 'opacity:.5' : ''}"><td><a class="mono" href="#/tickets/${encodeURIComponent(t.serial)}" style="font-weight:700">${esc(t.serial)}</a></td>
+      <td>${t.member_no ? `<a href="#/member/${encodeURIComponent(t.member_no)}"><b>${esc(t.member_name)}</b></a><div class="small muted mono">${esc(t.member_no)}</div>` : esc(t.member_name || '—')}</td><td class="num">${peso(t.value)}</td>
+      <td>${esc(t.issued_day)}<div class="small muted">${esc(t.issued_by)}${t.approved_by ? ' · ' + esc(t.approved_by) : ''}</div></td><td>${esc(t.valid_to)}${t.for_tourney ? `<div class="small"><b>for ${esc(t.for_tourney)}</b></div>` : t.only_for ? `<div class="small muted">only ${esc(t.only_for)}</div>` : ''}</td>
+      <td>${esc(t.reason_label)}<div class="small muted">${esc(t.source || t.note || '')}</div></td><td>${st(t.status)}</td><td class="small">${used(t)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No tickets.</td></tr>'}
+    </tbody></table></div>${d.tickets.length >= 1000 ? '<div class="small muted">First 1,000 shown. Narrow the dates.</div>' : ''}</section>`;
+  const $ = (id) => view.querySelector('#' + id);
+  const go = () => { location.hash = '#/tickets?' + new URLSearchParams({ status: $('tkS').value, reason: $('tkR').value, from: $('tkF').value, to: $('tkT').value, q: $('tkQ').value.trim() }); };
+  $('tkGo').onclick = go; $('tkS').onchange = go; $('tkR').onchange = go; $('tkQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  $('tkCsv').onclick = () => {
+    const lines = [['Serial number', 'Given to', 'Member no', 'Value', 'Issue date', 'Valid date', 'For tournament / only for', 'Why', 'Source / note', 'Issued by', 'Approved by', 'Paid cash', 'Status', 'Used', 'Used by']];
+    for (const t of d.tickets) lines.push([t.serial, t.member_name, t.member_no, t.value, t.issued_day, t.valid_to, t.for_tourney || t.only_for, t.reason_label, t.source || t.note, t.issued_by, t.approved_by, t.paid_amount || '', (TK_STATUS[t.status] || [, t.status])[1], t.used_at ? t.used_kind + ' ' + day(t.used_at) : t.void_reason, t.used_member_no ? t.used_member_name + ' ' + t.used_member_no : '']);
+    const csv = lines.map((r) => r.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-tickets-${today()}.csv`; a.click();
+  };
+  if ($('tkVoid')) $('tkVoid').onclick = async () => { const reason = (prompt(`Cancel ticket ${arg}? Why?`) || '').trim(); if (!reason) return; try { await api('/tickets/' + encodeURIComponent(arg) + '/void', 'POST', { reason }); viewTickets(view, arg); } catch (e) { alert(e.message); } };
+  if ($('tkEdit')) $('tkEdit').onclick = async () => {
+    const t = one.ticket, v = prompt('Valid date (YYYY-MM-DD)', t.valid_to); if (v == null) return; const only = prompt('Only for (empty = any tournament)', t.only_for); if (only == null) return;
+    try { await api('/tickets/' + encodeURIComponent(arg) + '/edit', 'POST', { valid_to: v.trim(), only_for: only.trim() }); viewTickets(view, arg); } catch (e) { alert(e.message); }
+  };
 }
 
 // ---------- Staff accounts (managers) ----------

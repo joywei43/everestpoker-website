@@ -1,4 +1,5 @@
 import { managerApproval, cageSupervisor } from './cardauth.mjs';
+import { issueFreeTickets, ticketFields, TICKET_REASONS_FREE } from './tickets.mjs';
 import { businessDay, runsAround, dayOpenFromRuns } from './operation.mjs';
 // Everest member system — staff API (phase 1).
 // Members, player groups, group history, PPM play time and rewards.
@@ -947,6 +948,16 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     else if (!manager && b.approver_user) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return bad(reply, a.error, a.status); cageApprover = a.name; }
     const approved = manager || !!cageApprover;
     const approver = manager ? (str(b.approved_by, 60) || who(b)) : cageApprover || '';
+    // Tournament Tickets: each ticket gets a serial number (Admin → Tickets). It must be approved now, since the ticket
+    // can be used at once; the amount is the value of one ticket.
+    if (type === 'tournament_ticket') {
+      if (!approved) return bad(reply, 'A tournament ticket needs a manager to issue or approve it.', 403);
+      if (pay) return bad(reply, 'A tournament ticket is not paid in cash or chips.');
+      let f; try { f = await ticketFields(env, { ...b, value: amount }, now); } catch (e) { return bad(reply, e.message); }
+      const reason = TICKET_REASONS_FREE.includes(b.ticket_reason) ? b.ticket_reason : 'other';
+      const tickets = await issueFreeTickets(env, now, { member: m, groupId, qty: f.qty, value: f.value, validTo: f.validTo, onlyFor: f.onlyFor, forTourneyId: f.forTourneyId, forName: f.forName, reason, detail: fullDetail, givenAt, user: who(b) || 'staff', approver });
+      return reply({ ok: true, approved: true, approved_by: approver, cage: null, tickets });
+    }
     const row = await env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?) RETURNING id')
       .bind(m.id, groupId, type, fullDetail, amount, givenAt, who(b) || 'staff', approver, approved ? now : null, now).first();
     const stmts = [audit(env, now, who(b) || 'staff', 'reward.add', m.id, `${type} ₱${amount} ${fullDetail}${pay ? ' · paid by the cage in ' + pay : ''}${cageApprover ? ' · approved at the cage by ' + cageApprover : manager ? '' : ' · waiting for approval'}`)];
@@ -992,7 +1003,12 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     const r = await env.DB.prepare('SELECT id,member_id,type,amount,voided FROM rewards WHERE id=?').bind(id).first();
     if (!r) return bad(reply, 'Reward not found.', 404);
     if (r.voided) return reply({ ok: true, unchanged: true });
+    // A tournament ticket goes with its reward (unless it was already used at a tournament).
+    const tk = await env.DB.prepare('SELECT serial,status FROM tickets WHERE reward_id=?').bind(id).first();
+    if (tk && tk.status === 'used') return bad(reply, `Ticket ${tk.serial} was already used at a tournament. Cancel that buy-in first.`, 409);
     await env.DB.batch([
+      ...(tk && tk.status === 'issued' ? [env.DB.prepare("UPDATE tickets SET status='void',voided_at=?,voided_by=?,void_reason=? WHERE reward_id=? AND status='issued'").bind(now, who(b), 'Reward voided: ' + str(b.reason, 180), id),
+        audit(env, now, who(b), 'ticket.void', r.member_id, `${tk.serial} cancelled with its reward: ${str(b.reason, 180)}`)] : []),
       env.DB.prepare('UPDATE rewards SET voided=1,void_reason=? WHERE id=?').bind(str(b.reason, 200), id),
       audit(env, now, who(b), 'reward.void', r.member_id, `${r.type} ₱${r.amount} · ${str(b.reason, 200)}`),
       // a comp the cage paid is voided in the cage too

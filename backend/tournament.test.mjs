@@ -230,8 +230,11 @@ r = await preg({ action: 'buyin', member_no: '1', promo: 'feewaived', reason: 'B
 assert.equal(cageEntries().pop().pl, null, 'fee waived: no income, no cost');
 r = await preg({ action: 'buyin', member_no: '2', promo: 'special', price: 500, reason: 'Staff event', approved_by: 'Cey' }); assert.equal(r.status, 200);
 assert.deepEqual(cageEntries().pop().pl, { cat: 'Tournament discounts', v: -400 });
-r = await preg({ action: 'buyin', member_no: '3', method: 'ticket' }); assert.equal(r.status, 200);
+const freeTicket = async (no, value = 1000) => (await call('/tickets/issue', 'POST', { reason: 'compensation', value, member_no: no, approved_by: 'Joy' }, maria)).body.tickets[0].serial;
+assert.match((await preg({ action: 'buyin', member_no: '3', method: 'ticket' })).body.error, /serial number/, 'a ticket needs its serial');
+r = await preg({ action: 'buyin', member_no: '3', method: 'ticket', ticket_serial: (await freeTicket('3')).toLowerCase().replace(/-/g, ' ') }); assert.equal(r.status, 200, JSON.stringify(r.body));
 assert.ok(!cageEntries().some((e) => e.pl && /ticket/i.test(e.pl.cat)), 'a ticket is already a cost in Rewards: nothing booked here');
+assert.deepEqual(cageEntries().pop().legs, [{ a: 'cf', m: 'cash', v: -900 }, { a: 'tour', m: 'cash', v: 900 }], 'the prize pool part moves into the tournament cash');
 assert.equal((await preg({ action: 'buyin', member_no: '4', method: 'ticket', promo: 'feewaived', reason: 'x', approved_by: 'Joy' })).status, 400);
 await preg({ action: 'buyin', member_no: '4' });
 await call(`/tournament/${pt}/clock`, 'POST', { action: 'start' }, maria); await call(`/tournament/${pt}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(C.defaultConfig()) }, maria);
@@ -341,17 +344,19 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   const mid = (await call('/tournament/create', 'POST', { name: 'Min test', day: today, config: { ...C.defaultConfig(), minPlayers: 4, buyin: { contrib: 500, fee: 100, stack: 10000 } } }, maria)).body.id;
   const mreg = (no, method = 'cash') => call(`/tournament/${mid}/register`, 'POST', { action: 'buyin', member_no: no, method }, maria);
   for (const no of ['1', '2']) assert.equal((await mreg(no)).status, 200, 'buy-in before the start is fine');
-  assert.equal((await mreg('3', 'ticket')).status, 200);
+  const ts = (await call('/tickets/issue', 'POST', { reason: 'marketing', value: 600, member_no: '3', approved_by: 'Cey' }, maria)).body.tickets[0].serial;
+  assert.equal((await call(`/tournament/${mid}/register`, 'POST', { action: 'buyin', member_no: '3', method: 'ticket', ticket_serial: ts }, maria)).status, 200);
   let rr = await call(`/tournament/${mid}/clock`, 'POST', { action: 'start' }, maria);
   assert.equal(rr.status, 409); assert.match(rr.body.error, /Only 3 of the minimum 4/);
   assert.equal((await call(`/tournament/${mid}/clock`, 'POST', { action: 'start', approved_by: 'Nobody' }, maria)).status, 409, 'unknown approver');
   // Refund all needs a supervisor and a reason.
   assert.equal((await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'x' }, maria)).status, 403);
   const before = cageEntries().filter((x) => x.tourney === mid && !x.voided).length;
-  assert.equal(before, 2, 'two cash buy-ins in the cage (a ticket books nothing: its cost is in Rewards)');
+  assert.equal(before, 3, 'two cash buy-ins + the ticket moving its prize pool part into the tournament cash');
   rr = await call(`/tournament/${mid}/refundall`, 'POST', { reason: 'Not enough players', approved_by: 'Joy' }, maria);
   assert.equal(rr.status, 200, JSON.stringify(rr.body)); assert.equal(rr.body.refunds.length, 3); assert.equal(rr.body.refunds.filter((x) => x.method === 'ticket').length, 1);
   assert.equal(cageEntries().filter((x) => x.tourney === mid && !x.voided).length, 0, 'cage records cancelled');
+  assert.equal(sql.prepare('SELECT status FROM tickets WHERE serial=?').get(ts).status, 'issued', 'the ticket can be used again');
   let mv2 = (await call(`/tournament/${mid}`, 'GET', null, maria)).body;
   assert.equal(mv2.tourney.status, 'cancelled'); assert.equal(mv2.summary.entries, 0); assert.ok(mv2.entries.every((e) => e.status === 'void'));
   // A supervisor can start short-handed; the log says so.
