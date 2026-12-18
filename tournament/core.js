@@ -761,13 +761,13 @@ export function buildReport(view) {
   const live = view.tx.filter((x) => !x.voided), ents = new Map(view.entries.map((e) => [e.id, e]));
   const money = live.filter((x) => x.kind !== 'payout');
   const sum = (l, k) => l.reduce((a, x) => a + (Number(x[k]) || 0), 0);
-  const group = (k) => { const l = money.filter((x) => x.kind === k); return { count: l.length, collected: sum(l.filter((x) => x.method !== 'ticket'), 'amount'), list: sum(l, 'list_price'), contrib: sum(l, 'contrib') }; };
+  const group = (k) => { const l = money.filter((x) => x.kind === k); return { count: l.length, collected: sum(l, 'amount'), list: sum(l, 'list_price'), contrib: sum(l, 'contrib') }; };
   const players = new Set(view.entries.filter((e) => e.status !== 'void').map((e) => (e.member_id ? 'm' + e.member_id : 'g' + e.name.toLowerCase())));
   const row = (x) => { const e = ents.get(x.entry_id) || {}; return { id: x.id, at: x.at, kind: x.kind, name: e.name || '', nick: e.nick || '', member_no: e.member_no || '', method: x.method, list_price: x.list_price, amount: x.amount, discount: x.discount, ticket_value: x.ticket_value, promo: x.promo, note: x.note, approved_by: x.approved_by, actor: x.actor }; };
   const promos = money.filter((x) => x.promo).map(row);
   const tickets = money.filter((x) => x.method === 'ticket').map(row);
   const byMethod = {};
-  for (const x of money) { const m = byMethod[x.method] || (byMethod[x.method] = { count: 0, amount: 0 }); m.count++; m.amount += x.method === 'ticket' ? 0 : x.amount; }
+  for (const x of money) { const m = byMethod[x.method] || (byMethod[x.method] = { count: 0, amount: 0 }); m.count++; m.amount += x.amount; }
   const payouts = live.filter((x) => x.kind === 'payout');
   const paidPlaces = view.summary.payouts.places;
   const itm = view.entries.filter((e) => e.status !== 'void' && e.place && (e.place <= paidPlaces || e.prize || e.due)).sort((a, b) => a.place - b.place).map((e) => {
@@ -783,7 +783,7 @@ export function buildReport(view) {
     dress: { count: promos.filter((x) => x.promo === 'dress').length, offPool: promos.filter((x) => x.promo === 'dress').reduce((a, x) => a + (x.list_price - x.amount), 0) },
     tickets: { count: tickets.length, value: sum(tickets, 'ticket_value') },
     byMethod, promos, ticketList: tickets,
-    collected: sum(money.filter((x) => x.method !== 'ticket'), 'amount'),
+    collected: sum(money, 'amount'), // a ticket record's amount = cash / chips paid with it (second half of a Double)
     fees: view.summary.fees, discounts: sum(money, 'discount'),
     service: view.summary.service || 0, leaderboard: view.summary.leaderboard || 0, servicePct: view.config.prize.servicePct || 0, leaderboardPct: view.config.prize.leaderboardPct || 0,
     ticketPrizes: view.summary.payouts.tickets || 0,

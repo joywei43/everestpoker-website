@@ -141,13 +141,14 @@ export async function expireTickets(env, now) {
 
 /* ---------------- tournament hooks (used by tournament.mjs inside its own batch) ---------------- */
 // Statements that mark a ticket used. The first one stops the whole batch if somebody used the ticket a moment ago.
-// Put `guard` before the money record and `after` right after it (it takes the money record's id).
+// Put `guard` before the money record, `update` right after it (it takes the money record's id), `after` later.
 export function useStmts(env, now, user, t, { tourneyId, memberId, kind }) {
   return {
     guard: env.DB.prepare("SELECT CASE WHEN (SELECT status FROM tickets WHERE id=?)='issued' THEN 1 ELSE json('conflict') END").bind(t.id),
+    // update: right after the money record (it takes its id), before anything else is inserted; after: any time later.
+    update: env.DB.prepare("UPDATE tickets SET status='used',used_at=?,used_by=?,used_member_id=?,used_tourney_id=?,used_kind=?,used_tx_id=last_insert_rowid() WHERE id=? AND status='issued'")
+      .bind(now, str(user || '', 60), memberId || null, tourneyId, str(kind, 80), t.id),
     after: [
-      env.DB.prepare("UPDATE tickets SET status='used',used_at=?,used_by=?,used_member_id=?,used_tourney_id=?,used_kind=?,used_tx_id=last_insert_rowid() WHERE id=? AND status='issued'")
-        .bind(now, str(user || '', 60), memberId || null, tourneyId, str(kind, 80), t.id),
       auditStmt(env, now, user || 'staff', 'ticket.use', `${t.serial} ${peso(t.value)} (${REASONS[t.reason] || t.reason}) used · ${str(kind, 80)}`, memberId || null),
       ...(t.promo_ledger_id ? [env.DB.prepare('UPDATE promo_ledger SET used_at=?,used_by=?,used_note=? WHERE id=? AND used_at IS NULL').bind(now, str(user || '', 60), `Ticket ${t.serial} · ${str(kind, 60)}`, t.promo_ledger_id)] : []),
     ],
@@ -156,7 +157,7 @@ export function useStmts(env, now, user, t, { tourneyId, memberId, kind }) {
 // A ticket buy-in cancelled (or the tournament cancelled): the ticket can be used again.
 export function unuseStmts(env, txId) {
   return [
-    env.DB.prepare("UPDATE promo_ledger SET used_at=NULL,used_by='',used_note='' WHERE id=(SELECT promo_ledger_id FROM tickets WHERE used_tx_id=? AND status='used')").bind(txId),
+    env.DB.prepare("UPDATE promo_ledger SET used_at=NULL,used_by='',used_note='' WHERE id IN (SELECT promo_ledger_id FROM tickets WHERE used_tx_id=? AND status='used' AND promo_ledger_id IS NOT NULL)").bind(txId),
     env.DB.prepare("UPDATE tickets SET status='issued',used_at=NULL,used_by='',used_member_id=NULL,used_tourney_id=NULL,used_kind='',used_tx_id=NULL WHERE used_tx_id=? AND status='used'").bind(txId),
   ];
 }
