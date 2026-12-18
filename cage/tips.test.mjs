@@ -9,11 +9,11 @@ function take(start) {
   for (; j < src.length; j++) { const c = src[j]; if (c === '{' || c === '(' || c === '[') { depth++; seen = true; } else if (c === '}' || c === ')' || c === ']') depth--; else if (depth === 0 && (c === ';' || (c === '\n' && seen))) break; }
   return src.slice(i, j + 1);
 }
-const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc(', 'function heldAfter(', 'function tipsHeldCsv(', 'function closeInfoOf('];
+const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'const SHARE_TAG=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc(', 'function heldAfter(', 'function tipsHeldCsv(', 'function closeInfoOf('];
 const onRoster = "const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};";
 const code = `let SET={};const liveEntries=()=>[];const S={shifts:{}};const settings=()=>SET;const round2=x=>Math.round(x*100)/100;const num=x=>+String(x||0).replace(/,/g,'')||0;const tipStaff=()=>tipStaffAt('9999');
 ${names.map(take).join('\n')}\n${onRoster}
-return {S,setSettings:(x)=>{SET=x},tipTo,tipAlloc,heldAfter,tipsHeldCsv};`;
+return {S,setSettings:(x)=>{SET=x},tipTo,tipAlloc:(...a)=>Object.fromEntries(Object.entries(tipAlloc(...a)).map(([k,v])=>[k.replace(SHARE_TAG,''),v])),tipAllocRaw:tipAlloc,heldAfter,tipsHeldCsv};`;
 const T = new Function(code)();
 T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Service (FnB)', ['Shout', 'Oliver', 'Regene']]] },
   tipSplit: [['Dealers', 55], ['MGM', 10], ['Consultant', 10], ['Floor', 7], ['Supervisor', 4], ['Cage', 4], ['Service', 6], ['Employee incentive', 4]],
@@ -69,6 +69,22 @@ T.S.shifts[D] = { off: ['Cay'], absent: ['JD'] }; assert.deepEqual(sum(T.tipTo('
 T.S.shifts[D] = { off: ['Oliver'] }; assert.deepEqual(sum(T.tipTo('FnB Service', 300, D)), { Shout: 100, Regene: 100, Oliver: 100 });
 T.S.shifts[D] = { off: ['Phoebe'] }; assert.deepEqual(T.tipTo('Phoebe', 400, D), [[F, 400]], 'Admin Manager: day off → fund');
 
+// Geraldine 19 Dec: each Service / Cage person has a 2% share, lost on a day off (→ Incentive); department tips still shared with day-off staff.
+T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Receptionist', ['JD']], ['Head of FnB', ['Oliver']], ['Service (FnB)', ['Shout', 'Regene']]] },
+  tipFix: { alias: {}, group: { Cashier: 'Cage', 'FnB Service': 'Service (FnB)+Head of FnB' } },
+  tipSplit: [['Dealers', 55], ['MGM', 10], ['Consultant', 10], ['Floor', 7], ['Supervisor', 4], ['Cage', 4], ['Service', 6], ['Reception', 2], ['Employee incentive', 2]],
+  tipPeople: { Dealers: ['Wilmer', 'Lhen', 'Mhaiy', 'Naj'], MGM: ['Owner'], Consultant: ['Geraldine'], Floor: ['Cey'], Supervisor: ['Phoebe'], Cage: ['Cay', 'Jhianna'], Service: ['Shout', 'Oliver', 'Regene'], Reception: ['JD'], 'Employee incentive': ['Incentive fund'] } });
+{ const G = '2026-12-22', raw = T.tipAllocRaw([{ n: 'Mhaiy', a: '5000' }], [{ n: 'FnB Service', a: '900' }, { n: 'Cashier', a: '300' }], false);
+  assert.equal(raw['Shout' + ' · share'], 100); assert.equal(raw['JD · share'], 100); assert.equal(raw['FnB Service'], 900); assert.equal(raw['Incentive fund'], 100);
+  T.S.shifts[G] = { off: ['Regene', 'Cay', 'Phoebe'], absent: ['Shout'] };
+  const got = {}; for (const [p, v] of Object.entries(raw)) for (const [n, x] of T.tipTo(p, v, G)) got[n] = Math.round(((got[n] || 0) + x) * 100) / 100;
+  // Regene off: no 2% (100 → fund), still 1/2 of FnB 900 with Oliver (Shout absent gets nothing). Cay off: no 2%, still half the Cage tips.
+  assert.deepEqual([got.Regene, got.Oliver, got.Shout, got.Cay, got.Jhianna, got.JD, got.Phoebe], [450, 550, undefined, 150, 250, 100, undefined]);
+  assert.equal(got['Incentive fund'], 100 + 100 + 100 + 100 + 200, '2% + Regene, Shout, Cay shares + Phoebe 4%');
+  assert.equal(Object.values(got).reduce((a, b) => a + b, 0), 6200, 'every chip handed out');
+  // Acting Floor still takes the Floor share when Cey is off.
+  T.S.shifts[G] = { off: ['Cey'], acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(T.tipTo('Cey · share', 350, G), [['Wilmer', 350]]);
+}
 console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling, centavos kept, pending per person + CSV');
 
 // Tip week: Sat–Fri up to 11 Dec, 12–20 Dec one week, then Mon–Sun.
@@ -99,4 +115,15 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   assert.equal(X.tipCounts(earn('2026-12-20'), t), false); assert.equal(X.tipCounts(earn('2026-12-21'), t), true);
   assert.equal(X.tipCounts(one('2026-12-18'), t), false); assert.equal(X.tipCounts(E[1], t), false);
   console.log('PASS cage tips held: only unpaid days count per person (paid through 11 Dec, then each weekly payout)');
+}
+
+// 12–17 Dec go by Geraldine's corrected sheet; anything beyond it that day goes to the Incentive fund.
+{
+  const f = new Function('round2', 'FUND', [take('const TIP_FIXED='), take('function tipFixedAdd(')].join('\n') + '\nreturn {TIP_FIXED,tipFixedAdd};')(x => Math.round(x * 100) / 100, 'Incentive fund');
+  const got = {}; f.tipFixedAdd({ '2026-12-13': 10274, '2026-12-16': 2550 }, (n, v) => { got[n] = (got[n] || 0) + v; });
+  assert.equal(got['Incentive fund'], 884 + 82); assert.equal(got.Oliver, 408 + 223); assert.equal(got.JD, 175 + 40);
+  const days = { '2026-12-12': 5900, '2026-12-13': 10274, '2026-12-14': 13675, '2026-12-15': 8125, '2026-12-16': 2550, '2026-12-17': 3050 };
+  const inc = { '2026-12-12': 197, '2026-12-13': 884, '2026-12-14': 846, '2026-12-15': 567, '2026-12-16': 82, '2026-12-17': 250 };
+  for (const [d, t] of Object.entries(days)) assert.equal(Object.values(f.TIP_FIXED[d]).reduce((a, b) => a + b, 0) + inc[d], t, d);
+  console.log('PASS cage tips 12–17 Dec: Geraldine corrected sheet, Incentive fund takes the rest');
 }

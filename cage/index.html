@@ -155,7 +155,7 @@ function balances(upTo){
  /* Insurance chips are changed to cash at every close, so the pouch starts from 0 after the last close: only the business days after it count. */
  const lastClose=liveEntries().filter(e=>e.type==='close_day'&&e.date>=st.openDate&&(!upTo||e.date<=upTo)).reduce((m,e)=>e.date>m?e.date:m,'');
  if(lastClose)b.ins_chips=0;
- const tpt=tipsPaidThrough();
+ const tpt=tipsPaidThrough(),fixTot={};
  for(const e of liveEntries()){
   if(upTo&&e.date>upTo)continue;if(e.date<st.openDate)continue;if(e.type==='ins'&&e.date>=INS_LINK)continue;
   for(const g of e.legs||[]){
@@ -168,10 +168,12 @@ function balances(upTo){
    else if(g.a==='box')b.box+=g.v;
    else if(g.a==='prepaid')b.prepaid[g.p]=round2((b.prepaid[g.p]||0)+g.v);
    else if(g.a==='fx'){const f=b.fx[g.cur]=b.fx[g.cur]||{amt:0,php:0};f.amt=round2(f.amt+g.fv);f.php=round2(f.php+g.v)}
-   else if(g.a==='tipsheld'){b.tipsheld=(b.tipsheld||0)+g.v;if(g.p&&!tipCounts(e,tpt)){b.tipsBy=b.tipsBy||{};b.tipsBy[FUND]=round2((b.tipsBy[FUND]||0)+g.v)}/* what is left from paid days (rounding up to whole pesos, payouts that differed) is the Incentive fund's */
+   else if(g.a==='tipsheld'){b.tipsheld=(b.tipsheld||0)+g.v;if(g.p&&tipCounts(e,tpt)&&tipFixedDay(e)){fixTot[e.date]=round2((fixTot[e.date]||0)+g.v)}
+   else if(g.p&&!tipCounts(e,tpt)){b.tipsBy=b.tipsBy||{};b.tipsBy[FUND]=round2((b.tipsBy[FUND]||0)+g.v)}/* what is left from paid days (rounding up to whole pesos, payouts that differed) is the Incentive fund's */
    else if(g.p){b.tipsBy=b.tipsBy||{};/* Tips earned are split by who worked that day; tips paid out come off the person named, as they are. */for(const [n,v] of (e.type==='tip_pay'?[[g.p,g.v]]:tipTo(g.p,g.v,e.date)))b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)}}
    else{const k=g.a+'_'+g.m;b[k]=(b[k]||0)+chipLegV(e,g)}
   }}
+ if(Object.keys(fixTot).length){b.tipsBy=b.tipsBy||{};tipFixedAdd(fixTot,(n,v)=>{b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)})}
  const il=insLive();if(il)for(const [d,x] of Object.entries(il.days)){if(d<st.openDate||d<INS_LINK||(upTo&&d>upTo)||(lastClose&&d<=lastClose))continue;b.ins_chips=round2((b.ins_chips||0)+x.net)}
  return b}
 /* Days MIDORI's numbers were not typed at the cage come from the Operation Report (Revenue = rake, BBJ collected). */
@@ -587,6 +589,11 @@ const tipPeriodTo=e=>(e.period&&e.period.to)||addDay(e.date,-1);
 const TIP_PAID_BASE='2026-12-11',TIP_PAID_SET='2026-12-17';
 const weeklyPaid=e=>e.type==='tip_pay'&&e.period&&e.period.to;
 function tipsPaidThrough(){let t=settings().tipsPaidThrough||TIP_PAID_BASE;for(const e of liveEntries())if(weeklyPaid(e)&&e.date>TIP_PAID_SET&&e.period.to>t)t=e.period.to;return t}
+/* 12–17 Dec 2026: each person's tips as on Geraldine's sheet, corrected and confirmed by her on 19 Dec (Dec 13 FnB 1,224; Floor 7%;
+   Dec 15 Cey on Floor; day off loses the 2% share; JD 2% from Incentives). Whatever the day's tips add up to beyond these goes to the Incentive fund. */
+const TIP_FIXED={"2026-12-12":{"Mhaiy":1430,"Lhen":1265,"Cey":343,"Phoebe":196,"JD":98,"Regene":431,"Oliver":431,"Shout":431,"Jhianna":98,"Geraldine":490,"Owner":490},"2026-12-13":{"Mhaiy":2516,"Ysay":2310,"Cey":614,"JD":175,"Regene":583,"Oliver":408,"Shout":583,"Cay":311,"Jhianna":136,"Geraldine":877,"Owner":877},"2026-12-14":{"Wilmer":1210,"Mhaiy":1842,"Lhen":2750,"Cey":738,"Phoebe":522,"Regene":908,"Oliver":1119,"Shout":1119,"Cay":150,"Jhianna":361,"Geraldine":1055,"Owner":1055},"2026-12-15":{"Wilmer":357,"Mhaiy":1512,"Lhen":2007,"Cey":493,"Phoebe":282,"Regene":308,"Oliver":449,"Shout":449,"Cay":75,"Jhianna":216,"Geraldine":705,"Owner":705},"2026-12-16":{"Wilmer":140,"Mhaiy":412,"Lhen":220,"Naj":467,"Phoebe":80,"JD":40,"Regene":183,"Oliver":223,"Shout":223,"Cay":40,"Jhianna":40,"Geraldine":200,"Owner":200},"2026-12-17":{"Wilmer":175,"Mhaiy":536,"Lhen":509,"Naj":330,"JD":50,"Oliver":275,"Shout":225,"Cay":100,"Jhianna":100,"Geraldine":250,"Owner":250}};
+const tipFixedDay=e=>e.type!=='tip_pay'&&TIP_FIXED[e.date]?e.date:null;
+function tipFixedAdd(tot,add){for(const [d,t] of Object.entries(tot)){const f=TIP_FIXED[d];let rest=t;for(const [n,v] of Object.entries(f)){add(n,v,d);rest=round2(rest-v)}if(Math.abs(rest)>0.001)add(FUND,rest,d)}}
 function tipCounts(e,tpt){return !weeklyPaid(e)&&e.date>tpt}/* a weekly payout clears its whole period, so neither it nor the days it paid count */
 const lastTipPaidTo=()=>liveEntries().filter(e=>e.type==='tip_pay').map(tipPeriodTo).sort().pop()||null;
 /* Weekly tip payout: everyone is paid a whole peso, rounded up; the Incentive fund pays for the rounding (its payout is smaller). */
@@ -594,7 +601,7 @@ function weeklySplit(){const tb=Object.entries(balances().tipsBy||{}).filter(([,
  const fundHeld=round2((tb.find(([n])=>n===FUND)||[0,0])[1]),held=round2(tb.reduce((x,[,v])=>x+v,0)),extra=round2(rows.reduce((x,r)=>x+r.pay-r.held,0));
  const fundPay=Math.floor(round2(fundHeld-extra)+1e-9);const total=rows.reduce((x,r)=>x+r.pay,0)+fundPay;return{rows,fundHeld,fundPay,extra,held,total}}const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};
 /* Nobody of that role working, or the person was off that day: the share goes to the Incentive fund. */
-function tipTo(p,v,day){if(day>=tipPolicyFrom())return tipToPolicy(p,v,day);const fx=tipFix(day);const one=n=>onRoster(n,day)&&!onShift(day,n)?FUND:n;if(fx.alias[p])return [[one(fx.alias[p]),v]];const r=fx.group[p];if(!r)return [[one(p),v]];const ppl=roleMembers(r,day).filter(n=>onShift(day,n));if(!ppl.length)return [[FUND,v]];const each=Math.floor(v/ppl.length);return ppl.map((n,i)=>[n,i===ppl.length-1?round2(v-each*(ppl.length-1)):each])}
+function tipTo(p,v,day){if(day>=tipPolicyFrom())return tipToPolicy(p,v,day);p=String(p).replace(/ · share$/,'');const fx=tipFix(day);const one=n=>onRoster(n,day)&&!onShift(day,n)?FUND:n;if(fx.alias[p])return [[one(fx.alias[p]),v]];const r=fx.group[p];if(!r)return [[one(p),v]];const ppl=roleMembers(r,day).filter(n=>onShift(day,n));if(!ppl.length)return [[FUND,v]];const each=Math.floor(v/ppl.length);return ppl.map((n,i)=>[n,i===ppl.length-1?round2(v-each*(ppl.length-1)):each])}
 /* Tip policy (Geraldine, 16 Dec 2026), for business days from tipPolicyFrom():
    - Day off: no tips that day, the share goes to the Incentive fund. Absent: no tips, in any group.
    - Service (F&B) and Cage share with everyone in their group, day off included; only absent people are left out.
@@ -603,23 +610,27 @@ function tipTo(p,v,day){if(day>=tipPolicyFrom())return tipToPolicy(p,v,day);cons
 const tipPolicyFrom=()=>settings().tipPolicyFrom||'2026-12-16';
 const SHARE_ON_DAY_OFF=/cage|cashier|service|f&b|fnb/i;
 const groupOn=(n,day)=>{const ts=tipStaffAt(day);for(const [r,x] of [...ts.pool,...ts.personal])if(x.includes(n))return r;return ''};
-function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day);
+/* The % shares of the dealer tips are marked " · share" at the close (from 18 Dec 2026). A share is lost on a day off or when absent
+   (it goes to the Incentive fund, or to the acting Floor); department tips (FnB Service, Cashier…) are still shared with day-off staff. */
+const SHARE_TAG=' · share';
+function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day),strict=String(p).endsWith(SHARE_TAG);if(strict)p=p.slice(0,-SHARE_TAG.length);
  /* Service / Cage go by the tip line (Cashier, FnB Service…) or the person's group, since the Cage line may be split among a group with another name. */
- const gets=(n,share)=>!ab.includes(n)&&(!offOn(day).includes(n)||share||SHARE_ON_DAY_OFF.test(groupOn(n,day)));
+ const gets=(n,share)=>!ab.includes(n)&&(!offOn(day).includes(n)||(!strict&&(share||SHARE_ON_DAY_OFF.test(groupOn(n,day)))));
  const actors=g=>Object.keys(act).filter(n=>act[n]===g&&!ab.includes(n));
  const split=(amt,ppl)=>{const each=Math.floor(amt/ppl.length*100)/100;return ppl.map((n,i)=>[n,i===ppl.length-1?round2(amt-each*(ppl.length-1)):each])};
  const plusActors=(out,g,each)=>{for(const a of actors(g))if(!out.some(([n])=>n===a))out.push([a,each],[FUND,-each]);return out};
  const person=n=>{if(!onRoster(n,day))return [[n,v]];const g=groupOn(n,day);if(gets(n))return plusActors([[n,v]],g,v);const a=actors(g);return a.length?split(v,a):[[FUND,v]]};
  if(fx.alias[p])return person(fx.alias[p]);const r=fx.group[p];if(!r)return person(p);
- const share=SHARE_ON_DAY_OFF.test(p)||SHARE_ON_DAY_OFF.test(r),ppl=roleMembers(r,day).filter(n=>gets(n,share));if(!ppl.length){const a=actors(r);return a.length?split(v,a):[[FUND,v]]}
+ const share=!strict&&(SHARE_ON_DAY_OFF.test(p)||SHARE_ON_DAY_OFF.test(r)),ppl=roleMembers(r,day).filter(n=>gets(n,share));if(!ppl.length){const a=actors(r);return a.length?split(v,a):[[FUND,v]]}
  const out=split(v,ppl);return plusActors(out,r,Math.floor(v/ppl.length*100)/100)}
 const roleOf=n=>{const ts=tipStaff();for(const [r,x] of [...ts.pool,...ts.personal])if(x.some(y=>y.toLowerCase()===String(n).toLowerCase()))return r;return ''};
 const parseRoles=t=>String(t||'').split('\n').map(l=>l.trim()).filter(Boolean).map(l=>{const i=l.indexOf(':');return i<0?null:[l.slice(0,i).trim(),l.slice(i+1).split(',').map(x=>x.trim()).filter(Boolean)]}).filter(x=>x&&x[0]);
 function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&S.role!=='staff',b=balances(),by=b.tipsBy||{};
  const today=bizDay(),wk=tipWeek(today),dflt=today===wk[0]?tipWeek(addDay(today,-1)):wk;/* a tip week runs Monday to Sunday; on Monday (payout day) show the week being paid */
  const from=S.tipFrom||dflt[0],to=S.tipTo||dflt[1];const days=[];{let d=new Date(from+'T00:00:00Z');const e=new Date(to+'T00:00:00Z');while(d<=e&&days.length<62){days.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}}
- const earn={},paid={};for(const e of liveEntries()){if(e.type==='tip_pay'&&(weeklyPaid(e)?e.date<=TIP_PAID_SET:e.date<=TIP_PAID_BASE))continue;/* payouts of the tips up to 11 Dec are not this period's */const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
-  if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
+ const earn={},paid={},fixE={};for(const e of liveEntries()){if(e.type==='tip_pay'&&(weeklyPaid(e)?e.date<=TIP_PAID_SET:e.date<=TIP_PAID_BASE))continue;/* payouts of the tips up to 11 Dec are not this period's */const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
+  if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;if(tipFixedDay(e)){for(const l of e.legs||[])if(l.a==='tipsheld'&&l.p&&l.v)fixE[e.date]=round2((fixE[e.date]||0)+l.v);continue}for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
+ tipFixedAdd(fixE,(n,v,d)=>{earn[n]=earn[n]||{};earn[n][d]=round2((earn[n][d]||0)+v)});
  const listed=new Set([...ts.pool,...ts.personal].flatMap(([,n])=>n.map(x=>x.toLowerCase())));
  const others=[...new Set([...Object.keys(earn),...Object.keys(by).filter(n=>Math.abs(by[n])>.004)])].filter(n=>!listed.has(n.toLowerCase())).sort();
  const groups=[...ts.pool.map(([r,n])=>[r,n,'Contribution pool 按比例分配']),...ts.personal.map(([r,n])=>[r,n,'Keeps personal tips 個人小費自留']),...(others.length?[['Shares and others 分配份額與其他',others,'']]:[])];
@@ -657,7 +668,7 @@ function tipsRecParse(q){const rd=t=>String(t||'').split('\n').map(l=>l.trim()).
    (every dealer line with a name and an amount, 0 included). Otherwise each dealer keeps their % of their own tips. */
 function tipAlloc(dealers,personal,pooled){const out={};const tp=tipPeople(),dr=dealerRole();const rows=(dealers||[]).filter(r=>r.n.trim()&&num(r.a)>0);const pool=round2(rows.reduce((s,r)=>s+num(r.a),0));
  const onDuty=[...new Set((dealers||[]).filter(r=>r.n.trim()&&String(r.a==null?'':r.a).trim()!=='').map(r=>r.n.trim()))];
- for(const [role,pc] of tipSplit()){if(role===dr){if(pooled&&onDuty.length){const amt=round2(pool*pc/100),each=Math.floor(amt/onDuty.length*100)/100;onDuty.forEach((n,i)=>{out[n]=round2((out[n]||0)+(i===onDuty.length-1?round2(amt-each*(onDuty.length-1)):each))})}else for(const r of rows){const n=r.n.trim();out[n]=round2((out[n]||0)+round2(num(r.a)*pc/100))}continue}const amt=round2(pool*pc/100);const names=(tp[role]&&tp[role].length)?tp[role]:[role];const each=Math.floor(amt/names.length*100)/100;names.forEach((n,i)=>{const v=i===names.length-1?round2(amt-each*(names.length-1)):each;out[n]=round2((out[n]||0)+v)})}
+ for(const [role,pc] of tipSplit()){if(role===dr){if(pooled&&onDuty.length){const amt=round2(pool*pc/100),each=Math.floor(amt/onDuty.length*100)/100;onDuty.forEach((n,i)=>{out[n]=round2((out[n]||0)+(i===onDuty.length-1?round2(amt-each*(onDuty.length-1)):each))})}else for(const r of rows){const n=r.n.trim();out[n]=round2((out[n]||0)+round2(num(r.a)*pc/100))}continue}const amt=round2(pool*pc/100);const names=(tp[role]&&tp[role].length)?tp[role]:[role];const each=Math.floor(amt/names.length*100)/100;names.forEach((n,i)=>{const v=i===names.length-1?round2(amt-each*(names.length-1)):each,k=/incentive/i.test(n)?n:n+SHARE_TAG;out[k]=round2((out[k]||0)+v)})}
  for(const r of personal){const n=r.n.trim();if(n&&num(r.a)>0)out[n]=round2((out[n]||0)+num(r.a))}
  /* Tips are chips, so the shares must add up to exactly the chips handed in. Shares keep their centavos day by day;
     the Monday payout rounds each person up to a whole peso and the Incentive fund pays the rounding (weeklySplit).
