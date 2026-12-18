@@ -122,9 +122,9 @@ function vIssue() {
       <div class="row noprint" style="margin-top:10px"><button onclick="window.print()">🖨 Print</button><button data-act="issued-ok" class="go">OK · next</button></div></div>`;
     return h;
   }
-  h += `<div class="card"><label>Why is the ticket given? 出票原因</label><div class="seg">${S.meta.hand_reasons.map((r) => `<button data-reason="${r}" class="${f.reason === r ? 'on' : ''}">${esc(S.meta.reasons[r])} ${esc(ZH[r] || '')}</button>`).join('')}</div>
+  h += `<div class="card"><label>Why is the ticket given? 出票原因</label><div class="seg">${S.meta.hand_reasons.filter((r) => r === 'presale' || S.f.reason === r).map((r) => `<button data-reason="${r}" class="${f.reason === r ? 'on' : ''}">${esc(S.meta.reasons[r])} ${esc(ZH[r] || '')}</button>`).join('')}</div>
     <div class="sub" style="margin-top:6px">${f.reason === 'presale' ? 'The guest pays now for a tournament later. Cash → cash float, owed until used. No refunds. Anyone holding the ticket may use it.' : 'Free ticket: the cost (its value) goes into the member\'s Rewards now. If it expires unused, the cost is taken back. A supervisor must approve.'}
-      Tournament prize tickets come from the tournament (when the prize is paid); promotion tickets from Redeem.</div>
+      <b>Free tickets</b> (compensation, marketing, leaderboard) are issued in Admin → Rewards → Tournament Tickets. Prize tickets come from the tournament (when the prize is paid); promotion tickets from Redeem.</div>
     <div class="tap" style="margin-top:12px"><div class="icon">💳</div><div style="flex:1;min-width:260px"><b>${isFree ? 'Member (required)' : 'Member (optional)'}</b> — tap the card, or type a number / name.
       <div style="position:relative;margin-top:8px;max-width:420px"><input id="q" placeholder="Member number or name" value="${esc(S.q)}" style="width:100%" autocomplete="off">
       ${S.sugg.length ? `<div class="sugg">${S.sugg.map((x) => `<button data-pick="${esc(x.member_no)}"><b>${esc(x.nick_label || x.nickname || x.name)}</b> <span class="sub">${esc(x.member_no)} · ${esc(x.name)}${x.nationality ? ' · ' + esc(x.nationality) : ''}</span></button>`).join('')}</div>` : ''}</div>

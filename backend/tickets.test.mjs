@@ -184,4 +184,22 @@ assert.equal(r.status, 409); assert.match(r.body.error, /already used/);
 // Promotion tickets cannot be cancelled here (Redeem gives the points back); prize tickets neither.
 assert.equal((await call(`/tickets/${prizeT2}/void`, 'POST', { reason: 'x', approved_by: 'Joy' }, maria)).status, 409);
 
+// Admin → Rewards → Tournament Tickets: each ticket gets a serial and shows in Admin → Tickets; voiding the reward cancels it.
+r = await call('/rewards/issue', 'POST', { member_no: 'EV-000008', type: 'tournament_ticket', amount: 1200, qty: 2, detail: 'Christmas raffle', ticket_reason: 'marketing', valid_to: '2027-01-31', only_for: 'SuperSunday' }, maria);
+assert.equal(r.status, 403, 'staff without an approver: not issued');
+r = await call('/rewards/issue', 'POST', { member_no: 'EV-000008', type: 'tournament_ticket', amount: 1200, qty: 2, detail: 'Christmas raffle', ticket_reason: 'marketing', valid_to: '2027-01-31', only_for: 'SuperSunday' }, mgr);
+assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.tickets.length, 2);
+const [rw1, rw2] = r.body.tickets.map((x) => x.serial);
+t = row(rw1);
+assert.equal(t.reason, 'marketing'); assert.equal(t.valid_to, '2027-01-31'); assert.equal(t.only_for, 'SuperSunday'); assert.equal(t.value, 1200);
+const rwRow = sql.prepare('SELECT * FROM rewards WHERE id=?').get(t.reward_id);
+assert.equal(rwRow.amount, 1200); assert.match(rwRow.detail, new RegExp('Christmas raffle · ticket ' + rw1)); assert.ok(rwRow.approved_at);
+assert.equal(sql.prepare("SELECT COUNT(*) n FROM rewards WHERE detail LIKE '%Christmas raffle%'").get().n, 2, 'one reward per ticket');
+r = await call('/tickets?q=EV-000008', 'GET', null, mgr);
+assert.deepEqual(r.body.tickets.map((x) => x.serial).sort(), [rw1, rw2].sort());
+assert.equal(r.body.tickets[0].member_no, 'EV-000008'); assert.ok(r.body.tickets[0].issued_day && r.body.tickets[0].valid_to);
+assert.equal((await call('/rewards/' + t.reward_id + '/void', 'POST', { reason: 'wrong member' }, boss)).status, 200);
+assert.equal(row(rw1).status, 'void'); assert.equal(row(rw2).status, 'issued');
+assert.equal((await call(`/tickets/${rw2}/void`, 'POST', { reason: 'not needed' }, mgr)).status, 200, 'a manager cancels without picking a supervisor');
+
 console.log('PASS tickets: serials, issue (free / presale), use at buy-in (bearer, value, only-for, expiry, double use), money, cancel, edit, expiry, prize tickets');

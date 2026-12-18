@@ -159,6 +159,35 @@ export function unuseStmts(env, txId) {
   ];
 }
 
+/* ---------------- free tickets (Rewards and Cage → Tickets) ---------------- */
+// Each free ticket = one Rewards record (its cost, approved) + one numbered ticket linked to it, written together.
+// o: { member, groupId, qty, value, validTo, onlyFor, reason, note, detail, givenAt, user, approver }
+export async function issueFreeTickets(env, now, o) {
+  const who = `${o.member.nickname || displayName(o.member)} #${o.member.member_no}`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    const stmts = [], sns = await newSerials(env, now, o.qty);
+    for (const sn of sns) {
+      const detail = str(`${o.detail || REASONS[o.reason] + ': tournament ticket'} · ticket ${sn.serial}${o.onlyFor ? ' (only ' + o.onlyFor + ')' : ''}${o.note && !o.detail ? ' · ' + o.note : ''}`, 180);
+      stmts.push(env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .bind(o.member.id, o.groupId || null, 'tournament_ticket', detail, o.value, o.givenAt || now, str(o.user || 'staff', 60), o.approver, now, now));
+      stmts.push(insertTicket(env, now, sn, { value: o.value, only_for: o.onlyFor, valid_to: o.validTo, reason: o.reason, source: o.source || '', member_id: o.member.id, note: o.note || o.detail || '',
+        issued_by: o.user, approved_by: o.approver, rewardFromLast: true }));
+    }
+    stmts.push(auditStmt(env, now, o.user || 'staff', 'ticket.issue', `${sns.map((x) => x.serial).join(', ')} · ${peso(o.value)} each · ${REASONS[o.reason]} · ${who} · approved by ${o.approver}${o.note || o.detail ? ' · ' + (o.note || o.detail) : ''}`, o.member.id));
+    try { await env.DB.batch(stmts); } catch (e) { if (isSerialClash(e) && attempt < 2) continue; throw e; }
+    return sns.map((x) => ({ serial: x.serial, value: o.value, valid_to: o.validTo, only_for: o.onlyFor }));
+  }
+  throw err('Too many tickets issued at once. Try again.', 409);
+}
+// The ticket fields from a form: value, how many, valid until, only for. Throws a readable error.
+export function ticketFields(b, now, valueKey = 'value') {
+  const value = Number(b[valueKey]), qty = Number(b.qty || 1), today = cageDay(now), validTo = str(b.valid_to, 10) || addDays(today, DEFAULT_DAYS);
+  if (!Number.isSafeInteger(value) || value <= 0 || value > 1000000) throw err('Value: a whole number of pesos.');
+  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 20) throw err('How many: 1 to 20.');
+  if (!DAY_RE.test(validTo) || validTo < today) throw err('Valid until: today or later.');
+  return { value, qty, validTo, onlyFor: str(b.only_for, 80) };
+}
+
 /* ---------------- API ---------------- */
 const isManager = (role) => role === 'admin' || role === 'master';
 const out = (t) => ({
@@ -171,6 +200,7 @@ const out = (t) => ({
 const SELECT = `SELECT k.*, m.member_no, m.nickname m_nick, m.surname m_surname, m.middle_name m_middle, m.family_name m_family, u.member_no u_no, u.nickname u_nick, t.name used_tourney
   FROM tickets k LEFT JOIN members m ON m.id=k.member_id LEFT JOIN members u ON u.id=k.used_member_id LEFT JOIN tourneys t ON t.id=k.used_tourney_id`;
 
+export const TICKET_REASONS_FREE = ['compensation', 'marketing', 'leaderboard', 'other'];
 export const isTicketsPath = (p) => p === '/tickets' || p.startsWith('/tickets/');
 
 export async function handleTickets(req, env, path, now, reply, user, role) {
@@ -235,7 +265,7 @@ async function route(req, env, path, now, reply, user, role) {
   if (parts[2] === 'void' && write) {
     const b = await body(req), reason = str(b.reason, 200);
     if (!reason) throw err('Write why the ticket is cancelled.');
-    const by = role === 'master' ? str(user || 'owner', 60) : await approverName(env, b.approved_by);
+    const by = isManager(role) && !b.approved_by ? str(user || 'manager', 60) : await approverName(env, b.approved_by);
     if (!by) throw err('Choose the supervisor who approved.', 403);
     if (t.status !== 'issued') throw err(`This ticket is ${t.status}: only a ticket not used yet can be cancelled.`, 409);
     if (t.reason === 'promo') throw err('This ticket came from promotion points: cancel it in Redeem → Ledger (the points go back to the player).', 409);
@@ -267,12 +297,8 @@ async function route(req, env, path, now, reply, user, role) {
 async function issue(env, now, user, role, b) {
   const reason = HAND_REASONS.includes(b.reason) ? b.reason : null;
   if (!reason) throw err('Choose why the ticket is given.');
-  const value = Number(b.value), qty = Number(b.qty || 1);
-  if (!Number.isSafeInteger(value) || value <= 0 || value > 1000000) throw err('Value: a whole number of pesos.');
-  if (!Number.isSafeInteger(qty) || qty < 1 || qty > 20) throw err('How many: 1 to 20.');
-  const today = cageDay(now), validTo = str(b.valid_to, 10) || addDays(today, DEFAULT_DAYS);
-  if (!DAY_RE.test(validTo) || validTo < today) throw err('Valid until: today or later.');
-  const note = str(b.note, 200), onlyFor = str(b.only_for, 80);
+  const { value, qty, validTo, onlyFor } = ticketFields(b, now);
+  const note = str(b.note, 200);
   let member = null;
   if (b.member_no) {
     member = await env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(b.member_no)).first();
@@ -285,25 +311,19 @@ async function issue(env, now, user, role, b) {
   if (FREE(reason) && !approver) throw err('Choose the supervisor who approved.', 403);
   if (!FREE(reason) && b.approved_by && !approver) throw err('Choose a supervisor from the list.', 403);
   const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : holder || 'walk-in';
-  const source = reason === 'presale' ? 'Sold at the cage' : str(b.source, 160);
-  const g = member ? await env.DB.prepare('SELECT group_id FROM member_group_history WHERE member_id=? AND effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1').bind(member.id, now).first() : null;
-
+  if (FREE(reason)) {
+    const g = await env.DB.prepare('SELECT group_id FROM member_group_history WHERE member_id=? AND effective_from<=? ORDER BY effective_from DESC, id DESC LIMIT 1').bind(member.id, now).first();
+    const tickets = await issueFreeTickets(env, now, { member, groupId: g ? g.group_id : member.group_id, qty, value, validTo, onlyFor, reason, note, user, approver });
+    return { ok: true, tickets };
+  }
   for (let attempt = 0; attempt < 3; attempt++) {
     const stmts = [], sns = await newSerials(env, now, qty);
     for (const sn of sns) {
-      let fields = { value, only_for: onlyFor, valid_to: validTo, reason, source, member_id: member ? member.id : null, holder, note, issued_by: user, approved_by: approver };
-      if (FREE(reason)) {
-        stmts.push(env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-          .bind(member.id, g ? g.group_id : member.group_id, 'tournament_ticket', str(`${REASONS[reason]}: ticket ${sn.serial}${onlyFor ? ' (' + onlyFor + ')' : ''}${note ? ' · ' + note : ''}`, 180), value, now, str(user || 'staff', 60), approver, now, now));
-        fields.rewardFromLast = true;
-      } else {
-        // Presale: the cash goes into the cash float. It is not income: the house owes the holder a tournament entry.
-        const c = cageEntry(env, now, user, { type: 'ticket_sale', method: 'cash', medium: 'cash', amount: value, legs: [{ a: 'cf', m: 'cash', v: value }], pl: null, memberNo: member ? member.member_no : '',
-          summary: `Tournament ticket ${sn.serial} sold · ${who} · ${peso(value)} cash → cash float (owed until used; no refund)${onlyFor ? ' · for ' + onlyFor : ''}${note ? ' · ' + note : ''}` });
-        stmts.push(...c.stmts);
-        fields = { ...fields, paid_amount: value, cage_id: c.cid };
-      }
-      stmts.push(insertTicket(env, now, sn, fields));
+      // Presale: the cash goes into the cash float. It is not income: the house owes the holder a tournament entry.
+      const c = cageEntry(env, now, user, { type: 'ticket_sale', method: 'cash', medium: 'cash', amount: value, legs: [{ a: 'cf', m: 'cash', v: value }], pl: null, memberNo: member ? member.member_no : '',
+        summary: `Tournament ticket ${sn.serial} sold · ${who} · ${peso(value)} cash → cash float (owed until used; no refund)${onlyFor ? ' · for ' + onlyFor : ''}${note ? ' · ' + note : ''}` });
+      stmts.push(...c.stmts, insertTicket(env, now, sn, { value, only_for: onlyFor, valid_to: validTo, reason, source: 'Sold at the cage', member_id: member ? member.id : null, holder, note,
+        issued_by: user, approved_by: approver, paid_amount: value, cage_id: c.cid }));
     }
     stmts.push(auditStmt(env, now, user || 'staff', 'ticket.issue', `${sns.map((x) => x.serial).join(', ')} · ${peso(value)} each · ${REASONS[reason]} · ${who}${approver ? ' · approved by ' + approver : ''}${note ? ' · ' + note : ''}`, member ? member.id : null));
     try { await env.DB.batch(stmts); } catch (e) { if (isSerialClash(e) && attempt < 2) continue; throw e; }
