@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import worker from './worker.mjs';
 import { staffSql } from './create-staff.mjs';
 import * as C from '../tournament/core.js';
-import { normSerial, useProblem, cageDay } from './tickets.mjs';
+import { normSerial, useProblem, cageDay, newSerials } from './tickets.mjs';
 
 const sql = new DatabaseSync(':memory:');
 const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8');
@@ -27,9 +27,10 @@ const row = (serial) => sql.prepare('SELECT * FROM tickets WHERE serial=?').get(
 const now = Math.floor(Date.now() / 1000), today = cageDay(now);
 
 // Serial format: typed in any way, read the same.
-assert.equal(normSerial('t26-00042-k7m'), 'T26-00042-K7M'); assert.equal(normSerial(' T26 00042 K7M '), 'T26-00042-K7M'); assert.equal(normSerial('T2600042K7M'), 'T26-00042-K7M');
+assert.equal(normSerial('26-12-001-a'), '26-12-001-A'); assert.equal(normSerial(' 26 12 006 c '), '26-12-006-C'); assert.equal(normSerial('2612001A'), '26-12-001-A'); assert.equal(normSerial('27-01-1000-K'), '27-01-1000-K');
+assert.equal(normSerial('26-13-001-A'), '', 'no month 13'); assert.equal(normSerial('26-12-001'), '', 'the letter is needed');
 assert.equal(normSerial('26-00042'), ''); assert.equal(normSerial(''), '');
-const base = { serial: 'T26-00001-AAA', status: 'issued', value: 1200, valid_to: '2027-01-31', only_for: '' };
+const base = { serial: '26-12-001-A', status: 'issued', value: 1200, valid_to: '2027-01-31', only_for: '' };
 assert.equal(useProblem(base, { price: 1200, tname: 'Fun Friday', day: '2026-12-20' }), '');
 assert.match(useProblem(base, { price: 1500, tname: 'X', day: '2026-12-20' }), /worth ₱1,200; this costs ₱1,500/);
 assert.match(useProblem({ ...base, only_for: 'SuperSunday' }, { price: 1000, tname: 'Fun Friday', day: '2026-12-20' }), /only for "SuperSunday"/);
@@ -50,7 +51,7 @@ assert.equal(r.status, 403);
 r = await call('/tickets/issue', 'POST', { reason: 'compensation', value: 1200, member_no: '1', approved_by: 'cey', note: 'table broke' }, maria);
 assert.equal(r.status, 200, JSON.stringify(r.body));
 const comp = r.body.tickets[0].serial;
-assert.match(comp, new RegExp(`^T${today.slice(2, 4)}-00001-[A-Z0-9]{3}$`));
+assert.match(comp, new RegExp(`^${today.slice(2, 7)}-001-[ACDEFGHJKMNPQRTUVWXY]$`), 'YY-MM-001-letter');
 assert.equal(r.body.tickets[0].valid_to > today, true, 'valid 90 days by default');
 let t = row(comp);
 assert.equal(t.approved_by, 'Cey'); assert.equal(t.reason, 'compensation');
@@ -59,7 +60,7 @@ assert.equal(rw.type, 'tournament_ticket'); assert.equal(rw.amount, 1200); asser
 assert.equal(r.status, 200);
 // Several at once, numbered one after the other.
 r = await call('/tickets/issue', 'POST', { reason: 'marketing', value: 600, qty: 3, member_no: '2', approved_by: 'Joy', only_for: 'Fun Friday' }, maria);
-assert.deepEqual(r.body.tickets.map((x) => x.serial.slice(4, 9)), ['00002', '00003', '00004']);
+assert.deepEqual(r.body.tickets.map((x) => x.serial.slice(6, 9)), ['002', '003', '004']);
 const [mk1, mk2, mk3] = r.body.tickets.map((x) => x.serial);
 
 // Presale: cash into the cash float, not income; no member or supervisor needed.
@@ -79,7 +80,7 @@ r = await call('/tickets?status=open', 'GET', null, maria);
 assert.equal(r.body.outstanding.count, 6); assert.equal(r.body.outstanding.value, 1200 + 3 * 600 + 2400); assert.equal(r.body.outstanding.presale_cash, 2400);
 r = await call('/tickets/' + pre.toLowerCase(), 'GET', null, maria);
 assert.equal(r.body.ticket.serial, pre); assert.equal(r.body.ticket.member_name, 'Walk-in Ken'); assert.ok(r.body.log.some((l) => l.action === 'ticket.issue'));
-assert.equal((await call('/tickets/T26-99999-ZZZ', 'GET', null, maria)).status, 404);
+assert.equal((await call('/tickets/26-12-999-Z', 'GET', null, maria)).status, 404);
 
 // Use at a tournament (1000 + 200): free ticket books nothing; presale books its fee at 70%; both move the pool part.
 r = await call('/tournament/create', 'POST', { name: 'Fun Friday 600', config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 }, rebuy: { enabled: true, contrib: 1000, fee: 200, stack: 10000 }, addon: { enabled: true, contrib: 600, fee: 0, stack: 10000, max: 1 } } }, maria);
@@ -228,4 +229,7 @@ assert.deepEqual((await call(`/tickets/for?tourney=${xmas}&member_no=EV-000007`,
 sql.prepare("UPDATE tourneys SET status='finished' WHERE id=?").run(pt);
 assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', type: 'tournament_ticket', amount: 1200, detail: 'x', for_tourney_id: pt }, mgr)).status, 400, 'not for a finished tournament');
 
+// A new month starts again at 001 (business month: 1 Jan 2027 10:00 Manila is still 31 Dec).
+assert.match((await newSerials(env, Date.UTC(2027, 0, 5, 6) / 1000, 1))[0].serial, /^27-01-001-[A-Z]$/);
+assert.match((await newSerials(env, Date.UTC(2027, 0, 1, 2) / 1000, 1))[0].serial, /^26-12-\d{3}-[A-Z]$/);
 console.log('PASS tickets: serials, issue (free / presale), use at buy-in (bearer, value, only-for, expiry, double use), money, cancel, edit, expiry, prize tickets');

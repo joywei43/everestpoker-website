@@ -148,7 +148,7 @@ function vIssue() {
 /* ---------------- look up ---------------- */
 function vLook() {
   const x = S.found;
-  let h = `<div class="card"><div class="row"><div style="flex:1;min-width:240px"><label>Serial number on the ticket 門票序號</label><input id="look" placeholder="T26-00042-K7M" value="${esc(S.look)}" style="width:100%;font-size:20px;letter-spacing:.06em;text-transform:uppercase" autocomplete="off"></div><button class="go" data-act="look">Check 查詢</button></div>
+  let h = `<div class="card"><div class="row"><div style="flex:1;min-width:240px"><label>Serial number on the ticket 門票序號</label><input id="look" placeholder="26-12-001-A" value="${esc(S.look)}" style="width:100%;font-size:20px;letter-spacing:.06em;text-transform:uppercase" autocomplete="off"></div><button class="go" data-act="look">Check 查詢</button></div>
     ${S.msg && S.tab === 'look' ? `<div class="note ${S.msg.kind}">${esc(S.msg.text)}</div>` : ''}</div>`;
   if (!x) return h;
   const t = x.ticket, a = S.act;

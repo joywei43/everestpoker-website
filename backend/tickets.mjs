@@ -1,4 +1,4 @@
-// Tournament tickets with a serial number (e.g. T26-00042-K7M).
+// Tournament tickets with a serial number (e.g. 26-12-001-A).
 // A ticket is a bearer ticket: whoever hands it in at the cage may use it (認票不認人). The member it was issued to is
 // kept for tracking only. Every ticket records why it was given (prize, promotion, presale, …), who gave it and who approved.
 //
@@ -30,7 +30,7 @@ export const REASONS = {
 const HAND_REASONS = ['presale', 'leaderboard', 'compensation', 'marketing', 'other'];
 const FREE = (reason) => reason !== 'presale' && reason !== 'prize';
 export const DEFAULT_DAYS = 90;
-const CODE = 'ACDEFGHJKMNPQRTUVWXY3479'; // no 0/O, 1/I/L, 2/Z, 5/S, 6/G, 8/B: easy to read when written by hand
+const LETTERS = 'ACDEFGHJKMNPQRTUVWXY'; // no B, I, L, O, S, Z: never mistaken for a digit when written by hand
 const all = async (s) => (await s.all()).results || [];
 const err = (message, status = 400) => Object.assign(new Error(message), { status });
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -45,22 +45,23 @@ export function cageDay(now) {
 export const addDays = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
 const manilaTime = (now) => new Date((now + 8 * 3600) * 1000).toISOString().slice(11, 16);
 
-// 't26-00042-k7m', 'T2600042K7M', ' T26 00042 K7M ' → 'T26-00042-K7M'; '' when it is not a serial.
+// '26-12-001-a', '2612001A', ' 26 12 001 A ' → '26-12-001-A'; '' when it is not a serial.
 export function normSerial(s) {
   const t = String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-  const m = /^T(\d{2})(\d{5,6})([A-Z0-9]{3})$/.exec(t);
-  return m ? `T${m[1]}-${m[2]}-${m[3]}` : '';
+  const m = /^(\d{2})(0[1-9]|1[0-2])(\d{3,4})([A-Z])$/.exec(t);
+  return m ? `${m[1]}-${m[2]}-${m[3]}-${m[4]}` : '';
 }
-const code3 = () => Array.from(crypto.getRandomValues(new Uint8Array(3)), (b) => CODE[b % CODE.length]).join('');
+const letter = () => LETTERS[crypto.getRandomValues(new Uint8Array(1))[0] % LETTERS.length];
 const rand10 = () => Array.from(crypto.getRandomValues(new Uint8Array(10)), (b) => 'abcdefghijklmnopqrstuvwxyz0123456789'[b % 36]).join('');
 
-// Serials: T + year + '-' + number of the year (00001, 00002, …) + '-' + three random letters, so a serial cannot be made up
-// from the one before it (tickets are bearer tickets). Two counters at once may pick the same number: the unique index
-// stops the second batch and the caller tries again with the next number.
+// Serials (owner, 19 Dec 2026): YY-MM-NNN-L. YY-MM = the business month it is issued in; NNN = number in that month
+// (001, 002, …, starting again every month; a 4th digit after 999); L = one random letter, so a serial cannot be made up
+// from the one before it (tickets are bearer tickets). The 'year' column holds the month key 'YY-MM'. Two counters at once
+// may pick the same number: the unique index stops the second batch and the caller tries again with the next number.
 export async function newSerials(env, now, n) {
-  const year = cageDay(now).slice(2, 4);
-  const r = await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM tickets WHERE year=?').bind(year).first();
-  return Array.from({ length: n }, (_, i) => { const seq = Number(r.m) + 1 + i; return { year, seq, serial: `T${year}-${String(seq).padStart(5, '0')}-${code3()}` }; });
+  const month = cageDay(now).slice(2, 7); // '26-12'
+  const r = await env.DB.prepare('SELECT COALESCE(MAX(seq),0) AS m FROM tickets WHERE year=?').bind(month).first();
+  return Array.from({ length: n }, (_, i) => { const seq = Number(r.m) + 1 + i; return { year: month, seq, serial: `${month}-${String(seq).padStart(3, '0')}-${letter()}` }; });
 }
 export const isSerialClash = (e) => /UNIQUE/i.test(String(e && e.message)) && /tickets/i.test(String(e && e.message));
 // rewardFromLast / prizeFromLast: take the id of the row inserted just before it in the same batch (the Rewards record /

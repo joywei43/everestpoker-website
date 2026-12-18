@@ -233,7 +233,7 @@ async function register(env, id, now, user, b) {
   const promo = ['feewaived', 'special', 'dress'].includes(b.promo) ? b.promo : '';
   // Paid with a ticket: the serial number written on it (every ticket is tracked; see tickets.mjs).
   const tSerial = b.method === 'ticket' ? normSerial(b.ticket_serial) : '';
-  if (b.method === 'ticket' && !tSerial) throw err('Type the serial number written on the ticket (like T26-00042-K7M).');
+  if (b.method === 'ticket' && !tSerial) throw err('Type the serial number written on the ticket (like 26-12-001-A).');
   const reason = str(b.reason, 120), approvedBy = promo && promo !== 'dress' ? okApprover(await approversOf(env), b.approved_by) : '';
   if (promo && promo !== 'dress') {
     if (!approvedBy) throw err('Choose the supervisor who approved it.');
