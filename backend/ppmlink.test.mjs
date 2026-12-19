@@ -179,3 +179,41 @@ assert.equal((await call('/ppm', 'PUT', { version: ppm.version, tables: ppm.tabl
   assert.ok(cpRow, 'cage player created'); assert.ok(sql.prepare("SELECT 1 FROM cage_docs WHERE coll='entries' AND json_extract(data,'$.type')='chip_hold' AND json_extract(data,'$.player')=?").get(cpRow.id), 'hold recorded in the cage');
 }
 console.log('PASS ppm link: anyone can hold chips, reset with a player seated still saves his game (cage cash-out lands on it), add-on, waiting list, seat, cash-out leaves the seat with session + member play time, retries ignored, public room updated');
+// Undo a Leave / Busted pressed by mistake (the 12/20 MR PARKK case): the player sits back, play time goes on, the history session goes.
+{
+  const { ppmLocal } = await import('./ppmlink.mjs');
+  const P = await mk('Parkk'), Q = await mk('Quinn');
+  let cur = (await call('/ppm', 'GET', null, mary)).body; let tb = structuredClone(cur.tables);
+  const t = tb[0], sid = t.seats.findIndex((x) => x.status === 'idle');
+  const start = ppmLocal(Date.now() - 3 * 3600e3), left = Date.now() - 5 * 60e3;
+  t.sessions.push({ date: start.slice(0, 10), tableId: t.id, tableName: t.name, seatId: sid + 1, memberId: P, startTime: start, endTime: ppmLocal(left), activeSeconds: 10000, restSeconds: 100, durationHMS: '02:46:40', buyInDisplay: '40000', buyInAmount: 40000, transferNote: null, cashOutAmount: 0, busted: true });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: tb }, mary)).status, 200);
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM play_sessions WHERE member_ref=?").get(P).n, 1, 'busted game recorded');
+  // Someone else took that seat: undo asks for another seat.
+  cur = (await call('/ppm', 'GET', null, mary)).body; tb = structuredClone(cur.tables);
+  tb[0].seats[sid] = seat(sid + 1, { memberId: Q, status: 'seated', lastActiveStart: Date.now(), sessionStart: ppmLocal(Date.now()), buyInAmount: 1000 });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: tb }, mary)).status, 200);
+  const body = { table_id: 1, member_id: P, end_time: ppmLocal(left) };
+  let u = await call('/ppm/undo-leave', 'POST', body, mary);
+  assert.equal(u.status, 409); assert.equal(u.body.code, 'seat_taken');
+  const free = tb[0].seats.findIndex((x) => x.status === 'idle') + 1;
+  u = await call('/ppm/undo-leave', 'POST', { ...body, seat_id: free }, mary);
+  assert.equal(u.status, 200, JSON.stringify(u.body));
+  const s = u.body.tables[0].seats[free - 1];
+  assert.equal(s.memberId, P); assert.equal(s.status, 'seated'); assert.equal(s.buyInAmount, 40000); assert.equal(s.sessionStart, start); assert.equal(s.activeSeconds, 10000);
+  assert.ok(Math.abs(s.lastActiveStart - left) < 1000, 'time since the Leave counts as play');
+  assert.ok(!u.body.tables[0].sessions.some((x) => x.memberId === P), 'row gone');
+  assert.equal(sql.prepare("SELECT COUNT(*) n FROM play_sessions WHERE member_ref=?").get(P).n, 0, 'history session deleted');
+  assert.ok(sql.prepare("SELECT 1 FROM audit_log WHERE action='ppm.undo_leave'").get(), 'logged');
+  // Again: gone. An old screen pushing the row back does not re-add it to history.
+  assert.equal((await call('/ppm/undo-leave', 'POST', body, mary)).body.code, 'gone');
+  // Too late (over 30 min) and cashed out by the cage are refused.
+  cur = (await call('/ppm', 'GET', null, mary)).body; tb = structuredClone(cur.tables);
+  const old = ppmLocal(Date.now() - 40 * 60e3);
+  tb[0].sessions.push({ tableId: 1, tableName: 'T1', seatId: 9, memberId: 'Zed', startTime: ppmLocal(Date.now() - 2 * 3600e3), endTime: old, activeSeconds: 10, restSeconds: 0, buyInAmount: 100, transferNote: null, busted: true, cashOutAmount: 0 });
+  tb[0].sessions.push({ tableId: 1, tableName: 'T1', seatId: 9, memberId: 'Yan', startTime: ppmLocal(Date.now() - 2 * 3600e3), endTime: ppmLocal(Date.now() - 60e3), activeSeconds: 10, restSeconds: 0, buyInAmount: 100, transferNote: null, cashOutAmount: 500, closedBy: 'cage' });
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: tb }, mary)).status, 200);
+  assert.equal((await call('/ppm/undo-leave', 'POST', { table_id: 1, member_id: 'Zed', end_time: old }, mary)).body.code, 'late');
+  assert.equal((await call('/ppm/undo-leave', 'POST', { table_id: 1, member_id: 'Yan', end_time: tb[0].sessions.at(-1).endTime }, mary)).body.code, 'cage');
+}
+console.log('PASS ppm undo leave: back in the seat (or a free one), play time continues, history session deleted, refused after 30 min or once the cage paid');
