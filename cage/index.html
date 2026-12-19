@@ -174,6 +174,7 @@ function balances(upTo){
    else{const k=g.a+'_'+g.m;b[k]=(b[k]||0)+chipLegV(e,g)}
   }}
  if(Object.keys(fixTot).length){b.tipsBy=b.tipsBy||{};tipFixedAdd(fixTot,(n,v)=>{b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)})}
+ {b.tipsBy=b.tipsBy||{};tipDayMovesAdd('0000',upTo||'9999',tpt,(n,v)=>{b.tipsBy[n]=round2((b.tipsBy[n]||0)+v)})}
  const il=insLive();if(il)for(const [d,x] of Object.entries(il.days)){if(d<st.openDate||d<INS_LINK||(upTo&&d>upTo)||(lastClose&&d<=lastClose))continue;b.ins_chips=round2((b.ins_chips||0)+x.net)}
  return b}
 /* Days MIDORI's numbers were not typed at the cage come from the Operation Report (Revenue = rake, BBJ collected). */
@@ -617,6 +618,9 @@ const groupOn=(n,day)=>{const ts=tipStaffAt(day);for(const [r,x] of [...ts.pool,
 const SHARE_TAG=' · share';
 /* Shares saved at a close to the wrong person (Who gets each share still listed someone who left): day → {saved name: right person}. */
 const TIP_SHARE_FIX={'2026-12-18':{'Mary Anne':'Cay'}};
+/* Moves agreed after a close: day → [[from, to, ₱]]. 18 Dec was closed before the Reception 2% existed; JD worked, so his 2% (₱91) comes from the Incentive fund. */
+const TIP_DAY_MOVES={'2026-12-18':[[FUND,'JD',91]]};
+function tipDayMovesAdd(from,to,tpt,add){for(const [d,ms] of Object.entries(TIP_DAY_MOVES)){if(d<from||d>to||d<=tpt)continue;for(const [a,b,v] of ms){add(a,-v,d);add(b,v,d)}}}
 function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day);let strict=String(p).endsWith(SHARE_TAG);if(strict)p=p.slice(0,-SHARE_TAG.length);{const fx2=(TIP_SHARE_FIX[day]||{})[p];if(fx2){p=fx2;strict=true}}/* also a close saved before shares were marked */
  /* Service / Cage go by the tip line (Cashier, FnB Service…) or the person's group, since the Cage line may be split among a group with another name. */
  const gets=(n,share)=>!ab.includes(n)&&(!offOn(day).includes(n)||(!strict&&(share||SHARE_ON_DAY_OFF.test(groupOn(n,day)))));
@@ -635,6 +639,7 @@ function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&
  const earn={},paid={},fixE={};for(const e of liveEntries()){if(e.type==='tip_pay'&&(weeklyPaid(e)?e.date<=TIP_PAID_SET:e.date<=TIP_PAID_BASE))continue;/* payouts of the tips up to 11 Dec are not this period's */const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
   if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;if(tipFixedDay(e)){for(const l of e.legs||[])if(l.a==='tipsheld'&&l.p&&l.v)fixE[e.date]=round2((fixE[e.date]||0)+l.v);continue}for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
  tipFixedAdd(fixE,(n,v,d)=>{earn[n]=earn[n]||{};earn[n][d]=round2((earn[n][d]||0)+v)});
+ tipDayMovesAdd(from,to,'',(n,v,d)=>{earn[n]=earn[n]||{};earn[n][d]=round2((earn[n][d]||0)+v)});
  const listed=new Set([...ts.pool,...ts.personal].flatMap(([,n])=>n.map(x=>x.toLowerCase())));
  const others=[...new Set([...Object.keys(earn),...Object.keys(by).filter(n=>Math.abs(by[n])>.004)])].filter(n=>!listed.has(n.toLowerCase())).sort();
  const groups=[...ts.pool.map(([r,n])=>[r,n,'Contribution pool 按比例分配']),...ts.personal.map(([r,n])=>[r,n,'Keeps personal tips 個人小費自留']),...(others.length?[['Shares and others 分配份額與其他',others,'']]:[])];

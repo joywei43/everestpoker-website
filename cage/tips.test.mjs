@@ -133,3 +133,12 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   for (const [d, t] of Object.entries(days)) assert.equal(Object.values(f.TIP_FIXED[d]).reduce((a, b) => a + b, 0) + inc[d], t, d);
   console.log('PASS cage tips 12–17 Dec: Geraldine corrected sheet, Incentive fund takes the rest');
 }
+
+// 18 Dec: JD's Reception 2% (₱91) from the Incentive fund, only while 18 Dec is unpaid.
+{
+  const f = new Function('FUND', [take('const TIP_DAY_MOVES='), take('function tipDayMovesAdd(')].join('\n') + '\nreturn tipDayMovesAdd;')('Incentive fund');
+  const got = {}; f('2026-12-12', '2026-12-20', '2026-12-11', (n, v) => { got[n] = (got[n] || 0) + v; });
+  assert.deepEqual(got, { 'Incentive fund': -91, JD: 91 });
+  const none = {}; f('2026-12-12', '2026-12-20', '2026-12-20', (n, v) => { none[n] = v; }); assert.deepEqual(none, {}, 'paid days drop out');
+  console.log('PASS cage tips 18 Dec: JD 2% from the Incentive fund');
+}
