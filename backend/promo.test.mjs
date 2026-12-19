@@ -122,6 +122,34 @@ assert.equal(r.body.available, 30);
 assert.equal(sql.prepare('SELECT voided FROM rewards WHERE id=?').get(tk.reward_id).voided, 1);
 assert.equal(sql.prepare('SELECT status FROM tickets WHERE serial=?').get(tk.ticket_serial).status, 'void', 'the ticket is cancelled with the redemption');
 
+// Admin → Rewards → Tournament Tickets for promotion points: same as Redeem (points taken, serial ticket).
+{
+  const no = 'EV-000004';
+  assert.equal((await call(`/promo-points/${id}/member/4/adjust`, 'POST', { points: 30, reason: 'test points' }, mgr)).status, 200);
+  r = await call('/rewards/issue', 'POST', { member_no: no, type: 'tournament_ticket', amount: 600, detail: 'PLAYING HOURS', ticket_reason: 'promo', campaign_id: id, option: 'kob' }, mgr);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.tickets[0].points_left, 15);
+  let t = sql.prepare('SELECT * FROM tickets WHERE serial=?').get(r.body.tickets[0].serial);
+  assert.equal(t.reason, 'promo'); assert.ok(t.promo_ledger_id); assert.equal(sql.prepare('SELECT amount FROM rewards WHERE id=?').get(t.reward_id).amount, 600);
+  r = await call('/rewards/issue', 'POST', { member_no: no, type: 'tournament_ticket', amount: 1200, detail: 'x', ticket_reason: 'promo', campaign_id: id, option: 'xmas' }, mgr);
+  assert.equal(r.status, 409); assert.match(r.body.error, /Not enough points/);
+  // A ticket given in Rewards as a plain ticket by mistake: take the points afterwards (no second reward / ticket).
+  r = await call('/rewards/issue', 'POST', { member_no: no, type: 'tournament_ticket', amount: 600, detail: 'PLAYING HOURS', ticket_reason: 'marketing' }, mgr);
+  const plain = r.body.tickets[0].serial, rewardsBefore = sql.prepare('SELECT COUNT(*) n FROM rewards').get().n;
+  assert.equal((await call(`/promo-points/${id}/member/${no}/attach`, 'POST', { serial: plain, option: 'kob' }, maria)).status, 403, 'staff need a supervisor');
+  r = await call(`/promo-points/${id}/member/${no}/attach`, 'POST', { serial: plain.toLowerCase(), option: 'kob' }, mgr);
+  assert.equal(r.status, 200, JSON.stringify(r.body)); assert.equal(r.body.available, 0);
+  t = sql.prepare('SELECT * FROM tickets WHERE serial=?').get(plain);
+  assert.equal(t.reason, 'promo'); assert.match(t.source, /Test promo: KO Bounty Ticket/);
+  assert.equal(sql.prepare('SELECT reward_id FROM promo_ledger WHERE id=?').get(t.promo_ledger_id).reward_id, t.reward_id, 'the same reward');
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM rewards').get().n, rewardsBefore, 'no second reward');
+  assert.equal((await call(`/promo-points/${id}/member/${no}/attach`, 'POST', { serial: plain, option: 'kob' }, mgr)).status, 409, 'already linked');
+  // Voiding that redemption gives the points back and cancels the ticket.
+  assert.equal((await call(`/promo-points/ledger/${t.promo_ledger_id}/void`, 'POST', { reason: 'test' }, boss)).status, 200);
+  assert.equal(sql.prepare('SELECT status FROM tickets WHERE serial=?').get(plain).status, 'void');
+  r = await call(`/promo-points/${id}/member/4`, 'GET', null, maria); assert.equal(r.body.available, 15, 'the attached ticket\'s points came back');
+  sql.prepare('DELETE FROM promo_ledger WHERE member_id=?').run(mid(4)); // keep the ledger checks below as they were
+}
+
 // Items (e.g. a jacket): limited stock, handed over at once, Merchandise in Rewards.
 r = await call(`/promo-points/${id}`, 'PUT', { ...cfg, options: [...cfg.options, { key: 'jacket', name: 'Everest Jacket', points: 10, value: 2500, kind: 'item', stock: 1 }] }, mgr);
 assert.equal(r.status, 200, JSON.stringify(r.body));

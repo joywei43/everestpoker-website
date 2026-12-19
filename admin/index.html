@@ -1545,7 +1545,9 @@ async function viewApprovals(view) {
 async function viewRewards(view) {
   const approvers = isManager() ? await loadApprovers() : [];
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || monthRange(0)[0];
-  const [data, ev] = await Promise.all([api(`/rewards/list?from=${from}&to=${to}`), api('/tickets/events').catch(() => ({ events: [] }))]);
+  const [data, ev, pc] = await Promise.all([api(`/rewards/list?from=${from}&to=${to}`), api('/tickets/events').catch(() => ({ events: [] })), api('/promo-points').catch(() => ({ campaigns: [] }))]);
+  // Ticket options of the promotions running now (Christmas Cash Game Rewards…): a ticket for points is a redemption.
+  const promoOpts = (pc.campaigns || []).filter((c) => c.active && c.from_day <= today() && c.to_day >= today()).flatMap((c) => c.options.filter((o) => o.kind !== 'item' && o.reward_type === 'tournament_ticket').map((o) => ({ cid: c.id, key: o.key, label: `${c.name}: ${o.name} · ${o.points} pts · ${peso(o.value)}`, value: o.value })));
   const live = data.rewards.filter((r) => !r.voided), tot = live.reduce((a, r) => a + r.amount, 0), byType = {};
   for (const r of live) { const k = TYPES[r.type] || r.type; byType[k] = (byType[k] || 0) + r.amount; }
   view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Record a comp given to a member. This is the reward record only. If the cage pays cash or chips for it, the cage records that itself (Operation → Player comps).</p></div>
@@ -1556,7 +1558,8 @@ async function viewRewards(view) {
       <label class="f">Type<select id="rwType">${ISSUE_TYPES.map((k) => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
       <label class="f"><span id="rwAmtL">Value (₱)</span><input type="number" min="1" step="1" id="rwAmt" required></label>
       <div id="rwTk" style="display:contents" hidden>
-        <label class="f">Why<select id="rwTkWhy"><option value="marketing">Marketing / giveaway</option><option value="compensation">Compensation</option><option value="leaderboard">Leaderboard</option><option value="other">Other</option></select></label>
+        <label class="f">Why<select id="rwTkWhy">${promoOpts.length ? '<option value="promo">Promotion points (takes the points)</option>' : ''}<option value="marketing">Marketing / giveaway</option><option value="compensation">Compensation</option><option value="leaderboard">Leaderboard</option><option value="other">Other</option></select></label>
+        <label class="f wide" id="rwTkPromoL">Promotion · reward<select id="rwTkPromo">${promoOpts.map((o, i) => `<option value="${i}">${esc(o.label)}</option>`).join('')}</select></label>
         <label class="f wide">For tournament<select id="rwTkFor"><option value="">Any tournament</option>${ev.events.map((t) => `<option value="${t.id}" data-day="${esc(t.day)}" data-price="${t.price}">${esc(t.day)} · ${esc(t.name)}${t.price ? ' · ' + peso(t.price) : ''}</option>`).join('')}</select></label>
         <label class="f">How many tickets<input type="number" min="1" max="20" step="1" id="rwTkQty" value="1"></label>
         <label class="f">Valid until<input type="date" id="rwTkValid" min="${today()}" value="${new Date(Date.parse(today() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10)}"></label>
@@ -1590,6 +1593,9 @@ async function viewRewards(view) {
   // Tournament Tickets: value per ticket, how many, why, valid until, only for (each ticket gets a serial).
   const sync = () => { const tk = type.value === 'tournament_ticket'; const box = $('rwTk'); box.hidden = !tk; box.style.display = tk ? 'contents' : 'none'; $('rwAmtL').textContent = tk ? 'Value per ticket (₱)' : 'Value (₱)'; };
   type.onchange = sync; sync();
+  // Promotion points: the value is the reward's; the member must have the points (taken when issued, like Cage → Redeem).
+  const promoSync = () => { const on = type.value === 'tournament_ticket' && $('rwTkWhy').value === 'promo'; $('rwTkPromoL').style.display = on ? '' : 'none'; if (on && promoOpts[$('rwTkPromo').value]) $('rwAmt').value = promoOpts[$('rwTkPromo').value].value; $('rwAmt').readOnly = on; };
+  $('rwTkWhy').onchange = promoSync; $('rwTkPromo').onchange = promoSync; type.addEventListener('change', promoSync); promoSync();
   // A ticket for one tournament: valid until that day, the value its buy-in price (both can still be changed).
   $('rwTkFor').onchange = () => { const o = $('rwTkFor').selectedOptions[0], one = !!$('rwTkFor').value;
     $('rwTkOnlyL').style.display = one ? 'none' : ''; if (one) { $('rwTkOnly').value = ''; $('rwTkValid').value = o.dataset.day; if (!$('rwAmt').value && Number(o.dataset.price)) $('rwAmt').value = o.dataset.price; } };
@@ -1602,8 +1608,8 @@ async function viewRewards(view) {
     if (!members.length) return flash(msg, 'Choose a member.', 'err');
     const body = { type: type.value, sub: '', amount: Number(String($('rwAmt').value).replace(/,/g, '')),
       date: $('rwDate').value, detail: $('rwDetail').value.trim(), approved_by: $('rwAppr') ? $('rwAppr').value.trim() : '' };
-    if (body.type === 'tournament_ticket') Object.assign(body, { ticket_reason: $('rwTkWhy').value, for_tourney_id: Number($('rwTkFor').value) || undefined, qty: Number($('rwTkQty').value) || 1, valid_to: $('rwTkValid').value, only_for: $('rwTkOnly').value.trim() });
-    if (body.type === 'tournament_ticket' && !confirm(`${body.qty} tournament ticket${body.qty > 1 ? 's' : ''} × ${peso(body.amount)} to each of: ${members.join(', ')}${body.for_tourney_id ? '\nFor ' + $('rwTkFor').selectedOptions[0].textContent : ''}\nValid until ${body.valid_to}${body.only_for ? ' · only for ' + body.only_for : ''}\nCost ${peso(body.amount * body.qty * members.length)} in Rewards.\n\nIssue?`)) return;
+    if (body.type === 'tournament_ticket') Object.assign(body, { ticket_reason: $('rwTkWhy').value, ...($('rwTkWhy').value === 'promo' && promoOpts[$('rwTkPromo').value] ? { campaign_id: promoOpts[$('rwTkPromo').value].cid, option: promoOpts[$('rwTkPromo').value].key } : {}), for_tourney_id: Number($('rwTkFor').value) || undefined, qty: Number($('rwTkQty').value) || 1, valid_to: $('rwTkValid').value, only_for: $('rwTkOnly').value.trim() });
+    if (body.type === 'tournament_ticket' && !confirm(`${body.qty} tournament ticket${body.qty > 1 ? 's' : ''} × ${peso(body.amount)} to each of: ${members.join(', ')}${body.for_tourney_id ? '\nFor ' + $('rwTkFor').selectedOptions[0].textContent : ''}\nValid until ${body.valid_to}${body.only_for ? ' · only for ' + body.only_for : ''}\nCost ${peso(body.amount * body.qty * members.length)} in Rewards.${body.ticket_reason === 'promo' ? '\nPromotion points are taken: ' + $('rwTkPromo').selectedOptions[0].textContent : ''}\n\nIssue?`)) return;
     if (members.length > 1 && !confirm(`Issue ${TYPES[body.type]} ${peso(body.amount)} to each of these ${members.length} members?\n\n${members.join(', ')}\n\nTotal ${peso(body.amount * members.length)}`)) return;
     const btn = view.querySelector('#rwForm .btn.primary'); btn.disabled = true;
     const done = [], failed = [], serials = []; let last = null;
@@ -1642,6 +1648,7 @@ async function viewTickets(view, arg) {
   const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
   const d = await api('/tickets?' + qs), o = d.outstanding;
   const one = arg ? await api('/tickets/' + encodeURIComponent(arg)).catch((e) => ({ error: e.message })) : null;
+  const tkPromo = one && one.ticket ? ((await api('/promo-points').catch(() => ({ campaigns: [] }))).campaigns || []).filter((c) => c.from_day <= today()).sort((a, b) => (b.to_day >= today()) - (a.to_day >= today()) || b.to_day.localeCompare(a.to_day)).flatMap((c) => c.options.filter((o) => o.kind !== 'item' && o.reward_type === 'tournament_ticket').map((o) => ({ cid: c.id, key: o.key, label: `${c.name}: ${o.name} · ${o.points} pts` }))) : [];
   const st = (s) => `<span class="chip ${TK_STATUS[s] ? TK_STATUS[s][0] : ''}">${TK_STATUS[s] ? TK_STATUS[s][1] : esc(s)}</span>`;
   const used = (t) => t.used_at ? `${esc(t.used_kind)}${t.used_member_no ? ` · by ${esc(t.used_member_name)} <span class="mono">${esc(t.used_member_no)}</span>` : ''}<div class="small muted">${day(t.used_at)} · ${esc(t.used_by)}</div>` : t.void_reason ? `<span class="small muted">${esc(t.void_reason)}</span>` : '';
   let detail = '';
@@ -1656,6 +1663,7 @@ async function viewTickets(view, arg) {
         <tr><th>Why</th><td>${esc(t.reason_label)}${t.source ? ' · ' + esc(t.source) : ''}${t.note ? ' · ' + esc(t.note) : ''}</td></tr>
         ${t.used_at || t.voided_at || t.expired_at ? `<tr><th>${t.used_at ? 'Used' : t.voided_at ? 'Cancelled' : 'Expired'}</th><td>${t.used_at ? used(t) : t.voided_at ? `${day(t.voided_at)} · ${esc(t.void_reason)} · ${esc(t.voided_by)}` : `${esc(t.valid_to)}, never used · ${['presale', 'prize'].includes(t.reason) ? 'the house keeps the money' : 'the cost was taken back from Rewards'}`}</td></tr>` : ''}
       </tbody></table></div>
+      ${['compensation', 'marketing', 'leaderboard', 'other'].includes(t.reason) && t.status !== 'void' && t.member_no && isManager() && tkPromo.length ? `<div class="row" style="margin-top:10px;gap:6px;flex-wrap:wrap"><span class="small">Given for promotion points? Take the points now:</span><select id="tkPromoOpt">${tkPromo.map((o, i) => `<option value="${i}">${esc(o.label)}</option>`).join('')}</select><button class="btn sm" id="tkPromoGo">Take points</button></div>` : ''}
       ${t.status === 'issued' && isManager() ? `<div class="row" style="margin-top:10px">${['promo', 'prize'].includes(t.reason) ? `<span class="small muted">${t.reason === 'promo' ? 'Cancel it in Cage → Redeem → Ledger (gives the points back).' : 'Cancel the prize payment in the tournament to cancel it.'}</span>` : '<button class="btn sm" id="tkVoid">Cancel ticket</button>'}<button class="btn sm" id="tkEdit">Change valid date / only for</button></div>` : ''}
       ${one.log.length ? `<h2 style="margin-top:12px">History</h2><div class="tbl"><table><tbody>${one.log.map((l) => `<tr><td class="small">${day(l.at)}</td><td class="small">${esc(l.actor)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>`;
   }
@@ -1682,6 +1690,9 @@ async function viewTickets(view, arg) {
     const csv = lines.map((r) => r.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-tickets-${today()}.csv`; a.click();
   };
+  if ($('tkPromoGo')) $('tkPromoGo').onclick = async () => { const o = tkPromo[$('tkPromoOpt').value], t = one.ticket;
+    if (!confirm(`Take ${o.label} from ${t.member_name} (${t.member_no}) for ticket ${t.serial}?\nNo new ticket or reward is made.`)) return;
+    try { const r = await api(`/promo-points/${o.cid}/member/${encodeURIComponent(t.member_no)}/attach`, 'POST', { serial: t.serial, option: o.key }); alert(`Done. ${t.member_name} has ${r.available} points left.`); viewTickets(view, arg); } catch (e) { alert(e.message); } };
   if ($('tkVoid')) $('tkVoid').onclick = async () => { const reason = (prompt(`Cancel ticket ${arg}? Why?`) || '').trim(); if (!reason) return; try { await api('/tickets/' + encodeURIComponent(arg) + '/void', 'POST', { reason }); viewTickets(view, arg); } catch (e) { alert(e.message); } };
   if ($('tkEdit')) $('tkEdit').onclick = async () => {
     const t = one.ticket, v = prompt('Valid date (YYYY-MM-DD)', t.valid_to); if (v == null) return; const only = prompt('Only for (empty = any tournament)', t.only_for); if (only == null) return;

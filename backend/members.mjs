@@ -1,5 +1,6 @@
 import { managerApproval, cageSupervisor } from './cardauth.mjs';
 import { issueFreeTickets, ticketFields, TICKET_REASONS_FREE } from './tickets.mjs';
+import { redeemOne, promoCampaign } from './promo.mjs';
 import { businessDay, runsAround, dayOpenFromRuns } from './operation.mjs';
 // Everest member system — staff API (phase 1).
 // Members, player groups, group history, PPM play time and rewards.
@@ -954,6 +955,18 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       if (!approved) return bad(reply, 'A tournament ticket needs a manager to issue or approve it.', 403);
       if (pay) return bad(reply, 'A tournament ticket is not paid in cash or chips.');
       let f; try { f = await ticketFields(env, { ...b, value: amount }, now); } catch (e) { return bad(reply, e.message); }
+      // For promotion points: the same as Cage → Redeem (the points are taken; one ticket per redemption).
+      if (b.ticket_reason === 'promo') {
+        const camp = b.campaign_id ? await promoCampaign(env, b.campaign_id) : null;
+        if (!camp) return bad(reply, 'Choose the promotion the points come from.');
+        const tickets = [];
+        for (let i = 0; i < f.qty; i++) {
+          try { const r = await redeemOne(env, now, camp, m, str(b.option, 20), { who: who(b) || 'staff', approver, note: str(b.detail, 100), forTourneyId: f.forTourneyId, forName: f.forName, validTo: b.valid_to || (f.forTourneyId ? f.validTo : '') });
+            if (r.ticket) tickets.push({ ...r.ticket, points_left: r.available }); }
+          catch (e) { if (e.status) return reply({ error: tickets.length ? `${e.message} (${tickets.length} given before this: ${tickets.map((t) => t.serial).join(', ')})` : e.message, tickets }, e.status); throw e; }
+        }
+        return reply({ ok: true, approved: true, approved_by: approver, cage: null, tickets });
+      }
       const reason = TICKET_REASONS_FREE.includes(b.ticket_reason) ? b.ticket_reason : 'other';
       const tickets = await issueFreeTickets(env, now, { member: m, groupId, qty: f.qty, value: f.value, validTo: f.validTo, onlyFor: f.onlyFor, forTourneyId: f.forTourneyId, forName: f.forName, reason, detail: fullDetail, givenAt, user: who(b) || 'staff', approver });
       return reply({ ok: true, approved: true, approved_by: approver, cage: null, tickets });
