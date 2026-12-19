@@ -8,6 +8,9 @@
 //   POST /ppm/hold        {table_id, seat_id, amount} PPM "Hold chips": the seat is left (cash-out = the chips), the player waits for a seat
 //                         marked HOLD, and the cage gets a chip_hold entry. Cage events: kind 'hold' (same, the cage wrote its entry),
 //                         'hold_settle' (the cage cashed out the held chips: off the waiting list). Seating a HOLD player → cage chip_release.
+//   POST /ppm/undo-leave  {table_id, member_id, end_time, seat_id?}  Undo a Leave / Busted pressed by mistake (within 30 min):
+//                         the session row goes, the player sits back (same start, buy-in, play time; the time since Leave counts as play),
+//                         the member-history session is deleted (never re-added). Refused once the cage has cashed him out.
 import { ingestPpm, matchRefs, normNo, str, displayName } from './members.mjs';
 import { auditStmt } from './audit.mjs';
 import { recordTableRuns } from './operation.mjs';
@@ -85,7 +88,7 @@ async function findSeat(env, ts, memberId) {
 }
 const memberRow = (env, no) => env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(no)).first();
 
-export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || path === '/ppm/hold' || /^\/ppm\/waiting\/\d+\/remove$/.test(path);
+export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || path === '/ppm/hold' || path === '/ppm/undo-leave' || /^\/ppm\/waiting\/\d+\/remove$/.test(path);
 
 // Cage business day turns at noon (Manila).
 const cageDay = (ms) => ppmLocal(ms - 12 * 3600e3).slice(0, 10);
@@ -100,6 +103,55 @@ const cageEntryStmts = (env, id, data, nowSec, by) => [env.DB.prepare('UPDATE ca
   env.DB.prepare("INSERT OR IGNORE INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind(id, JSON.stringify(data), nowSec, by)];
 const cageEntry = (nowMs, type, player, amount, summary, by, extra) => ({ type, date: cageDay(nowMs), time: ppmLocal(nowMs).slice(11, 16), createdAt: new Date(nowMs).toISOString(), voided: false,
   player, medium: 'chips', method: null, amount, legs: [], summary, by, ...extra });
+
+// PPM local "YYYY-MM-DD HH:MM:SS" (Manila) → ms.
+export const ppmMs = (txt) => { const m = /^(\d{4})-(\d\d)-(\d\d) (\d\d):(\d\d):(\d\d)$/.exec(String(txt || '')); return m ? Date.UTC(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]) - 8 * 3600e3 : null; };
+export const UNDO_LEAVE_MS = 30 * 60e3;
+const sessionKey = (t, row) => [t.name || t.id, row.seatId, row.memberId, row.startTime, row.endTime].join('|').slice(0, 200);
+
+// Undo a Leave (or Busted) pressed by mistake: the player is still at the table.
+async function undoLeave(env, nowSec, user, b) {
+  const nowMs = nowSec * 1000, by = str(user || 'staff', 60);
+  const tableId = Number(b.table_id), ref = String(b.member_id || ''), end = String(b.end_time || ''), wantSeat = b.seat_id == null ? null : Number(b.seat_id);
+  const pre = JSON.parse((await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first()).data);
+  const pt = pre.find((x) => x.id === tableId), prow = pt && (pt.sessions || []).find((x) => x && x.memberId === ref && x.endTime === end);
+  if (!prow) return { error: 'This game is no longer in the list (already undone?).', code: 'gone' };
+  // Cash-out paid by the cage after the Leave: the money has moved, undo is not possible here.
+  const paid = await env.DB.prepare("SELECT sr.entered_by FROM play_sessions ps JOIN session_results sr ON sr.session_id=ps.id WHERE ps.session_key=?").bind(sessionKey(pt, prow)).first();
+  if (prow.closedBy === 'cage' || (paid && paid.entered_by === 'cage')) return { error: 'The cage has already cashed this player out (or the chips are on hold). Ask the cage to correct it. 帳房已結帳，請找帳房更正。', code: 'cage' };
+  let mid = null; try { mid = (await matchRefs(env, [ref]))(ref); } catch {}
+  const out = await changePpm(env, nowMs, user, async (ts) => {
+    const t = ts.find((x) => x.id === tableId);
+    const i = t ? t.sessions.findIndex((x) => x && x.memberId === ref && x.endTime === end) : -1;
+    if (i < 0) return { error: 'This game is no longer in the list (already undone?).', code: 'gone' };
+    const row = t.sessions[i], left = ppmMs(row.endTime);
+    if (row.closedBy === 'cage') return { error: 'The cage has already cashed this player out. 帳房已結帳。', code: 'cage' };
+    if (left == null || nowMs - left > UNDO_LEAVE_MS) return { error: 'Undo is only possible within 30 minutes of leaving. Ask a manager. 只能在下桌 30 分鐘內復原。', code: 'late' };
+    if (!t.isRunning) return { error: `${t.name} is not running. Start the table first.`, code: 'stopped' };
+    const norm = (v) => String(v || '').trim().toLowerCase();
+    const seatedRefs = ts.flatMap((x) => x.seats.filter((s) => s.status !== 'idle' && s.memberId).map((s) => s.memberId));
+    const match = mid && seatedRefs.length ? await matchRefs(env, seatedRefs) : null;
+    for (const x of ts) for (const s of x.seats) if (s.status !== 'idle' && (norm(s.memberId) === norm(ref) || (match && s.memberId && match(s.memberId) === mid)))
+      return { error: `${ref} is already seated at ${x.name} #${s.id}.`, code: 'seated' };
+    const seatId = wantSeat || row.seatId, s = t.seats.find((x) => x.id === seatId);
+    if (!s) return { error: 'No such seat.', code: 'seat' };
+    if (s.status !== 'idle') return { error: `${t.name} seat ${seatId} is taken. Pick a free seat. 原座位已有人，請選空位。`, code: 'seat_taken', seat: seatId };
+    t.sessions.splice(i, 1);
+    Object.assign(s, { ...emptySeat(seatId), memberId: row.memberId, status: 'seated', activeSeconds: Math.max(0, Math.floor(Number(row.activeSeconds) || 0)), restSeconds: Math.max(0, Math.floor(Number(row.restSeconds) || 0)),
+      lastActiveStart: left, buyInAmount: Number.isSafeInteger(row.buyInAmount) ? row.buyInAmount : 0, transferNote: row.transferNote || null, sessionStart: row.startTime, seatedBy: by });
+    return { changed: true, row, key: sessionKey(t, row), table: t.name, seat: seatId };
+  });
+  if (out.error) return out;
+  const r = out.row, mins = Math.round((nowMs - ppmMs(r.endTime)) / 60e3);
+  const got = await env.DB.prepare('SELECT id,member_id FROM play_sessions WHERE session_key=?').bind(out.key).first();
+  const summary = `"${r.memberId}" · ${out.table} S${r.seatId} · ${r.startTime.slice(11, 16)}–${r.endTime.slice(11, 16)} · buy-in ${r.buyInAmount ?? '—'} · undone Leave`;
+  await env.DB.batch([
+    env.DB.prepare('INSERT OR REPLACE INTO deleted_sessions(session_key,summary,deleted_by,deleted_at) VALUES(?,?,?,?)').bind(out.key, summary, by, nowSec),
+    ...(got ? [env.DB.prepare('DELETE FROM session_results WHERE session_id=?').bind(got.id), env.DB.prepare('DELETE FROM play_sessions WHERE id=?').bind(got.id)] : []),
+    auditStmt(env, nowSec, by, 'ppm.undo_leave', `Undo ${r.busted ? 'Busted' : 'Leave'}: ${r.memberId} back at ${out.table} #${out.seat}${out.seat !== r.seatId ? ' (left from #' + r.seatId + ')' : ''} · left ${r.endTime.slice(11, 16)}, ${mins} min ago · start ${r.startTime.slice(11, 16)} · buy-in ${r.buyInAmount ?? '—'} · play time continues`, (got && got.member_id) || mid || null),
+  ]);
+  return { ok: true, table: out.table, seat: out.seat, version: out.version, tables: out.tables };
+}
 
 // Stand up with chips on hold: leave the seat (session cash-out = the chips), wait for a seat marked HOLD.
 async function holdMember(env, nowSec, user, m, amount, cp, holdEntry, writeCage) {
@@ -278,6 +330,11 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
         ...cageEntryStmts(env, rid, cageEntry(nowMs, 'chip_release', h.cage_player, h.amount, `Held chips back ${h.amount.toLocaleString('en-US')} · ${w.name} sat back at ${out.table} seat ${seatId} · from the hold tray (PPM, no cash)`, by, { holdWaitId: id, fromPpm: true }), nowSec, by)]);
     }
     return reply({ ok: true, version: out.version, tables: out.tables });
+  }
+
+  if (path === '/ppm/undo-leave' && req.method === 'POST') {
+    const r = await undoLeave(env, nowSec, user, body || {});
+    return reply(r.error ? { error: r.error, code: r.code } : r, r.error ? 409 : 200);
   }
 
   const rm = /^\/ppm\/waiting\/(\d+)\/remove$/.exec(path);
