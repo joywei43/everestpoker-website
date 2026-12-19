@@ -24,7 +24,7 @@ const blinds=['25 / 50','50 / 50','50 / 100','100 / 100','100 / 200'], types=['N
 const withCounters=s=>{if(s&&s.counters&&typeof s.counters==='object')for(const k of Object.keys(initial().counters))if(!(k in s.counters))s.counters[k]=1;return s;};
 export const initial=()=>({queue:[],counters:Object.fromEntries(types.flatMap(t=>blinds.map(b=>[b+' '+t,1]))),occupied:Array.from({length:4},()=>Array(9).fill(0)),games:['50 / 100','50 / 100','100 / 200','25 / 50'],tableTypes:['NLH','NLH','NLH','NLH'],calls:{},count:'4'});
 function validate(s){
- const keys=Object.keys(initial().counters);const person=p=>p&&keys.includes(p.game)&&Number.isSafeInteger(p.num)&&p.num>0&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&(!p.seated||typeof p.seated==='string'&&p.seated.length<80);
+ const keys=Object.keys(initial().counters);const person=p=>p&&keys.includes(p.game)&&Number.isSafeInteger(p.num)&&p.num>0&&typeof p.name==='string'&&p.name.trim().length>0&&p.name.length<=60&&(!p.seated||typeof p.seated==='string'&&p.seated.length<80)&&(p.table===undefined||typeof p.table==='string'&&p.table.length<=12);
  if(!s||!Array.isArray(s.queue)||s.queue.length>500||!s.queue.every(person))return false;
  if(!s.counters||!keys.every(k=>Number.isSafeInteger(s.counters[k])&&s.counters[k]>0))return false;
  if(new Set(s.queue.map(p=>p.game+':'+p.num)).size!==s.queue.length)return false;

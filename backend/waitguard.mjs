@@ -15,12 +15,13 @@ export const samePerson = (a, b) => (a.no && b.no ? a.no === b.no : !!a.name && 
 // Everyone sitting at a PPM table now.
 export const seatedPlayers = (tables) => (Array.isArray(tables) ? tables : []).flatMap((t) => (t.seats || [])
   .filter((s) => s && s.status !== 'idle' && String(s.memberId || '').trim())
-  .map((s) => ({ ...keyOf(s.memberId), label: String(s.memberId).trim(), table: t.id })));
+  .map((s) => ({ ...keyOf(s.memberId), label: String(s.memberId).trim(), table: t.name || 'T' + t.id })));
 
-// Take seated players off every waiting list and clear their call. Changes state; returns the names taken off.
+// Take seated players off the waiting lists and clear their call. Changes state; returns the names taken off.
+// A player who waits for a different table than the one he sits at stays (table change, e.g. short table → main table).
 export function dropSeated(state, seated) {
   if (!state || !seated.length) return [];
-  const hit = (p) => p && seated.some((s) => samePerson(keyOf(p.name, p.member_no), s));
+  const hit = (p) => p && seated.some((s) => samePerson(keyOf(p.name, p.member_no), s) && (!p.table || p.table === s.table));
   const removed = [];
   if (Array.isArray(state.queue)) state.queue = state.queue.filter((p) => (hit(p) ? (removed.push(p.name), false) : true));
   for (const [g, c] of Object.entries(state.calls || {})) if (hit(c)) { removed.push(c.name); delete state.calls[g]; }

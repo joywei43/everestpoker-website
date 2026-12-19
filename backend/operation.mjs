@@ -126,7 +126,7 @@ export async function handleOperation(req, env, now, reply, role) {
     }
     if (bd.is_today) { liveBuyIn += buyIn; livePlayers += players.length; }
     tables.push({ name: t.name || 'T' + t.id, running: !!t.isRunning, game_type: t.gameType || '', blinds: t.blinds || '', seated, resting, empty: 9 - seated - resting,
-      opened_at: t.isRunning && t.openedAt ? ppmTime(t.openedAt) : null, run_seconds: Math.round(elapsed), buy_in_on_table: buyIn, waiting: queue.filter((q) => q.game === game && !q.onWay).length, on_way: queue.filter((q) => q.game === game && q.onWay).length });
+      opened_at: t.isRunning && t.openedAt ? ppmTime(t.openedAt) : null, run_seconds: Math.round(elapsed), buy_in_on_table: buyIn, waiting: queue.filter((q) => q.game === game && (!q.table || q.table === (t.name || 'T' + t.id)) && !q.onWay).length, on_way: queue.filter((q) => q.game === game && (!q.table || q.table === (t.name || 'T' + t.id)) && q.onWay).length });
   }
 
   // Who is sitting where right now, with their member profile.
@@ -327,7 +327,8 @@ export async function handleAnnounce(req, env, now, reply, user, skipLast = fals
     tables.push({ name, number: name.replace(/^T/i, ''), blinds: t.blinds || '', game_type: t.gameType || '', players: here.length, open_seats: Math.max(0, 9 - here.length),
       nationalities: Object.entries(counts).map(([k, n]) => ({ nationality: k, count: n })).sort((a, b) => (a.nationality === '') - (b.nationality === '') || b.count - a.count || a.nationality.localeCompare(b.nationality)),
       // Waiting in the room vs reserved and on the way (on the way does not read as someone refusing the open table).
-      waiting: queue.filter((q) => q.game === game && !q.onWay).length, on_way: queue.filter((q) => q.game === game && q.onWay).length });
+      // Players waiting for another table of the same game are not counted here.
+      waiting: queue.filter((q) => q.game === game && (!q.table || q.table === name) && !q.onWay).length, on_way: queue.filter((q) => q.game === game && (!q.table || q.table === name) && q.onWay).length });
   }
   if (skipLast) return reply({ now, tables });
   const lastFor = (t) => env.DB.prepare("SELECT at, actor FROM audit_log WHERE action='telegram.copy' AND detail LIKE ? ORDER BY action, id DESC LIMIT 1").bind('%' + TARGETS[t]).first();
