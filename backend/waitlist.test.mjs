@@ -64,6 +64,11 @@ pub = await (await call('/posters')).json(); assert.equal(pub.posters.length, 0)
 assert.equal((await call(`/posters/${add.id}/delete`, 'POST', {}, token)).status, 200);
 assert.equal((await call(`/posters/${add.id}.jpg`)).status, 404);
 assert.equal((await call('/posters/all')).status, 401);
+// Table change: seated at T1, waiting for T2 → stays; seated at T2 (the table he waited for) → off.
+{ const st2 = { queue: [{ num: 1, name: 'Leo (000300)', game: '50 / 100 NLH', table: 'T2' }, { num: 2, name: 'Ann (000301)', game: '50 / 100 NLH', table: 'T1' }], calls: {} };
+  const sp = seatedPlayers([{ id: 1, seats: [{ status: 'seated', memberId: 'Leo (000300)' }, { status: 'seated', memberId: 'Ann (000301)' }] }]);
+  assert.deepEqual(dropSeated(st2, sp), ['Ann (000301)']); assert.deepEqual(st2.queue.map((p) => p.name), ['Leo (000300)']);
+  assert.deepEqual(dropSeated(st2, seatedPlayers([{ id: 2, seats: [{ status: 'seated', memberId: 'Leo (000300)' }] }])), ['Leo (000300)']); }
 // Lineup wording: in house vs reserved on the way.
 assert.equal(fullLine(0, 1), '(TABLE FULL – 1 RESERVED ON THE WAY )');
 assert.equal(fullLine(1, 2), '(TABLE FULL – 1 ON THE WAITING LIST · 2 RESERVED ON THE WAY )');
