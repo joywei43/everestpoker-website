@@ -87,6 +87,8 @@ T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']
   T.S.shifts['2026-12-18'] = { off: ['Cay'] }; assert.deepEqual(T.tipTo('Mary Anne · share', 91, '2026-12-18'), [['Incentive fund', 91]]);
   T.S.shifts['2026-12-18'] = {}; assert.deepEqual(T.tipTo('Mary Anne · share', 91, '2026-12-18'), [['Cay', 91]]);
   assert.deepEqual(T.tipTo('Mary Anne', 91, '2026-12-18'), [['Cay', 91]], 'close saved without the share mark');
+  // A line split among a roster that still listed Mary Anne that day: her part goes to Cay.
+  T.S.shifts['2026-12-18'] = {}; assert.deepEqual(T.tipTo('Mary Anne', 50, '2026-12-18').concat([]).map(r => r[0]), ['Cay']);
   T.S.shifts[G] = { off: ['Cey'], acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(T.tipTo('Cey · share', 350, G), [['Wilmer', 350]]);
 }
 console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling, centavos kept, pending per person + CSV');
