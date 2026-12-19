@@ -9,7 +9,7 @@ function take(start) {
   for (; j < src.length; j++) { const c = src[j]; if (c === '{' || c === '(' || c === '[') { depth++; seen = true; } else if (c === '}' || c === ')' || c === ']') depth--; else if (depth === 0 && (c === ';' || (c === '\n' && seen))) break; }
   return src.slice(i, j + 1);
 }
-const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'const SHARE_TAG=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc(', 'function heldAfter(', 'function tipsHeldCsv(', 'function closeInfoOf('];
+const names = ['const DEFAULT_TIP_STAFF=', 'const DEFAULT_TIP_FIX=', 'function tipStaffAt(', 'function tipFix(', 'const roleMembers=', 'const offOn=', 'const absentOn=', 'const actingOn=', 'const onShift=', "const FUND=", 'function tipTo(', 'const tipPolicyFrom=', 'const SHARE_ON_DAY_OFF=', 'const groupOn=', 'const SHARE_TAG=', 'const TIP_SHARE_FIX=', 'function tipToPolicy(', 'function tipPeople(', 'function dealerRole(', 'const DEFAULT_TIP_SPLIT=', 'const tipSplit=', 'function tipAlloc(', 'function heldAfter(', 'function tipsHeldCsv(', 'function closeInfoOf('];
 const onRoster = "const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};";
 const code = `let SET={};const liveEntries=()=>[];const S={shifts:{}};const settings=()=>SET;const round2=x=>Math.round(x*100)/100;const num=x=>+String(x||0).replace(/,/g,'')||0;const tipStaff=()=>tipStaffAt('9999');
 ${names.map(take).join('\n')}\n${onRoster}
@@ -83,6 +83,9 @@ T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']
   assert.equal(got['Incentive fund'], 100 + 100 + 100 + 100 + 200, '2% + Regene, Shout, Cay shares + Phoebe 4%');
   assert.equal(Object.values(got).reduce((a, b) => a + b, 0), 6200, 'every chip handed out');
   // Acting Floor still takes the Floor share when Cey is off.
+  // 18 Dec: the Cage 2% saved to Mary Anne (left) belongs to Cay; Cay off → Incentive fund, on duty → Cay.
+  T.S.shifts['2026-12-18'] = { off: ['Cay'] }; assert.deepEqual(T.tipTo('Mary Anne · share', 91, '2026-12-18'), [['Incentive fund', 91]]);
+  T.S.shifts['2026-12-18'] = {}; assert.deepEqual(T.tipTo('Mary Anne · share', 91, '2026-12-18'), [['Cay', 91]]);
   T.S.shifts[G] = { off: ['Cey'], acting: { Wilmer: 'Floor Manager' } }; assert.deepEqual(T.tipTo('Cey · share', 350, G), [['Wilmer', 350]]);
 }
 console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/Cage share on day off, tournament pooling, centavos kept, pending per person + CSV');
