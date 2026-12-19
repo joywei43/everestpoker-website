@@ -75,8 +75,8 @@ export function lineupMessage(selected, lineupTables, tables) {
     } else L.push(`${t.players} ${t.players === 1 ? 'Player' : 'Players'} Seated`);
     if (seats) L.push(`(${seats} ${seats === 1 ? 'SEAT' : 'SEATS'} OPEN )`);
     else {
-      const waiting = l && l.waiting ? l.waiting : 0;
-      L.push(`(TABLE FULL${waiting ? ` – ${waiting} ON THE WAITING LIST` : ' – JOIN THE WAITING LIST'} )`);
+      const waiting = l && l.waiting ? l.waiting : 0, onWay = l && l.on_way ? l.on_way : 0;
+      L.push(`(TABLE FULL${waiting || onWay ? ' – ' + [waiting ? `${waiting} ON THE WAITING LIST` : '', onWay ? `${onWay} RESERVED ON THE WAY` : ''].filter(Boolean).join(' · ') : ' – JOIN THE WAITING LIST'} )`);
       if (allFull) L.push(`SEAT OPEN FOR ${ordinal(open.length + 1)} TABLE`);
     }
   }

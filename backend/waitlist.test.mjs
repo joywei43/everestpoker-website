@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import worker from './worker.mjs';
 import { dropSeated, seatedPlayers } from './waitguard.mjs';
+import { fullLine } from './operation.mjs';
 const sql = new DatabaseSync(':memory:'); sql.exec(readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'));
 const stmt = (q) => { let args = []; return { bind(...v) { args = v; return this; }, async first() { return sql.prepare(q).get(...args) || null; }, async all() { return { results: sql.prepare(q).all(...args) }; }, async run() { const r = sql.prepare(q).run(...args); return { meta: { changes: Number(r.changes) } }; } }; };
 const DB = { prepare: stmt, async batch(list) { sql.exec('BEGIN'); try { const out = []; for (const s of list) out.push(await s.run()); sql.exec('COMMIT'); return out; } catch (e) { sql.exec('ROLLBACK'); throw e; } } };
@@ -63,4 +64,8 @@ pub = await (await call('/posters')).json(); assert.equal(pub.posters.length, 0)
 assert.equal((await call(`/posters/${add.id}/delete`, 'POST', {}, token)).status, 200);
 assert.equal((await call(`/posters/${add.id}.jpg`)).status, 404);
 assert.equal((await call('/posters/all')).status, 401);
-console.log('PASS waiting list: seated players never on the list (staff add refused, PPM seat clears list + call); posters add / live window / off / delete / public image');
+// Lineup wording: in house vs reserved on the way.
+assert.equal(fullLine(0, 1), '(TABLE FULL – 1 RESERVED ON THE WAY )');
+assert.equal(fullLine(1, 2), '(TABLE FULL – 1 ON THE WAITING LIST · 2 RESERVED ON THE WAY )');
+assert.equal(fullLine(0, 0), '(TABLE FULL – JOIN THE WAITING LIST )');
+console.log('PASS waiting list: on the way wording; seated players never on the list (staff add refused, PPM seat clears list + call); posters add / live window / off / delete / public image');
