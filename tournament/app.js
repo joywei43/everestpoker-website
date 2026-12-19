@@ -674,6 +674,7 @@ function payoutsView() {
 function gtdBox(c) {
   const rows = c.prize.gtdTable || [], chk = C.gtdCheck(c);
   const tk = C.ticketPrizes(c.prize, rows.length);
+  const num = (path, v, extra = '') => `<input type="number" data-d="${path}" value="${esc(v)}" ${extra}>`;
   return `<div class="card" style="margin:12px 0;background:#0e1d31"><b>Guaranteed payouts (optional)</b>
     <div class="sub">Type the amount for each place, or fill it from the ITM template. Used while the prize pool is at the guarantee. When more money comes in, the ITM % decides the paid places; places past this table are paid first, then the rest is split by the ITM % — no place gets less than here.</div>
     ${rows.length ? `<table style="margin-top:8px"><tr><th>Place</th><th>Cash ₱</th><th>Note</th><th></th></tr>${rows.map((r, i) => `<tr><td>${C.ordinal(i + 1)}</td><td><input type="number" data-d="config.prize.gtdTable.${i}.amount" value="${r.amount}" data-live="gtd"></td><td><input data-d="config.prize.gtdTable.${i}.note" value="${esc(r.note)}" placeholder="${tk[i] ? esc(tk[i].note) : ''}"></td><td><button class="link" data-act="gtd-del" data-i="${i}">✕</button></td></tr>`).join('')}</table>` : ''}
