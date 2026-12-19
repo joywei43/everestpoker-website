@@ -141,13 +141,14 @@ export async function expireTickets(env, now) {
 
 /* ---------------- tournament hooks (used by tournament.mjs inside its own batch) ---------------- */
 // Statements that mark a ticket used. The first one stops the whole batch if somebody used the ticket a moment ago.
-// Put `guard` before the money record and `after` right after it (it takes the money record's id).
+// Put `guard` before the money record, `update` right after it (it takes the money record's id), `after` later.
 export function useStmts(env, now, user, t, { tourneyId, memberId, kind }) {
   return {
     guard: env.DB.prepare("SELECT CASE WHEN (SELECT status FROM tickets WHERE id=?)='issued' THEN 1 ELSE json('conflict') END").bind(t.id),
+    // update: right after the money record (it takes its id), before anything else is inserted; after: any time later.
+    update: env.DB.prepare("UPDATE tickets SET status='used',used_at=?,used_by=?,used_member_id=?,used_tourney_id=?,used_kind=?,used_tx_id=last_insert_rowid() WHERE id=? AND status='issued'")
+      .bind(now, str(user || '', 60), memberId || null, tourneyId, str(kind, 80), t.id),
     after: [
-      env.DB.prepare("UPDATE tickets SET status='used',used_at=?,used_by=?,used_member_id=?,used_tourney_id=?,used_kind=?,used_tx_id=last_insert_rowid() WHERE id=? AND status='issued'")
-        .bind(now, str(user || '', 60), memberId || null, tourneyId, str(kind, 80), t.id),
       auditStmt(env, now, user || 'staff', 'ticket.use', `${t.serial} ${peso(t.value)} (${REASONS[t.reason] || t.reason}) used · ${str(kind, 80)}`, memberId || null),
       ...(t.promo_ledger_id ? [env.DB.prepare('UPDATE promo_ledger SET used_at=?,used_by=?,used_note=? WHERE id=? AND used_at IS NULL').bind(now, str(user || '', 60), `Ticket ${t.serial} · ${str(kind, 60)}`, t.promo_ledger_id)] : []),
     ],
@@ -156,7 +157,7 @@ export function useStmts(env, now, user, t, { tourneyId, memberId, kind }) {
 // A ticket buy-in cancelled (or the tournament cancelled): the ticket can be used again.
 export function unuseStmts(env, txId) {
   return [
-    env.DB.prepare("UPDATE promo_ledger SET used_at=NULL,used_by='',used_note='' WHERE id=(SELECT promo_ledger_id FROM tickets WHERE used_tx_id=? AND status='used')").bind(txId),
+    env.DB.prepare("UPDATE promo_ledger SET used_at=NULL,used_by='',used_note='' WHERE id IN (SELECT promo_ledger_id FROM tickets WHERE used_tx_id=? AND status='used' AND promo_ledger_id IS NOT NULL)").bind(txId),
     env.DB.prepare("UPDATE tickets SET status='issued',used_at=NULL,used_by='',used_member_id=NULL,used_tourney_id=NULL,used_kind='',used_tx_id=NULL WHERE used_tx_id=? AND status='used'").bind(txId),
   ];
 }
@@ -205,6 +206,27 @@ async function events(env, today) {
     let price = 0; try { const c = JSON.parse(t.config); price = (Number(c.buyin && c.buyin.contrib) || 0) + (Number(c.buyin && c.buyin.fee) || 0) + (Number(c.bounty && c.bounty.amount) || 0); } catch { /* old config */ }
     return { id: t.id, name: t.name, day: t.day, status: t.status, price };
   });
+}
+
+/* ---------------- cage close: tickets of one business day ---------------- */
+// Business day D runs from D 12:00 to D+1 12:00 Manila (the cage close). Issued that day (by issue day), used / cancelled /
+// expired that day, and what was still owed at the end of the day (issued by then and not yet used, cancelled or expired).
+export async function dayReport(env, day) {
+  const start = Date.parse(day + 'T12:00:00+08:00') / 1000, end = start + 86400;
+  const issued = await all(env.DB.prepare(`${SELECT} WHERE k.issued_day=? ORDER BY k.id`).bind(day));
+  const used = await all(env.DB.prepare(`${SELECT} WHERE k.used_at>=? AND k.used_at<? ORDER BY k.used_at`).bind(start, end));
+  const voided = await all(env.DB.prepare(`${SELECT} WHERE k.voided_at>=? AND k.voided_at<? ORDER BY k.voided_at`).bind(start, end));
+  const expired = await all(env.DB.prepare(`${SELECT} WHERE k.status='expired' AND k.valid_to<? AND k.valid_to>=?`).bind(day, addDays(day, -1)));
+  // Owed at the end of the day: issued by then, and not used / cancelled by then, and still valid that day.
+  const owed = await all(env.DB.prepare(`SELECT reason, COUNT(*) n, COALESCE(SUM(value),0) value, COALESCE(SUM(paid_amount),0) paid FROM tickets
+    WHERE issued_day<=? AND (used_at IS NULL OR used_at>=?) AND (voided_at IS NULL OR voided_at>=?) AND valid_to>=? GROUP BY reason`).bind(day, end, end, day));
+  const ever = await env.DB.prepare(`SELECT COUNT(*) n, COALESCE(SUM(value),0) value FROM tickets WHERE issued_day<=? AND (voided_at IS NULL OR voided_at>=?)`).bind(day, end).first();
+  const sum = (l) => ({ count: l.length, value: l.reduce((a, t) => a + t.value, 0) });
+  const byReason = (l) => Object.values(l.reduce((m, t) => { const x = m[t.reason] || (m[t.reason] = { reason: t.reason, label: REASONS[t.reason] || t.reason, count: 0, value: 0 }); x.count++; x.value += t.value; return m; }, {}));
+  return { day, issued: { ...sum(issued.filter((t) => t.status !== 'void' || t.voided_at >= end)), by_reason: byReason(issued), list: issued.map(out) }, used: { ...sum(used), list: used.map(out) },
+    voided: { ...sum(voided), list: voided.map(out) }, expired: { ...sum(expired), list: expired.map(out) },
+    owed: { count: owed.reduce((a, r) => a + r.n, 0), value: owed.reduce((a, r) => a + r.value, 0), presale_cash: owed.reduce((a, r) => a + r.paid, 0), by_reason: owed.map((r) => ({ reason: r.reason, label: REASONS[r.reason] || r.reason, count: r.n, value: r.value })) },
+    issued_to_date: { count: ever.n, value: ever.value } };
 }
 
 /* ---------------- API ---------------- */
@@ -271,6 +293,11 @@ async function route(req, env, path, now, reply, user, role) {
 
   if (parts[1] === 'issue' && write) return reply(await issue(env, now, user, role, await body(req)));
   if (parts[1] === 'events' && method === 'GET') return reply({ today, events: await events(env, today) });
+  if (parts[1] === 'day' && method === 'GET') {
+    const day = str(new URL(req.url).searchParams.get('day') || today, 10);
+    if (!DAY_RE.test(day)) throw err('Day like 2026-12-19.');
+    return reply(await dayReport(env, day));
+  }
   // A member's tickets that can pay in this tournament (the cage picks one at the buy-in instead of typing the serial).
   if (parts[1] === 'for' && method === 'GET') {
     const u = new URL(req.url), tid = Number(u.searchParams.get('tourney')), no = normNo(u.searchParams.get('member_no') || '');
