@@ -615,7 +615,7 @@ const groupOn=(n,day)=>{const ts=tipStaffAt(day);for(const [r,x] of [...ts.pool,
 const SHARE_TAG=' · share';
 /* Shares saved at a close to the wrong person (Who gets each share still listed someone who left): day → {saved name: right person}. */
 const TIP_SHARE_FIX={'2026-12-18':{'Mary Anne':'Cay'}};
-function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day),strict=String(p).endsWith(SHARE_TAG);if(strict){p=p.slice(0,-SHARE_TAG.length);p=(TIP_SHARE_FIX[day]||{})[p]||p}
+function tipToPolicy(p,v,day){const fx=tipFix(day),ab=absentOn(day),act=actingOn(day);let strict=String(p).endsWith(SHARE_TAG);if(strict)p=p.slice(0,-SHARE_TAG.length);{const fx2=(TIP_SHARE_FIX[day]||{})[p];if(fx2){p=fx2;strict=true}}/* also a close saved before shares were marked */
  /* Service / Cage go by the tip line (Cashier, FnB Service…) or the person's group, since the Cage line may be split among a group with another name. */
  const gets=(n,share)=>!ab.includes(n)&&(!offOn(day).includes(n)||(!strict&&(share||SHARE_ON_DAY_OFF.test(groupOn(n,day)))));
  const actors=g=>Object.keys(act).filter(n=>act[n]===g&&!ab.includes(n));
