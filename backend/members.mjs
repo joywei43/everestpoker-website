@@ -525,17 +525,27 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const to = key === 'this' && month === today.slice(0, 7) ? today : lastDay(m);
       const r = await range(env, new URL(`https://x/?from=${m}-01&to=${to}`), now);
       months[key] = { month: m, from: r.from, to: r.to };
+      // One player = one group for the whole month: all of a member's hours go to the group of their latest session in the month
+      // (the current group while they are at a table), so nobody is counted twice when they changed group.
       const T = { seconds: 0, players: new Set(), visits: new Set() };
-      const add = (gid, memberId, t, secs, now_) => {
-        const x = row(memberId ? (gid && groups.has(gid) ? gid : '_none') : '_guest').m[key];
-        x.seconds += secs; T.seconds += secs; if (now_) x.playing_now += 1;
-        if (memberId) { const v = memberId + '|' + r.dayOf(t); x.players.add(memberId); x.visits.add(v); T.players.add(memberId); T.visits.add(v); }
+      const mem = new Map(); // member_id -> { seconds, visits:Set, gid, at, now }
+      const take = (gid, memberId, t, secs, now_) => {
+        if (!memberId) { const x = row('_guest').m[key]; x.seconds += secs; T.seconds += secs; if (now_) x.playing_now += 1; return; }
+        if (!mem.has(memberId)) mem.set(memberId, { seconds: 0, visits: new Set(), gid: null, at: -Infinity, now: 0 });
+        const m_ = mem.get(memberId); m_.seconds += secs; m_.visits.add(r.dayOf(t)); if (now_) m_.now += 1;
+        if (now_ ? true : t >= m_.at && m_.now === 0) { m_.gid = gid || null; m_.at = now_ ? Infinity : t; }
       };
       for (const p of await all(env.DB.prepare('SELECT group_id, member_id, start_at, active_seconds FROM play_sessions WHERE start_at>=? AND start_at<?').bind(r.start, r.end)))
-        add(p.group_id, p.member_id, p.start_at, p.active_seconds || 0, false);
+        take(p.group_id, p.member_id, p.start_at, p.active_seconds || 0, false);
       if (key === 'this') for (const x of live) {
         if (x.started == null || x.started < r.start || x.started >= r.end) continue;
-        add(x.member_id ? liveGroup.get(x.member_id) : null, x.member_id || null, x.started, x.active_seconds || 0, true);
+        take(x.member_id ? liveGroup.get(x.member_id) : null, x.member_id || null, x.started, x.active_seconds || 0, true);
+      }
+      for (const [memberId, m_] of mem) {
+        const x = row(m_.gid && groups.has(m_.gid) ? m_.gid : '_none').m[key];
+        x.seconds += m_.seconds; T.seconds += m_.seconds; x.playing_now += m_.now;
+        x.players.add(memberId); T.players.add(memberId);
+        for (const d of m_.visits) { x.visits.add(memberId + '|' + d); T.visits.add(memberId + '|' + d); }
       }
       totals[key] = { seconds: T.seconds, players: T.players.size, visits: T.visits.size };
     }

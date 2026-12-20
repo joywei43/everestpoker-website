@@ -642,7 +642,20 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   assert.equal(pat.label, 'Junket Operator'); assert.equal(pat.role, 'operator');
   assert.equal(o.groups.find((g) => g.id === 'hee').role, 'operator');
   assert.equal(o.groups.find((g) => g.id === 'marco').role, 'agent');
-  for (const k of ['this', 'last']) assert.equal(o.totals[k].seconds, o.groups.reduce((a, g) => a + g[k].seconds, 0), 'shares add up to the room: ' + k);
+  for (const k of ['this', 'last']) {
+    assert.equal(o.totals[k].seconds, o.groups.reduce((a, g) => a + g[k].seconds, 0), 'hours add up to the room: ' + k);
+    assert.equal(o.totals[k].players, o.groups.reduce((a, g) => a + g[k].players, 0), 'each player counted once: ' + k);
+  }
+  { // a player who changed group in December counts once, all his December hours with his latest group
+    const no = (await call('/members', 'POST', { nickname: 'OvMover', nationality: 'Korea', group_id: 'jin', confirm_duplicate: true }, token)).body.member_no;
+    const mid = sql.prepare('SELECT id FROM members WHERE member_no=?').get(no).id;
+    const t0 = Date.parse('2026-12-03T20:00:00+08:00') / 1000, t1 = Date.parse('2026-12-09T20:00:00+08:00') / 1000;
+    sql.prepare("INSERT INTO play_sessions(session_key,member_id,member_ref,group_id,play_date,start_at,end_at,active_seconds,created_at) VALUES('ov1',?,'x','dee','2026-12-03',?,?,3600,0),('ov2',?,'x','jin','2026-12-09',?,?,1800,0)").run(mid, t0, t0 + 3600, mid, t1, t1 + 1800);
+    const d = (await call('/groups/overview?month=2026-12', 'GET', null, token)).body;
+    const gd = (id) => (d.groups.find((g) => g.id === id) || { this: { players: 0, seconds: 0 } }).this;
+    assert.equal(gd('dee').players, 0); assert.equal(gd('jin').players, 1); assert.equal(gd('jin').seconds >= 5400, true, 'both sessions under the latest group');
+    assert.equal(d.totals.this.players, d.groups.reduce((a, g) => a + g.this.players, 0));
+  }
   const roles = o.groups.map((g) => g.role); assert.deepEqual(roles, [...roles].sort((a, b) => ['operator', 'agent', 'house', 'none', 'guest'].indexOf(a) - ['operator', 'agent', 'house', 'none', 'guest'].indexOf(b)), 'operators first');
 }
 console.log('PASS members: auth, groups, create, import, PPM play time by number and nickname, no duplicates, group change keeps past hours, rewards by group at time, void, summary, unmatched link, audit, online registration closed, search, staff accounts, staff/manager roles with reward approval, photos, staff account management, master/manager/staff, member number change, six-digit numbers, link players still at the table, nationality, link guards and undo, cash-out and W/L, group members and corrections, nickname + nationality, smallest free number, remark on create, duplicate guard, merge, delete, delete session, edit session, sort by last play, move session, recover from PPM CSV, sync report + scheduled check, busy night (D1 100-parameter limit), retired group hidden, PPM name check, close-table check, manager edits need master approval, junket label, quick add from PPM');
