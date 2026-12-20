@@ -1447,7 +1447,7 @@ function prizeSlip(x, e, again) {
   const idText = x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? (e && e.member_no ? 'No card · approved by ' + esc(x.approved_by) : 'ID checked by ' + esc(x.approved_by)) : '';
   return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">PRIZE RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
     <div class="pw">${e ? esc(e.name) + (e.member_no ? ' · #' + esc(e.member_no) : e.id ? ' (guest ' + gcode(e) + ')' : '') : ''}</div>
-    <div class="pk">${e && e.place ? placeText(e).toUpperCase() + ' PLACE' : 'PRIZE'}</div><div class="hr"></div>
+    <div class="pk">${e && e.place ? `${placeText(e).toUpperCase()} PLACE <span class="pkn">${placeText(e)} / ${totalEntries()}</span>` : 'PRIZE'}</div><div class="hr"></div>
     ${items.map((t) => `<div class="pl b"><span>${esc(t)}</span><span></span></div>`).join('')}
     ${x.amount || !items.length && !tk ? line(pay, C.peso(x.amount), true) : ''}
     ${row.ticket || tk ? `${line(esc(tkNote || 'Ticket'), C.peso(tk ? tk.value : row.ticket), true)}${tk ? `<div class="pf">Ticket ID <b>${esc(tk.serial)}</b> · valid until ${esc(tk.valid_to)}</div>` : ''}` : ''}
@@ -1455,6 +1455,8 @@ function prizeSlip(x, e, again) {
     ${line('Identity', idText)}${line('Cashier', esc(x.actor || S.user))}
     <div class="sig">Player signature — I received the prizes above</div><div class="pf"><b>Player: sign and return this receipt to the Cage</b></div><div class="pf">CAGE COPY</div></div>`;
 }
+// All Buy-ins + Re-Entries of the tournament (not cancelled): the field size printed next to the place (1st / 130).
+const totalEntries = () => S.data.tx.filter((t) => (t.kind === 'buyin' || t.kind === 'rebuy') && !t.voided).length;
 // How many Buy-ins + Re-Entries so far, this one included (the 11th entry = Entry Count 11). Add-ons are not counted.
 const playerCount = (x) => x.pcount ?? (x.kind === 'buyin' || x.kind === 'rebuy' ? S.data.tx.filter((t) => (t.kind === 'buyin' || t.kind === 'rebuy') && !t.voided && t.id <= x.id).length : 0);
 const countText = (x) => { const n = playerCount(x); return n ? 'Entry Count ' + n : ''; };
