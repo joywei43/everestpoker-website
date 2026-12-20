@@ -1423,19 +1423,26 @@ function receiptSlip(x, e, copy) {
       ${x.note ? `<div class="pf">DEAL / SPECIAL: ${esc(x.note)} (list ${C.peso(x.list_price)})</div>` : ''}<div class="hr"></div>${line('PRIZE', C.peso(x.amount), true)}${e && e.due_note ? line('Plus', esc(e.due_note), true) : ''}
       <div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div><div class="pf">${esc(copy || 'Cage copy')}</div></div>`;
   }
-  return `<div class="slip">${head()}${reprintMark(copy)}<div class="pt">PLAYER'S COPY</div><div class="pw">TOURNAMENT ${esc(KINDX(x).toUpperCase())} RECEIPT</div>
+  return `<div class="slip">${head()}${reprintMark(copy)}<div class="pt">PLAYER'S COPY</div><div class="pw">TOURNAMENT ${esc(entryLabel(x).toUpperCase())} RECEIPT</div>
     ${line('No. T' + S.tid + '-' + x.id, countText(x))}<div class="pw">${who}</div>${seatBoxes(e, x)}<div class="hr"></div>
-    ${x.method === 'ticket' ? `${line('Ticket value', C.peso(x.ticket_value))}${line('TOTAL PAID', C.peso(0), true)}`
-      : x.promo === 'feewaived' ? `${line(esc(KINDX(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
+    ${x.method === 'ticket' ? `${line(esc(entryLabel(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', C.peso(x.fee || 0))}${line('TOTAL', C.peso(x.list_price || x.contrib + (x.fee || 0) + (x.bounty || 0)), true)}`
+      : x.promo === 'feewaived' ? `${line(esc(entryLabel(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', 'WAIVED (' + C.peso(x.discount) + ')')}${line('TOTAL', C.peso(x.amount), true)}`
       : x.promo === 'dress' ? `${line('List price', C.peso(x.list_price))}${line(esc(promoNote(x)), '−' + C.peso(x.list_price - x.amount))}${line('Prize pool', C.peso(x.contrib))}${line('TOTAL', C.peso(x.amount), true)}`
       : x.promo === 'special' ? `${line('List price', C.peso(x.list_price))}${line('Special price', '−' + C.peso(x.discount))}${line('TOTAL', C.peso(x.amount), true)}`
-      : `${line(esc(KINDX(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${x.fee ? line('Registration Fee', C.peso(x.fee)) : ''}${line('TOTAL', C.peso(x.amount), true)}`}
-    ${x.promo === 'dress' ? `<div class="pf"><b>${esc(promoNote(x).toUpperCase())}</b></div>` : x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(promoNote(x))} · approved by ${esc(x.approved_by)}</div>` : ''}${line('Paid in', paidIn)}
-    <div class="hr"></div>${line('Received by', esc(x.actor || S.user))}${line('Date', when(x.at))}<div class="pf">Keep this copy · No refunds after the start · Good luck!</div></div>`;
+      : `${line(esc(entryLabel(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', C.peso(x.fee || 0))}${line('TOTAL', C.peso(x.amount), true)}`}
+    ${x.promo === 'dress' ? `<div class="pf"><b>${esc(promoNote(x).toUpperCase())}</b></div>` : x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(promoNote(x))} · approved by ${esc(x.approved_by)}</div>` : ''}${line('Paid in', x.method === 'ticket' && ticketIds(x) ? 'Ticket · ' + esc(ticketIds(x)) : paidIn)}
+    <div class="hr"></div>${line('Received by', esc(x.actor || S.user))}${line('Date', when(x.at))}<div class="pw" style="margin-top:1.2mm">Please show the Dealer this copy at the table</div><div class="pf">Keep this copy at the table · No Refund · Good Luck!</div></div>`;
 }
-// How many Buy-ins + Re-Entries so far, this one included (the 11th entry = Player Count 11). Add-ons are not counted.
+// How many Buy-ins + Re-Entries so far, this one included (the 11th entry = Entry Count 11). Add-ons are not counted.
 const playerCount = (x) => x.pcount ?? (x.kind === 'buyin' || x.kind === 'rebuy' ? S.data.tx.filter((t) => (t.kind === 'buyin' || t.kind === 'rebuy') && !t.voided && t.id <= x.id).length : 0);
-const countText = (x) => { const n = playerCount(x); return n ? 'Player Count ' + n : ''; };
+const countText = (x) => { const n = playerCount(x); return n ? 'Entry Count ' + n : ''; };
+// This player's Re-Entry number in this tournament (Re-Entry 1, 2, 3 …), this one included.
+const reEntryNo = (x) => { if (x.reno) return x.reno; const E = S.data.entries, me = E.find((y) => y.id === x.entry_id); if (!me) return 0;
+  const same = (t) => { const o = E.find((y) => y.id === t.entry_id); return o && (me.member_no ? o.member_no === me.member_no : o.id === me.id || o.name === me.name); };
+  return S.data.tx.filter((t) => t.kind === 'rebuy' && !t.voided && t.id <= x.id && same(t)).length; };
+const entryLabel = (x) => KINDX(x) + (x.kind === 'rebuy' && reEntryNo(x) ? ' ' + reEntryNo(x) : '');
+// Ticket serial(s) from the money record's note ("Ticket 26-12-001-A (presale) + cash ₱500").
+const ticketIds = (x) => { const m = String(x.note || '').split(' · ').find((p) => /^Ticket /.test(p)); return m ? m.replace(/Ticket /g, '').replace(/ \(presale\)/g, '') : ''; };
 const reprintMark = (on) => (on ? `<div class="rp">REPRINT · ${when(Math.floor(now() / 1000))}</div>` : '');
 // Table / Seat / Chips boxes. No seat yet (waiting list) = TBA, the Floor seats the player later.
 function seatBoxes(e, x, big) {
@@ -1448,7 +1455,7 @@ function seatBoxes(e, x, big) {
 function dealerSlip(e, x, again) {
   const L = S.data.config.levels, at = clockNow();
   x = x || { id: 0, kind: 'buyin', chips: S.data.config.buyin.stack, at: Math.floor(now() / 1000) };
-  return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">DEALER'S COPY</div><div class="pk">${esc(KINDX(x).toUpperCase())}</div>
+  return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">DEALER'S COPY</div><div class="pk">${esc(entryLabel(x).toUpperCase())}</div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) : e.id ? 'Guest ' + gcode(e) : 'Guest'}</div>${seatBoxes(e, x, true)}
     <div class="pw" style="margin-top:1.5mm">Please hand this to the Dealer to get your chips</div><div class="hr"></div>
     <div class="pl b"><span>No. T${S.tid}-${x.id}</span><span>${countText(x)}</span></div>
