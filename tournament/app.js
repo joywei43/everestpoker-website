@@ -1448,6 +1448,8 @@ const reprintMark = (on) => (on ? `<div class="rp">REPRINT · ${when(Math.floor(
 function seatBoxes(e, x, big) {
   const seated = e && e.status === 'active' && e.tbl, wait = !e || e.status === 'waiting';
   const bx = (l, v, c) => `<div class="bx${c ? ' ' + c : ''}"><div class="bl">${l}</div><div class="bv">${v}</div></div>`;
+  // Add-on / Double Add-on: chips only, no table or seat.
+  if (x.kind === 'addon') return `<div class="boxes${big ? ' big' : ''}">${bx('Chips', C.fmt(x.chips), 'ch')}</div>`;
   return `<div class="boxes${big ? ' big' : ''}">${bx('Table', seated ? esc(e.tbl) : wait ? 'TBA' : '—')}${bx('Seat', seated ? e.seat : '—')}${bx('Chips', C.fmt(x.chips), 'ch')}</div>`
     + (wait ? `<div class="pf"><b>TBA = TO BE ASSIGNED</b>${e && e.status === 'waiting' ? ' · Waiting list #' + waitNo(e) : ''} · Ask the Floor or Staff</div>` : '');
 }
