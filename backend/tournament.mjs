@@ -572,8 +572,12 @@ async function pay(env, id, now, user, b, role) {
       approvedBy = viaRequest.decided_by;
     } else if (role === 'master' && !uid) {
       approvedBy = str(user || 'owner', 60); // the owner's own account: no card, no request needed
+    } else if (e.member_id && !uid && b.approved_by) {
+      // No card: the Cage names the supervisor who approved paying without it (and confirms the approval on screen).
+      approvedBy = okApprover(approvers, b.approved_by);
+      if (!approvedBy) throw err('Choose the supervisor who approved paying without the member card.', 403);
     } else if (e.member_id) {
-      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to confirm it is the winner, or request approval.`);
+      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to confirm it is the winner, or choose the supervisor who approved paying without it.`);
       if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Prizes are paid only to the member.`, 403);
     } else {
       approvedBy = okApprover(approvers, b.approved_by);
@@ -602,7 +606,7 @@ async function pay(env, id, now, user, b, role) {
     }
     stmts.push(env.DB.prepare('UPDATE tourney_entries SET prize=?,paid_at=?,paid_by=? WHERE id=?').bind(amount, now, str(user || '', 60), e.id));
     if (viaRequest) stmts.push(env.DB.prepare("UPDATE tourney_requests SET status='used' WHERE id=? AND status='approved'").bind(viaRequest.id));
-    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${prizeTicket ? ' · ticket ' + prizeTicket.serial : ''}${b.note ? ' · ' + str(b.note, 120) : ''}${viaRequest ? ` · no card, approved by ${viaRequest.decided_by} (request #${viaRequest.id}: ${viaRequest.reason})` : ''}`));
+    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${prizeTicket ? ' · ticket ' + prizeTicket.serial : ''}${b.note ? ' · ' + str(b.note, 120) : ''}${viaRequest ? ` · no card, approved by ${viaRequest.decided_by} (request #${viaRequest.id}: ${viaRequest.reason})` : e.member_id && !uid && approvedBy ? ` · no card, approved by ${approvedBy}` : ''}`));
     return { stmts, result: { ok: true, amount, due, ticket: prizeTicket } };
   });
 }
@@ -622,8 +626,11 @@ async function payBounty(env, id, now, user, b, role) {
     if (!e) throw err('Entry not found.', 404);
     let approvedBy = '';
     if (role === 'master' && !uid) approvedBy = str(user || 'owner', 60); // the owner's own account: no card needed
-    else if (e.member_id) {
-      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to collect the bounty.`);
+    else if (e.member_id && !uid && b.approved_by) {
+      approvedBy = okApprover(approvers, b.approved_by);
+      if (!approvedBy) throw err('Choose the supervisor who approved paying without the member card.', 403);
+    } else if (e.member_id) {
+      if (!uid) throw err(`Tap ${e.nick || e.name}'s member card to collect the bounty, or choose the supervisor who approved paying without it.`);
       if (!card || !card.active || card.member_id !== e.member_id) throw err(`This card is not ${e.nick || e.name}'s member card. Bounties are paid only to the member.`, 403);
     } else { approvedBy = okApprover(approvers, b.approved_by); if (!approvedBy) throw err('A guest has no member card: choose the supervisor who checked the ID.'); }
     const owed = bountiesOwed(s.entries, e.member_id, e.id);
@@ -746,6 +753,7 @@ async function fullView(env, id, now) {
     advice: C.floorAdvice(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat })), { ...s.cfg.balance, regOpen: sum.regOpen }),
     entries: s.entries.map((e) => ({ ...e, rebuys: counts(e.id, 'rebuy'), addons: counts(e.id, 'addon'), due: prizeOf(e, s.entries, sum.payouts.rows), due_note: noteOf(e, sum.payouts.rows) })),
     tx: s.tx.slice(-3000).reverse(), events, approvers: await approversOf(env),
+    prize_tickets: await all(env.DB.prepare("SELECT prize_tx_id,serial,value,valid_to FROM tickets WHERE tourney_id=? AND prize_tx_id IS NOT NULL").bind(id)).catch(() => []),
     requests: await all(env.DB.prepare("SELECT * FROM tourney_requests WHERE tourney_id=? AND status IN ('pending','approved') ORDER BY id DESC LIMIT 50").bind(id)).catch(() => []),
   };
 }

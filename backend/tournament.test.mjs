@@ -105,6 +105,7 @@ assert.deepEqual([t2.place, t2.place_to], [2, 3]); assert.equal(t2.due + t3.due,
 
 // Pay: the exact prize, or a different amount with a reason. Cash out of the on-day pouch.
 assert.match((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id }, maria)).body.error, /Tap .* member card/, 'card needed');
+assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, approved_by: 'Nobody' }, maria)).status, 403, 'no card: the approving supervisor must be on the list');
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, card_uid: cardOf(t3.member_no) }, maria)).status, 403, 'another member card is refused');
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, card_uid: cardOf(t2.member_no), amount: 1 }, maria)).status, 400, 'different amount needs a reason');
 assert.equal((await call(`/tournament/${id}/pay`, 'POST', { entry_id: t2.id, method: 'cash', card_uid: cardOf(t2.member_no) }, maria)).status, 200);
