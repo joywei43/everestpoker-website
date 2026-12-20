@@ -451,7 +451,7 @@ function cageView() {
     ${stats()}
     <h2 style="margin-top:18px">Money records</h2><div class="card" style="padding:0;max-height:620px;overflow:auto"><table><tr><th>Time</th><th>What</th><th>Player</th><th class="r">₱</th><th></th></tr>
       ${d.tx.map((x) => { const e = d.entries.find((y) => y.id === x.entry_id); return `<tr class="${x.voided ? 'dim' : ''}"><td class="num sub">${tm(x.at)}</td><td>${isDouble(x) ? 'Double ' : ''}${esc(x.kind === 'rebuy' ? cfg.rebuy.label : { buyin: 'Buy-in', addon: 'Add-on', payout: 'Prize paid', bounty: 'Bounty paid' }[x.kind])} <span class="sub">${esc(x.method)}</span>${x.promo ? ` <span class="pill itm">${x.promo === 'feewaived' ? 'fee waived' : x.promo === 'dress' ? esc(x.note || 'discount') : 'special'}</span>` : ''}${x.method === 'ticket' ? ` <span class="pill">ticket ${C.peso(x.ticket_value)}${(/Ticket (\d\d-\d\d-\d{3,4}-[A-Z])/.exec(x.note || '') || [])[1] ? ' · ' + (/Ticket (\d\d-\d\d-\d{3,4}-[A-Z])/.exec(x.note || '') || [])[1] : ''}</span>` : ''}${x.kind === 'payout' || x.kind === 'bounty' ? (x.card_uid ? ' <span class="pill run">card ✓</span>' : x.approved_by ? ` <span class="pill">ID: ${esc(x.approved_by)}</span>` : '') : ''}${x.voided ? `<div class="sub">Cancelled: ${esc(x.void_reason)}</div>` : ''}</td><td>${e ? esc(nick(e)) : ''}</td><td class="r num">${x.kind === 'payout' || x.kind === 'bounty' ? '−' : ''}${C.fmt(x.amount)}</td>
-        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="${x.kind === 'payout' || x.kind === 'bounty' ? 'Print the receipt again' : 'Reprint the Player\'s copy'}">🧾</button>${x.kind !== 'payout' && x.kind !== 'bounty' && e && (e.status === 'active' || e.status === 'waiting') ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Reprint the Dealer\'s copy">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
+        <td class="r">${x.voided ? '' : S.voidId === x.id ? `<div class="row" style="flex-wrap:nowrap"><input id="vreason" placeholder="Why?" style="width:140px"><button class="bad" data-act="void-go" data-id="${x.id}">Cancel it</button></div>` : `<span style="white-space:nowrap">${printMode() === 'off' ? '' : `<button class="link" data-act="reprint" data-id="${x.id}" data-k="receipt" title="${x.kind === 'payout' ? 'Reprint the prize receipt' : x.kind === 'bounty' ? 'Print the receipt again' : 'Reprint the Player\'s copy'}">🧾</button>${x.kind !== 'payout' && x.kind !== 'bounty' && e && (e.status === 'active' || e.status === 'waiting') ? `<button class="link" data-act="reprint" data-id="${x.id}" data-k="seat" title="Reprint the Dealer\'s copy">💺</button>` : ''}`}<button class="link" data-act="void" data-id="${x.id}">Cancel</button></span>`}</td></tr>`; }).join('') || '<tr><td colspan="5" class="sub">No money yet.</td></tr>'}</table></div>
   </div></div>`;
 }
 function ticketBox() {
@@ -499,15 +499,15 @@ function payForm(e, bountyAmount) {
   const isB = bountyAmount != null;
   const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
   // No card: the Cage requests approval; an admin / master approves from their own login, then the prize can be paid.
-  const rq = !isB && e.member_no ? (S.data.requests || []).find((r) => r.entry_id === e.id && r.kind === 'pay') : null;
+  const rq = !isB && e.member_no && !S.payAppr ? (S.data.requests || []).find((r) => r.entry_id === e.id && r.kind === 'pay') : null;
   const rqOk = rq && rq.status === 'approved';
   const owner = S.role === 'master'; // the owner's own account needs no card, request or ID check
-  const ready = owner || (e.member_no ? !!(pc && pc.ok) || rqOk : !!S.payAppr);
+  const ready = owner || !!(pc && pc.ok) || rqOk || !!S.payAppr;
   const reqBox = owner && !(pc && pc.ok) ? `<div class="note ok">✓ Owner account: pays without the member card · approved by you (${esc(S.user)})</div>`
-    : !isB && e.member_no && !(pc && pc.ok)
+    : e.member_no && !(pc && pc.ok)
     ? (rqOk ? `<div class="note ok">✓ Approved by <b>${esc(rq.decided_by)}</b>: pay ${C.peso(rq.amount)} in ${esc(rq.method)} without the card (${esc(rq.reason)})</div>`
       : rq ? `<div class="note warn">⏳ Waiting for a supervisor to approve: ${C.peso(rq.amount)} ${esc(rq.method)} · ${esc(rq.reason)} · asked by ${esc(rq.requested_by)}</div>`
-      : `<div class="row" style="margin-bottom:8px"><span class="sub">No member card?</span><input id="rqreason" placeholder="Why (e.g. card at home, ID checked)" style="flex:1;min-width:220px"><button data-act="payreq" data-id="${e.id}">Request approval</button></div>`)
+      : `<div class="row" style="margin-bottom:8px"><span class="sub">No member card? Approved by</span><select id="payappr" style="width:auto"><option value="">choose the supervisor…</option>${(S.data.approvers || []).map((a) => `<option ${S.payAppr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`)
     : '';
   const idBox = e.member_no
     ? (pc && pc.ok ? `<div class="note ok">✓ Member card checked: ${esc(pc.name)} · #${esc(e.member_no)}</div>`
@@ -1313,8 +1313,9 @@ const H = {
   async 'paybounty-go'(b) {
     const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), w = bountyList().find((x) => x.entry.id === e.id);
     if (!w || !confirm(`Pay ${nick(e)} ${C.peso(w.amount)} bounty (${w.victims.length}) in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
+    if (!noCardOk(e)) return;
     const pc = S.payCard; S.payFor = null; S.payCard = null;
-    const r = await act('paybounty', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', card_uid: pc && pc.ok ? pc.uid : undefined, approved_by: e.member_no ? undefined : S.payAppr }, `Paid ${nick(e)} ${C.peso(w.amount)} bounty`);
+    const r = await act('paybounty', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', card_uid: pc && pc.ok ? pc.uid : undefined, approved_by: pc && pc.ok ? undefined : S.payAppr || undefined }, `Paid ${nick(e)} ${C.peso(w.amount)} bounty`); S.payAppr = '';
     const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'bounty' && !t.voided);
     if (x && printMode() !== 'off') printSlips(receiptSlip(x, e));
   },
@@ -1333,12 +1334,13 @@ const H = {
   },
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();
     if (!confirm(`Pay ${nick(e)} ${C.peso(amount)} in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
+    if (!noCardOk(e)) return;
     const pc = S.payCard; S.payFor = null; S.payCard = null;
-    const rq = !(pc && pc.ok) && e.member_no ? (S.data.requests || []).find((x) => x.entry_id === e.id && x.status === 'approved') : null;
-    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, request_id: rq ? rq.id : undefined, approved_by: e.member_no ? undefined : S.payAppr }, `Paid ${nick(e)} ${C.peso(amount)}`);
+    const rq = !(pc && pc.ok) && e.member_no && !S.payAppr ? (S.data.requests || []).find((x) => x.entry_id === e.id && x.status === 'approved') : null;
+    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, request_id: rq ? rq.id : undefined, approved_by: pc && pc.ok ? undefined : S.payAppr || undefined }, `Paid ${nick(e)} ${C.peso(amount)}`); S.payAppr = '';
     if (r && r.ticket) alert(`Ticket prize for ${nick(e)}:\n\nSERIAL NUMBER  ${r.ticket.serial}\nValue ${C.peso(r.ticket.value)} · valid until ${r.ticket.valid_to}${r.ticket.note ? '\n' + r.ticket.note : ''}\n\nWrite this serial on the tournament ticket and give it to the player.\n請把序號寫在門票上交給玩家。`);
     const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'payout' && !t.voided);
-    if (x && x.amount && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
+    if (x && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
   filter(b) { S.filter = b.dataset.k; render(); },
   'pe-start'() { S.payEdit = S.data.summary.payouts.rows.map((r) => ({ amount: r.amount, note: r.note || '' })); if (!S.payEdit.length) S.payEdit = [{ amount: 0, note: '' }]; render(); },
   'pe-add'() { S.payEdit.push({ amount: 0, note: '' }); render(); },
@@ -1394,6 +1396,13 @@ document.addEventListener('click', (e) => {
   e.preventDefault(); h(b);
 });
 
+// Paying a member without their card: the Cage names the supervisor and confirms the approval was given.
+function noCardOk(e) {
+  const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
+  if (!e.member_no || (pc && pc.ok) || !S.payAppr) return true;
+  return confirm(`${nick(e)} has no member card.\n\nHave you got approval from ${S.payAppr} to pay without the card?\n(Tell ${S.payAppr} in the Cage group first.)`);
+}
+
 /* ---------------- 80 mm thermal printer ---------------- */
 // Printing goes through Chrome to the receipt printer (set it as this computer's default printer).
 // With Chrome started with --kiosk-printing it prints straight away, without the print window.
@@ -1417,12 +1426,7 @@ function receiptSlip(x, e, copy) {
       <div class="pw">${who}</div><div class="pf">Knocked out: ${esc(x.note)}</div>${line('Paid in', paidIn)}${line('Identity', x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '')}
       <div class="hr"></div>${line('BOUNTY', C.peso(x.amount), true)}<div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div></div>`;
   }
-  if (x.kind === 'payout') {
-    return `<div class="slip">${head()}<div class="pt">PRIZE RECEIPT</div>${line('Receipt', `T${S.tid}-${x.id}`)}${line('Date', when(x.at))}<div class="hr"></div>
-      <div class="pw">${who}</div>${line('Place', e && e.place ? placeText(e) : '')}${line('Paid in', paidIn)}${line('Identity', x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? 'ID checked by ' + esc(x.approved_by) : '')}
-      ${x.note ? `<div class="pf">DEAL / SPECIAL: ${esc(x.note)} (list ${C.peso(x.list_price)})</div>` : ''}<div class="hr"></div>${line('PRIZE', C.peso(x.amount), true)}${e && e.due_note ? line('Plus', esc(e.due_note), true) : ''}
-      <div class="sig">Player signature</div><div class="sig">Cashier · ${esc(x.actor || S.user)}</div><div class="pf">${esc(copy || 'Cage copy')}</div></div>`;
-  }
+  if (x.kind === 'payout') return prizeSlip(x, e, copy);
   return `<div class="slip">${head()}${reprintMark(copy)}<div class="pt">PLAYER'S COPY</div><div class="pw">TOURNAMENT ${esc(entryLabel(x).toUpperCase())} RECEIPT</div>
     ${line('No. T' + S.tid + '-' + x.id, countText(x))}<div class="pw">${who}</div>${seatBoxes(e, x)}<div class="hr"></div>
     ${x.method === 'ticket' ? `${line(esc(entryLabel(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', C.peso(x.fee || 0))}${line('TOTAL', C.peso(x.list_price || x.contrib + (x.fee || 0) + (x.bounty || 0)), true)}`
@@ -1432,6 +1436,24 @@ function receiptSlip(x, e, copy) {
       : `${line(esc(entryLabel(x)), C.peso(x.contrib))}${x.bounty ? line('Bounty', C.peso(x.bounty)) : ''}${line('Registration Fee', C.peso(x.fee || 0))}${line('TOTAL', C.peso(x.amount), true)}`}
     ${x.promo === 'dress' ? `<div class="pf"><b>${esc(promoNote(x).toUpperCase())}</b></div>` : x.promo ? `<div class="pf"><b>${x.promo === 'feewaived' ? 'FEE WAIVED' : 'SPECIAL PRICE'}</b> · ${esc(promoNote(x))} · approved by ${esc(x.approved_by)}</div>` : ''}${line('Paid in', x.method === 'ticket' && ticketIds(x) ? 'Ticket · ' + esc(ticketIds(x)) : paidIn)}
     <div class="hr"></div>${line('Received by', esc(x.actor || S.user))}${line('Date', when(x.at))}<div class="pw" style="margin-top:1.2mm">Please show the Dealer this copy at the table</div><div class="pf">Keep this copy at the table · No Refund · Good Luck!</div></div>`;
+}
+// Prize receipt: everything the place wins (prize item, cash, ticket), signed by the player and returned to the Cage.
+function prizeSlip(x, e, again) {
+  const rows = (S.data.summary && S.data.summary.payouts && S.data.summary.payouts.rows) || [], row = e && e.place ? rows[e.place - 1] || {} : {};
+  const parts = String(row.note || '').split(' + ').map((t) => t.trim()).filter(Boolean);
+  const tkNote = row.ticket ? parts.pop() || 'Ticket' : '', items = parts;
+  const tk = (S.data.prize_tickets || []).find((t) => t.prize_tx_id === x.id);
+  const pay = x.method === 'chips' ? 'Chips' : 'Cash';
+  const idText = x.card_uid ? 'Member card ✓ …' + esc(x.card_uid.slice(-4)) : x.approved_by ? (e && e.member_no ? 'No card · approved by ' + esc(x.approved_by) : 'ID checked by ' + esc(x.approved_by)) : '';
+  return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">PRIZE RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
+    <div class="pw">${e ? esc(e.name) + (e.member_no ? ' · #' + esc(e.member_no) : e.id ? ' (guest ' + gcode(e) + ')' : '') : ''}</div>
+    <div class="pk">${e && e.place ? placeText(e).toUpperCase() + ' PLACE' : 'PRIZE'}</div><div class="hr"></div>
+    ${items.map((t) => `<div class="pl b"><span>${esc(t)}</span><span></span></div>`).join('')}
+    ${x.amount || !items.length && !tk ? line(pay, C.peso(x.amount), true) : ''}
+    ${row.ticket || tk ? `${line(esc(tkNote || 'Ticket'), C.peso(tk ? tk.value : row.ticket), true)}${tk ? `<div class="pf">Ticket ID <b>${esc(tk.serial)}</b> · valid until ${esc(tk.valid_to)}</div>` : ''}` : ''}
+    ${x.note ? `<div class="pf">DEAL / SPECIAL: ${esc(x.note)} (list ${C.peso(x.list_price)})</div>` : ''}<div class="hr"></div>
+    ${line('Identity', idText)}${line('Cashier', esc(x.actor || S.user))}
+    <div class="sig">Player signature — I received the prizes above</div><div class="pf"><b>Player: sign and return this receipt to the Cage</b></div><div class="pf">CAGE COPY</div></div>`;
 }
 // How many Buy-ins + Re-Entries so far, this one included (the 11th entry = Entry Count 11). Add-ons are not counted.
 const playerCount = (x) => x.pcount ?? (x.kind === 'buyin' || x.kind === 'rebuy' ? S.data.tx.filter((t) => (t.kind === 'buyin' || t.kind === 'rebuy') && !t.voided && t.id <= x.id).length : 0);
@@ -1489,7 +1511,7 @@ function reprint(txId, what) {
   const x = S.data.tx.find((t) => t.id === txId), e = x && S.data.entries.find((y) => y.id === x.entry_id);
   if (!x) return;
   if (what === 'seat' && e) { if (confirm("Reprint the Dealer's copy?\nIt is marked REPRINT. Give it only if the first one was lost — the Dealer gives chips for it.")) printSlips(dealerSlip(e, x, true)); return; }
-  printSlips(receiptSlip(x, e, x.kind === 'payout' ? 'Copy' : true));
+  printSlips(receiptSlip(x, e, x.kind === 'bounty' ? 'Copy' : true));
 }
 
 /* ---------------- start ---------------- */
