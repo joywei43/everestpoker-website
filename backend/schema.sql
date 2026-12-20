@@ -421,6 +421,32 @@ INSERT OR REPLACE INTO group_labels(group_id,label) SELECT 'patrick','Junket Ope
 INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797823500,'setup','agents.patrick-operator',NULL,'Patrick label: Agent → Junket Operator'
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.patrick-operator');
 
+-- Dec 21, 2026 (user): A.A and SK groups closed. Nov and earlier stay as they were; from business day 1 Dec 2026 anyone
+-- still in A.A goes to Patrick (anyone still in SK to Hee, as on 20 Dec). Both groups retired: not shown from December on.
+-- Done once, on the live data only (EV-222222 = SK exists there).
+CREATE TABLE IF NOT EXISTS agent_moves_1221(member_id INTEGER PRIMARY KEY, from_group TEXT, group_id TEXT NOT NULL);
+INSERT OR IGNORE INTO agent_moves_1221(member_id,from_group,group_id)
+ SELECT id, group_id, CASE group_id WHEN 'aa' THEN 'patrick' ELSE 'hee' END FROM members WHERE group_id IN ('aa','sk') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE play_sessions SET group_id=(SELECT a.group_id FROM agent_moves_1221 a WHERE a.member_id=play_sessions.member_id)
+ WHERE start_at>=1796083200 AND member_id IN (SELECT member_id FROM agent_moves_1221) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE rewards SET group_id=(SELECT a.group_id FROM agent_moves_1221 a WHERE a.member_id=rewards.member_id)
+ WHERE given_at>=1796083200 AND member_id IN (SELECT member_id FROM agent_moves_1221) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE play_sessions SET group_id=CASE group_id WHEN 'aa' THEN 'patrick' ELSE 'hee' END WHERE start_at>=1796083200 AND group_id IN ('aa','sk') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE rewards SET group_id=CASE group_id WHEN 'aa' THEN 'patrick' ELSE 'hee' END WHERE given_at>=1796083200 AND group_id IN ('aa','sk') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+DELETE FROM member_group_history WHERE effective_from>=1796083200 AND member_id IN (SELECT member_id FROM agent_moves_1221) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+INSERT INTO member_group_history(member_id,group_id,effective_from,changed_by,note,created_at)
+ SELECT member_id, group_id, 1796083200, 'setup', CASE from_group WHEN 'aa' THEN 'A.A group closed: Patrick from business day 1 Dec 2026' ELSE 'SK group closed: Hee from business day 1 Dec 2026' END, 1797824400
+ FROM agent_moves_1221 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT 1797824400, 'setup', 'member.group', member_id, COALESCE(from_group,'none') || ' → ' || group_id || ' · from 1 Dec 2026 (earlier hours stay)' FROM agent_moves_1221 WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE members SET group_id=(SELECT a.group_id FROM agent_moves_1221 a WHERE a.member_id=members.id), updated_at=1797824400
+ WHERE id IN (SELECT member_id FROM agent_moves_1221) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+UPDATE member_groups SET active=0 WHERE id IN ('aa','sk') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797824400,'setup','agents.close-aa-2026-12-21',NULL,
+ 'A.A (' || (SELECT COUNT(*) FROM agent_moves_1221 WHERE from_group='aa') || ' to Patrick) and SK (' || (SELECT COUNT(*) FROM agent_moves_1221 WHERE from_group='sk') || ' to Hee) closed from 1 Dec 2026; earlier data kept'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.close-aa-2026-12-21') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
+DROP TABLE IF EXISTS agent_moves_1221;
+
 -- Keep D1 rows-read low (the free plan allows 5 million a day): the operation report reads these on every refresh.
 CREATE INDEX IF NOT EXISTS cage_entries_date ON cage_docs(json_extract(data,'$.date')) WHERE coll='entries';
 CREATE INDEX IF NOT EXISTS table_runs_end ON table_runs(ifnull(closed_at,9223372036854775807));

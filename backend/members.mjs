@@ -554,7 +554,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     const out = [...rows.entries()].map(([, x]) => {
       const m = {}; for (const k of ['this', 'last']) { const y = x.m[k]; m[k] = { seconds: y.seconds, players: y.players.size, visits: y.visits.size, playing_now: y.playing_now }; }
       return { id: x.id, name: x.name, label: x.label, role: x.role, active: x.active, this: m.this, last: m.last };
-    }).filter((x) => x.active || x.this.seconds || x.last.seconds)
+    }).filter((x) => x.active || x.this.seconds) // a closed group is not shown in a month it had no play (its earlier months still count in the room total)
       .filter((x) => (x.role !== 'none' && x.role !== 'guest') || x.this.seconds || x.last.seconds)
       .sort((a, b) => order[a.role] - order[b.role] || (a.id ? pos.indexOf(a.id) : 99) - (b.id ? pos.indexOf(b.id) : 99));
     return reply({ months, totals, groups: out });
