@@ -1445,8 +1445,10 @@ function printSlips(html) {
   if (!html) return;
   const box = $('print');
   box.innerHTML = html; box.hidden = false;
-  // Measure each slip and give it a page exactly that tall (+2 mm), so the printer does not feed blank paper.
-  const mm = (px) => Math.ceil(px * 25.4 / 96) + 2;
+  // Measure each slip and give it a page that tall (+2 mm), so the printer does not feed much blank paper.
+  // The page must stay taller than it is wide (at least 82 mm): Chrome turns a page wider than tall
+  // into landscape and prints the slip sideways on the 80 mm roll.
+  const mm = (px) => Math.max(82, Math.ceil(px * 25.4 / 96) + 2);
   const css = [...box.querySelectorAll('.slip')].map((el, i) => `#print .slip:nth-child(${i + 1}){page:slip${i}}@page slip${i}{size:80mm ${mm(el.getBoundingClientRect().height)}mm;margin:0}`).join('');
   let st = $('print-pages'); if (!st) { st = document.createElement('style'); st.id = 'print-pages'; document.head.appendChild(st); }
   st.textContent = css;
