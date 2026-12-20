@@ -497,6 +497,59 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       unassigned_members: unassigned.n, unmatched_sessions: unmatched.n, unmatched_seconds: unmatched.secs });
   }
 
+  // Operator / Agent overview: every group's share of the room for a month and the month before — players, playing hours, visit days.
+  // Operators = groups whose label says Operator; In-House; players with no group; guests without a member card (hours only).
+  if (parts[0] === 'groups' && parts[1] === 'overview' && parts.length === 2 && method === 'GET') {
+    const today = (await businessDay(env, now)).day;
+    const qm = str(url.searchParams.get('month'), 7);
+    const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(qm) ? qm : today.slice(0, 7);
+    const lastDay = (m) => plusDays(plusDays(m + '-01', 32).slice(0, 8) + '01', -1);
+    const prevMonth = plusDays(month + '-01', -1).slice(0, 7);
+    const roleOf = (g) => (g.kind === 'inhouse' ? 'house' : /operator/i.test(g.label || '') ? 'operator' : 'agent');
+    const live = month === today.slice(0, 7) ? await liveSeats(env) : [];
+    const liveGroup = new Map();
+    for (const part of chunks([...new Set(live.map((x) => x.member_id).filter(Boolean))], 90)) if (part.length)
+      (await all(env.DB.prepare(`SELECT id, group_id FROM members WHERE id IN (${marks(part.length)})`).bind(...part))).forEach((m) => liveGroup.set(m.id, m.group_id || null));
+    const rows = new Map(), totals = {}, months = {};
+    const row = (key) => {
+      if (!rows.has(key)) {
+        const g = groups.get(key);
+        const base = g ? { id: g.id, name: g.name, label: g.label || '', role: roleOf(g), active: g.active !== 0 }
+          : key === '_guest' ? { id: null, name: 'Guests (no member card)', label: '', role: 'guest', active: true } : { id: null, name: 'No agent', label: '', role: 'none', active: true };
+        rows.set(key, { ...base, m: { this: { seconds: 0, players: new Set(), visits: new Set(), playing_now: 0 }, last: { seconds: 0, players: new Set(), visits: new Set(), playing_now: 0 } } });
+      }
+      return rows.get(key);
+    };
+    for (const g of groups.values()) if (g.active !== 0) row(g.id);
+    for (const [key, m] of [['this', month], ['last', prevMonth]]) {
+      const to = key === 'this' && month === today.slice(0, 7) ? today : lastDay(m);
+      const r = await range(env, new URL(`https://x/?from=${m}-01&to=${to}`), now);
+      months[key] = { month: m, from: r.from, to: r.to };
+      const T = { seconds: 0, players: new Set(), visits: new Set() };
+      const add = (gid, memberId, t, secs, now_) => {
+        const x = row(memberId ? (gid && groups.has(gid) ? gid : '_none') : '_guest').m[key];
+        x.seconds += secs; T.seconds += secs; if (now_) x.playing_now += 1;
+        if (memberId) { const v = memberId + '|' + r.dayOf(t); x.players.add(memberId); x.visits.add(v); T.players.add(memberId); T.visits.add(v); }
+      };
+      for (const p of await all(env.DB.prepare('SELECT group_id, member_id, start_at, active_seconds FROM play_sessions WHERE start_at>=? AND start_at<?').bind(r.start, r.end)))
+        add(p.group_id, p.member_id, p.start_at, p.active_seconds || 0, false);
+      if (key === 'this') for (const x of live) {
+        if (x.started == null || x.started < r.start || x.started >= r.end) continue;
+        add(x.member_id ? liveGroup.get(x.member_id) : null, x.member_id || null, x.started, x.active_seconds || 0, true);
+      }
+      totals[key] = { seconds: T.seconds, players: T.players.size, visits: T.visits.size };
+    }
+    const order = { operator: 0, agent: 1, house: 2, none: 3, guest: 4 };
+    const pos = [...groups.keys()];
+    const out = [...rows.entries()].map(([, x]) => {
+      const m = {}; for (const k of ['this', 'last']) { const y = x.m[k]; m[k] = { seconds: y.seconds, players: y.players.size, visits: y.visits.size, playing_now: y.playing_now }; }
+      return { id: x.id, name: x.name, label: x.label, role: x.role, active: x.active, this: m.this, last: m.last };
+    }).filter((x) => x.active || x.this.seconds || x.last.seconds)
+      .filter((x) => (x.role !== 'none' && x.role !== 'guest') || x.this.seconds || x.last.seconds)
+      .sort((a, b) => order[a.role] - order[b.role] || (a.id ? pos.indexOf(a.id) : 99) - (b.id ? pos.indexOf(b.id) : 99));
+    return reply({ months, totals, groups: out });
+  }
+
   // Agent report: one agent's players for a month and the month before — hours, visit days, hours by game level.
   if (parts[0] === 'groups' && parts.length === 3 && parts[2] === 'report' && method === 'GET') {
     const g = groups.get(parts[1]);

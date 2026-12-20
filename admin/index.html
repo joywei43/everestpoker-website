@@ -187,7 +187,7 @@ function render() {
         <a href="../tournament/" target="_blank" rel="noopener">Tournaments ↗</a>
         ${link('members', 'Members')}
         ${link('playergroups', 'Agents')}
-        ${link('agentreport', 'Agent report')}
+        ${link('agentreport', 'Operator / Agent report')}
         ${link('unmatchedppm', 'Unmatched PPM')}
         <a href="../staffing/" target="_blank" rel="noopener">Staffing ↗</a>
         ${link('rewards', 'Rewards')}
@@ -739,17 +739,80 @@ const AR_CSS = `.arcols{display:grid;grid-template-columns:1fr 1fr;gap:16px;alig
   .arhead .k{font-size:12px;color:#666;text-transform:uppercase;letter-spacing:.04em}.arhead .m{font-size:17px;font-weight:700}.arhead .v{font-size:26px;font-weight:700;margin-top:4px}.arhead .s{font-size:12px;color:#555}
   .arlv{border-left:3px solid var(--blue,#2563eb);padding:2px 0 2px 10px;margin:8px 0}.arlv table td{border:0;padding:2px 6px;font-size:13px}tr.tot td{border-top:2px solid #bbb;font-weight:700}
   @media (max-width:760px){.arcols{grid-template-columns:1fr}}`;
+// Picker: the all-operators overview first, then Operators, then Agents (label decides), then the rest.
+const arRole = (g) => (g.kind === 'inhouse' ? 'house' : /operator/i.test(g.label || '') ? 'operator' : 'agent');
+const arPicker = (gs, sel) => `<select id="arG"><option value="all" ${sel === 'all' ? 'selected' : ''}>★ All operators &amp; agents — share of the room</option>
+  ${[['operator', 'Operators'], ['agent', 'Agents']].map(([k, t]) => { const xs = gs.filter((g) => arRole(g) === k); return xs.length ? `<optgroup label="${t}">${xs.map((g) => `<option value="${esc(g.id)}" ${g.id === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</optgroup>` : ''; }).join('')}</select>`;
+const ROLE_NAME = { operator: 'Operator', agent: 'Agent', house: 'In-House', none: '—', guest: '—' };
+function overviewBody(r, forPrint) {
+  const T = r.totals.this, L = r.totals.last;
+  const pct = (a, b) => (b ? Math.round(a / b * 1000) / 10 : 0);
+  const sec = (title, xs, subtotal) => {
+    if (!xs.length) return '';
+    const sum = (k, f) => xs.reduce((s, x) => s + x[k][f], 0);
+    return `<tr class="secrow"><td colspan="9">${title}</td></tr>
+      ${xs.map((x) => `<tr${!forPrint && x.id ? ` class="click" data-g="${esc(x.id)}"` : ''}><td><b>${esc(x.name)}</b>${x.label && x.role !== 'agent' ? ` <span class="muted small">${esc(x.label)}</span>` : ''}${!x.active ? ' <span class="chip small">closed</span>' : ''}${x.this.playing_now && !forPrint ? ` <span class="chip green small">● ${x.this.playing_now}</span>` : ''}</td>
+        <td class="num">${x.this.players}</td><td class="num">${pct(x.this.players, T.players)}%</td>
+        <td class="num"><b>${hm(x.this.seconds)}</b></td><td style="min-width:140px"><div class="row" style="flex-wrap:nowrap;gap:6px"><div class="bar"><i style="width:${Math.min(100, pct(x.this.seconds, T.seconds))}%"></i></div><b style="width:46px;text-align:right">${pct(x.this.seconds, T.seconds)}%</b></div></td>
+        <td class="num">${x.this.visits}</td><td class="num">${hm(x.last.seconds)}</td><td class="num">${pct(x.last.seconds, L.seconds)}%</td><td class="num">${forPrint ? '' : diffChip(x.this.seconds, x.last.seconds)}</td></tr>`).join('')}
+      ${subtotal && xs.length > 1 ? `<tr class="tot"><td>All ${title.toLowerCase()}</td><td class="num">${sum('this', 'players')}</td><td class="num">${pct(sum('this', 'players'), T.players)}%</td><td class="num">${hm(sum('this', 'seconds'))}</td><td class="num">${pct(sum('this', 'seconds'), T.seconds)}%</td><td class="num">${sum('this', 'visits')}</td><td class="num">${hm(sum('last', 'seconds'))}</td><td class="num">${pct(sum('last', 'seconds'), L.seconds)}%</td><td></td></tr>` : ''}`;
+  };
+  const by = (...roles) => r.groups.filter((x) => roles.includes(x.role));
+  return `<div class="ovcards"><div><div class="k">Playing hours</div><div class="v">${hm(T.seconds)}</div><div class="s">${esc(monthName(r.months.this.month))}${forPrint ? '' : ' ' + diffChip(T.seconds, L.seconds)} · last month ${hm(L.seconds)}</div></div>
+      <div><div class="k">Players (members)</div><div class="v">${T.players}</div><div class="s">last month ${L.players}</div></div>
+      <div><div class="k">Visit days</div><div class="v">${T.visits}</div><div class="s">last month ${L.visits}</div></div></div>
+    <table class="ovt"><thead><tr><th>Operator / Agent</th><th class="num">Players</th><th class="num">Player share</th><th class="num">Hours</th><th>Hour share</th><th class="num">Visit days</th><th class="num">${esc(r.months.last.month)} hours</th><th class="num">${esc(r.months.last.month)} share</th><th></th></tr></thead>
+      <tbody>${sec('Operators', by('operator'), true)}${sec('Agents', by('agent'), true)}${sec('Other', by('house', 'none', 'guest'), false)}
+      <tr class="tot"><td>Whole room</td><td class="num">${T.players}</td><td class="num">100%</td><td class="num">${hm(T.seconds)}</td><td class="num">100%</td><td class="num">${T.visits}</td><td class="num">${hm(L.seconds)}</td><td class="num">100%</td><td></td></tr></tbody></table>
+    <p class="small muted">${esc(r.months.this.from)} → ${esc(r.months.this.to)}. Playing hours from PPM (rest excluded), counted for the operator / agent the player belonged to when they sat down. Player share = that group's players ÷ all members who played (a player who changed group in the month counts in both). Guests without a member card count in hours only.</p>`;
+}
+const OV_CSS = `.ovcards{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:6px 0 14px}.ovcards>div{border:1px solid var(--line,#ccc);border-radius:12px;padding:12px}
+  .ovcards .k{font-size:12px;color:#666;text-transform:uppercase;letter-spacing:.04em}.ovcards .v{font-size:26px;font-weight:700}.ovcards .s{font-size:12px;color:#555}
+  .ovt{width:100%;border-collapse:collapse}.ovt th,.ovt td{padding:6px 8px;border-bottom:1px solid var(--line2,#e5e5e5);text-align:left}.ovt .num{text-align:right}
+  .ovt tr.secrow td{background:var(--bg2,#f3f4f6);font-weight:700;font-size:12px;text-transform:uppercase;letter-spacing:.05em}.ovt tr.tot td{border-top:2px solid #bbb;font-weight:700}`;
+async function viewOperatorOverview(view, gs, month) {
+  const r = await api(`/groups/overview?month=${month}`);
+  const go = (p) => { location.hash = '#/agentreport?' + new URLSearchParams({ g: 'all', m: month, ...p }).toString(); };
+  view.innerHTML = `<style>${OV_CSS}</style>
+    <div class="row between" style="align-items:flex-end"><div><h1>Operator / Agent report</h1><p class="sub">How much of the room each operator and agent brings: players and playing hours, with their share, this month and last month.</p></div>
+      <div class="row"><label class="f">Operator / Agent${arPicker(gs, 'all')}</label>
+        <label class="f">Month<input type="month" id="arM" value="${month}" max="${today().slice(0, 7)}"></label>
+        <button class="btn" id="arPrint" style="align-self:flex-end">Print / PDF</button><button class="btn" id="arCsv" style="align-self:flex-end">Export CSV</button></div></div>
+    <section class="card">${overviewBody(r, false)}</section>`;
+  view.querySelector('#arG').onchange = (e) => { location.hash = '#/agentreport?' + new URLSearchParams({ g: e.target.value, m: month }).toString(); };
+  view.querySelector('#arM').onchange = (e) => e.target.value && go({ m: e.target.value });
+  view.querySelectorAll('tr.click[data-g]').forEach((tr) => tr.onclick = () => { location.hash = '#/agentreport?' + new URLSearchParams({ g: tr.dataset.g, m: month }).toString(); });
+  view.querySelector('#arPrint').onclick = () => {
+    const w = window.open('', '_blank'); if (!w) return;
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest operators and agents ${esc(r.months.this.month)}</title><style>
+      body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:20px}h1{font-size:19px;margin:0}.sub,.muted{color:#666}.small{font-size:10px}
+      .row{display:flex}.bar{flex:1;height:8px;background:#eee;border-radius:4px;overflow:hidden}.bar i{display:block;height:100%;background:#2563eb}.chip{border:1px solid #999;border-radius:6px;padding:0 4px;font-size:10px}tr{break-inside:avoid}${OV_CSS}
+      @page{size:A4 landscape;margin:12mm}</style></head><body>
+      <h1>EVEREST POKER ROOM · Operators &amp; agents — share of the room</h1><div class="sub">${esc(monthName(r.months.this.month))} (with ${esc(monthName(r.months.last.month))})</div>
+      ${overviewBody(r, true)}<p class="small muted">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></body></html>`);
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
+  };
+  view.querySelector('#arCsv').onclick = () => {
+    const T = r.totals.this, L = r.totals.last, pc = (a, b) => (b ? (a / b * 100).toFixed(1) : '0.0');
+    const lines = [['Operator / Agent', 'Role', 'Label', `${r.months.this.month} players`, 'Player share %', `${r.months.this.month} hours`, 'Hour share %', `${r.months.this.month} visit days`, `${r.months.last.month} players`, `${r.months.last.month} hours`, `${r.months.last.month} hour share %`]]
+      .concat(r.groups.map((x) => [x.name, ROLE_NAME[x.role], x.label, x.this.players, pc(x.this.players, T.players), (x.this.seconds / 3600).toFixed(2), pc(x.this.seconds, T.seconds), x.this.visits, x.last.players, (x.last.seconds / 3600).toFixed(2), pc(x.last.seconds, L.seconds)]))
+      .concat([['Whole room', '', '', T.players, '100.0', (T.seconds / 3600).toFixed(2), '100.0', T.visits, L.players, (L.seconds / 3600).toFixed(2), '100.0']]);
+    const csv = lines.map((x) => x.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-operators-agents-${r.months.this.month}.csv`; a.click();
+  };
+}
 async function viewAgentReport(view) {
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
   const all_ = (await api('/groups')).groups.filter((g) => g.kind === 'host');
-  const sel = params.get('g') && all_.some((g) => g.id === params.get('g')) ? params.get('g') : (all_[0] || {}).id;
+  const sel = params.get('g') && all_.some((g) => g.id === params.get('g')) ? params.get('g') : 'all';
   const month = /^\d{4}-\d{2}$/.test(params.get('m') || '') ? params.get('m') : today().slice(0, 7);
-  if (!sel) { view.innerHTML = '<h1>Agent report</h1><p class="muted">No agents yet.</p>'; return; }
+  if (sel === 'all') return viewOperatorOverview(view, all_, month);
+  if (!sel) { view.innerHTML = '<h1>Operator / Agent report</h1><p class="muted">No agents yet.</p>'; return; }
   const r = await api(`/groups/${encodeURIComponent(sel)}/report?month=${month}`);
   const go = (p) => { location.hash = '#/agentreport?' + new URLSearchParams({ g: sel, m: month, ...p }).toString(); };
   view.innerHTML = `<style>${AR_CSS}</style>
-    <div class="row between" style="align-items:flex-end"><div><h1>Agent report</h1><p class="sub">Each agent's players at a glance: playing hours, visit days and game levels, this month and last month.</p></div>
-      <div class="row"><label class="f">Agent<select id="arG">${all_.map((g) => `<option value="${esc(g.id)}" ${g.id === sel ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></label>
+    <div class="row between" style="align-items:flex-end"><div><h1>Operator / Agent report</h1><p class="sub">Each operator's or agent's players at a glance: playing hours, visit days and game levels, this month and last month.</p></div>
+      <div class="row"><label class="f">Operator / Agent${arPicker(all_, sel)}</label>
         <label class="f">Month<input type="month" id="arM" value="${month}" max="${today().slice(0, 7)}"></label>
         <button class="btn" id="arPrint" style="align-self:flex-end">Print / PDF</button><button class="btn" id="arCsv" style="align-self:flex-end">Export CSV</button></div></div>
     <section class="card"><h2 style="margin-top:0">${esc(r.agent.name)}${r.agent.label ? ` <span class="chip dark" style="vertical-align:middle">${esc(r.agent.label)}</span>` : ''}</h2>${agentReportBody(r, false)}</section>`;
@@ -758,11 +821,11 @@ async function viewAgentReport(view) {
   view.querySelectorAll('tr.click').forEach((tr) => tr.onclick = () => location.hash = '#/member/' + encodeURIComponent(tr.dataset.no));
   view.querySelector('#arPrint').onclick = () => {
     const w = window.open('', '_blank'); if (!w) return;
-    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest agent report ${esc(r.agent.name)} ${esc(r.months.this.month)}</title><style>
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest operator-agent report ${esc(r.agent.name)} ${esc(r.months.this.month)}</title><style>
       body{font:12px/1.4 system-ui,-apple-system,Segoe UI,Roboto,sans-serif;color:#111;margin:20px}h1{font-size:19px;margin:0}.sub,.muted{color:#666}.small{font-size:10px}.mono{font-family:ui-monospace,monospace}
       .row{display:flex}.between{justify-content:space-between}.chip{border:1px solid #999;border-radius:6px;padding:0 4px;font-size:10px}.arlv,tr{break-inside:avoid}${AR_CSS}
       @page{size:A4 landscape;margin:12mm}</style></head><body>
-      <h1>EVEREST POKER ROOM · Agent report</h1><div class="sub">${esc(r.agent.name)}${r.agent.label ? ' · ' + esc(r.agent.label) : ''} · ${esc(monthName(r.months.this.month))} (with ${esc(monthName(r.months.last.month))})</div>
+      <h1>EVEREST POKER ROOM · Operator / Agent report</h1><div class="sub">${esc(r.agent.name)}${r.agent.label ? ' · ' + esc(r.agent.label) : ''} · ${esc(monthName(r.months.this.month))} (with ${esc(monthName(r.months.last.month))})</div>
       ${agentReportBody(r, true)}<p class="small muted">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))}</p></body></html>`);
     w.document.close(); w.focus(); setTimeout(() => w.print(), 300);
   };

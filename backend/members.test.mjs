@@ -635,4 +635,14 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   assert.equal(one.from, '2026-10-05'); assert.equal(one.to, '2026-10-05');
   assert.ok(r.rewards >= one.rewards);
 }
+{ // Operator / Agent overview: every group's share of the room; Patrick is a Junket Operator again.
+  const o = (await call('/groups/overview?month=2026-10', 'GET', null, token)).body;
+  assert.ok(o.months && o.totals && Array.isArray(o.groups));
+  const pat = o.groups.find((g) => g.id === 'patrick');
+  assert.equal(pat.label, 'Junket Operator'); assert.equal(pat.role, 'operator');
+  assert.equal(o.groups.find((g) => g.id === 'hee').role, 'operator');
+  assert.equal(o.groups.find((g) => g.id === 'marco').role, 'agent');
+  for (const k of ['this', 'last']) assert.equal(o.totals[k].seconds, o.groups.reduce((a, g) => a + g[k].seconds, 0), 'shares add up to the room: ' + k);
+  const roles = o.groups.map((g) => g.role); assert.deepEqual(roles, [...roles].sort((a, b) => ['operator', 'agent', 'house', 'none', 'guest'].indexOf(a) - ['operator', 'agent', 'house', 'none', 'guest'].indexOf(b)), 'operators first');
+}
 console.log('PASS members: auth, groups, create, import, PPM play time by number and nickname, no duplicates, group change keeps past hours, rewards by group at time, void, summary, unmatched link, audit, online registration closed, search, staff accounts, staff/manager roles with reward approval, photos, staff account management, master/manager/staff, member number change, six-digit numbers, link players still at the table, nationality, link guards and undo, cash-out and W/L, group members and corrections, nickname + nationality, smallest free number, remark on create, duplicate guard, merge, delete, delete session, edit session, sort by last play, move session, recover from PPM CSV, sync report + scheduled check, busy night (D1 100-parameter limit), retired group hidden, PPM name check, close-table check, manager edits need master approval, junket label, quick add from PPM');

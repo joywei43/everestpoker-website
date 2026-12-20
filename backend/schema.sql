@@ -416,6 +416,11 @@ INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797754800,'setup
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.setup-2026-12-20') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-222222');
 DROP TABLE IF EXISTS agent_moves_1220;
 
+-- Dec 21, 2026 (user): Patrick is a Junket Operator again (label only; his players and hours stay with him). Done once.
+INSERT OR REPLACE INTO group_labels(group_id,label) SELECT 'patrick','Junket Operator' WHERE EXISTS (SELECT 1 FROM member_groups WHERE id='patrick') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.patrick-operator');
+INSERT INTO audit_log(at,actor,action,member_id,detail) SELECT 1797823500,'setup','agents.patrick-operator',NULL,'Patrick label: Agent → Junket Operator'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.patrick-operator');
+
 -- Keep D1 rows-read low (the free plan allows 5 million a day): the operation report reads these on every refresh.
 CREATE INDEX IF NOT EXISTS cage_entries_date ON cage_docs(json_extract(data,'$.date')) WHERE coll='entries';
 CREATE INDEX IF NOT EXISTS table_runs_end ON table_runs(ifnull(closed_at,9223372036854775807));
