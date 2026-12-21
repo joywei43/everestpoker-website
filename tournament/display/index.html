@@ -33,7 +33,8 @@ html,body{margin:0;height:100%;background:radial-gradient(ellipse at top,#10294a
 .foot2{display:grid;grid-template-columns:1fr 1fr;width:100%;border-top:1px solid var(--line);padding-top:1vh}.foot2>div+div{border-left:1px solid var(--line)}.foot2 span{font-size:2.2vh;color:var(--sub);letter-spacing:.1em;font-weight:600}.foot2 b{display:block;font-size:4.6vh}
 .pay h2{margin:0 0 .6vh;display:flex;justify-content:space-between;align-items:baseline;color:var(--gold);font-size:5vh}.pay h2 small{color:var(--sub);font-size:2.2vh}
 .prow{display:flex;justify-content:space-between;font-size:4.3vh;font-weight:600;border-bottom:1px solid rgba(33,64,95,.7);padding:.35vh 0;line-height:1.25}.prow .a{font-weight:700}.prow.empty{color:#3b5778}
-.prow .note{font-size:2.6vh;color:var(--gold2);margin-left:.6vw}
+.prow .a{min-width:0;margin-left:.8vw;text-align:right}
+.prow .note{display:block;font-size:2vh;line-height:1.15;color:var(--gold2)}.prow .note.only{font-size:2.3vh;padding:.7vh 0}.prow .note.one{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pool{display:flex;justify-content:space-between;align-items:baseline;gap:1vw;border-top:2px solid var(--line);margin-top:1vh;padding-top:1vh}.pool span{color:var(--sub);font-size:2.4vh;letter-spacing:.1em;font-weight:600}.pool b{color:var(--gold);font-size:5.8vh;white-space:nowrap}
 .foot{text-align:center;color:var(--sub);font-size:2.4vh;letter-spacing:.14em;font-weight:600;min-height:3vh}
 .tb .s .nm{flex:1;min-width:0;display:flex;flex-direction:column;white-space:nowrap}.tb .s .nn{overflow:hidden;text-overflow:ellipsis}.tb .s .tg{font-size:.58em;line-height:1.15;color:#5f7da3;overflow:hidden;text-overflow:ellipsis;margin-bottom:.25em}.tb .s .tg small{font-size:1em;color:var(--gold2)}.tb .s .tg small.x{color:#8fb8e8}.tb .s .no{white-space:nowrap;padding-left:8px;font-size:.62em;opacity:.6;letter-spacing:.02em;align-self:center}.ticker.wl b{color:var(--gold)}.tb.wl{border-color:var(--gold2)}.tb.wl h3{color:var(--gold)}
@@ -122,7 +123,7 @@ function drawClock(at) {
       <div class="foot2"><div><span>NEXT BREAK IN</span><b data-k="brk"></b></div><div><span>LATE REG</span><b data-k="reg"></b></div></div>
     </div>
     <div class="panel pay"><h2>PAYOUTS <small>${pages > 1 ? pg + 1 + ' / ' + pages : ''}</small></h2>
-      ${show.map((r, i) => r ? `<div class="prow"><span>${pg * per + i + 1}</span><span class="a">${r.amount ? C.peso(r.amount) : ''}${r.note ? `<span class="note">${esc(r.note)}</span>` : ''}</span></div>` : '<div class="prow empty"><span>—</span><span>—</span></div>').join('')}
+      ${show.map((r, i) => r ? `<div class="prow"><span>${pg * per + i + 1}</span><span class="a">${r.amount || !r.note ? C.peso(r.amount) : ''}${r.note ? `<span class="note${r.amount ? '' : ' only'}${show.filter(Boolean).length > 6 ? ' one' : ''}">${r.amount ? '+ ' : ''}${esc(r.note)}</span>` : ''}</span></div>` : '<div class="prow empty"><span>—</span><span>—</span></div>').join('')}
       <div class="pool"><span>${s.guaranteed && s.pool <= s.guaranteed ? 'GUARANTEED' : 'PRIZE POOL'}</span><b>${C.peso(s.pool)}</b></div>
     </div></div>
     <div class="foot">${W.length ? `<div class="ticker wl">WAITING LIST: ${W.slice(0, 8).map((n, i) => `<b>${i + 1}. ${esc(n)}</b>`).join(' · ')}${W.length > 8 ? ` · +${W.length - 8} more` : ''}</div>` : esc((D.footer || '').toUpperCase())}</div></div>`;

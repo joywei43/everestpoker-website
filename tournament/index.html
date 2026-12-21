@@ -95,11 +95,11 @@ button.big{padding:14px 18px;font-size:17px}
 .savebar .state{font-weight:700;color:#9fe3bd}.savebar .state.dirty{color:var(--amber)}
 .savebar button.big{margin-left:0}.savebar .sub{flex:1}
 /* settings menu (like the old Tournament Director) */
-.setgrid{display:grid;grid-template-columns:210px 1fr;gap:16px;align-items:start}
+.setgrid{display:grid;grid-template-columns:210px minmax(0,1fr);gap:16px;align-items:start}
 .setnav{display:flex;flex-direction:column;gap:4px;position:sticky;top:120px}
 .setnav button{text-align:left;background:transparent;border-color:transparent;color:var(--sub);padding:10px 12px}
 .setnav button.on{background:var(--panel2);color:var(--ink);border-color:var(--line)}
-@media (max-width:900px){.setgrid{grid-template-columns:1fr}.setnav{flex-direction:row;flex-wrap:wrap;position:static}}
+@media (max-width:900px){.setgrid{grid-template-columns:minmax(0,1fr)}.setnav{flex-direction:row;flex-wrap:wrap;position:static}}
 /* PPM-style floor */
 .ppm{display:grid;grid-template-columns:200px 1fr;gap:16px;align-items:start}
 .tlist{display:flex;flex-direction:column;gap:6px}

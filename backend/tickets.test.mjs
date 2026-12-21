@@ -174,6 +174,28 @@ assert.equal(row(prizeT).status, 'void');
 r = await call(`/tournament/${pt}/pay`, 'POST', { entry_id: p5.id, card_uid: 'CARD5' }, maria);
 const prizeT2 = r.body.ticket.serial;
 assert.notEqual(prizeT2, prizeT);
+// A ticket for one tournament + a second ticket + an item for the same place: two serials, the first locked to that tournament and its day.
+{
+  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const target = (await call('/tournament/create', 'POST', { name: 'Gift Event', day, config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 } } }, maria)).body.id;
+  assert.equal((await call('/tournament', 'GET', null, maria)).body.tournaments.find((x) => x.id === target).price, 1200);
+  const id = (await call('/tournament/create', 'POST', { name: 'Free', config: { ...C.defaultConfig(), buyin: { contrib: 0, fee: 0, stack: 5000 }, lateRegIdx: -1,
+    prize: { ...C.defaultConfig().prize, mode: 'guaranteed', guarantee: 9000, gtdTable: [{ amount: 0, note: '' }], tickets: [{ kind: 'ticket', tourney_id: target, from: 1, to: 1, value: 1200, note: 'Gift Event Ticket' }, { kind: 'ticket', from: 1, to: 1, value: 800, note: 'Any ticket' }, { kind: 'item', from: 1, to: 1, value: 7000, note: 'AirPods' }] } } }, maria)).body.id;
+  for (const no of ['5', '6']) assert.equal((await call(`/tournament/${id}/register`, 'POST', { action: 'buyin', member_no: no }, maria)).status, 200);
+  await call(`/tournament/${id}/clock`, 'POST', { action: 'start' }, maria);
+  let w = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+  await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [w.entries.find((x) => x.member_no === 'EV-000006').id] }, maria);
+  const win = w.entries.find((x) => x.member_no === 'EV-000005').id;
+  const paid = await call(`/tournament/${id}/pay`, 'POST', { entry_id: win, card_uid: 'CARD5' }, maria);
+  assert.equal(paid.status, 200, JSON.stringify(paid.body)); assert.equal(paid.body.tickets.length, 2, 'no ticket for the item');
+  const [a, b] = paid.body.tickets.map((x) => row(x.serial));
+  assert.equal(a.for_tourney_id, target); assert.equal(a.valid_to, day); assert.equal(b.for_tourney_id, null);
+  w = (await call(`/tournament/${id}`, 'GET', null, maria)).body;
+  const tx = w.tx.find((x) => x.kind === 'payout').id;
+  assert.equal(a.prize_tx_id, tx); assert.equal(b.prize_tx_id, tx, 'both linked to the payment');
+  assert.equal((await call(`/tournament/${id}/void`, 'POST', { tx_id: tx, reason: 'wrong player' }, maria)).status, 200);
+  assert.equal(row(a.serial).status, 'void'); assert.equal(row(b.serial).status, 'void');
+}
 // Used somewhere: that payment can no longer be cancelled.
 v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body;
 r = await call('/tournament/create', 'POST', { name: 'Next', config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 } } }, maria);

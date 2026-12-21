@@ -594,20 +594,26 @@ async function pay(env, id, now, user, b, role) {
     }
     stmts.push(env.DB.prepare("INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,card_uid) VALUES(?,?,?,?,?,?,0,0,0,?,?,?,?,0,0,'',?,?,?)")
       .bind(id, e.id, e.member_id, 'payout', method, amount, now, str(user || '', 60), cid, due, amount !== due ? str(b.note, 200) : '', approvedBy, e.member_id ? uid : ''));
-    // A ticket prize for this place: a numbered ticket is issued to the winner now (right after the payment, which it is linked to).
-    const row = sum.payouts.rows[e.place - 1], tkValue = row && row.ticket ? Number(row.ticket) : 0;
-    let prizeTicket = null;
-    if (tkValue > 0 && !s.cfg.test) {
-      const sn = (await newSerials(env, now, 1))[0];
-      prizeTicket = { serial: sn.serial, value: tkValue, valid_to: addDays(cageDay(now), DEFAULT_DAYS), note: row.note || '' };
-      stmts.push(insertTicket(env, now, sn, { value: tkValue, valid_to: prizeTicket.valid_to, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: row.note || '',
-        issued_by: user, approved_by: approvedBy, tourney_id: id, entry_id: e.id, prizeFromLast: true }));
-      stmts.push(auditStmt(env, now, user || 'staff', 'ticket.issue', `${sn.serial} · ${C.peso(tkValue)} each · Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place`, e.member_id));
+    // Ticket prizes of this place: one numbered ticket each, issued to the winner now and linked to this payment. A ticket for
+    // one tournament is valid until that tournament's day and refused elsewhere; any other ticket runs the default time.
+    // Prize items (gadgets …) get no ticket: they are on the prize receipt only.
+    const row = sum.payouts.rows[e.place - 1], won = ((row && row.prizes) || []).filter((p) => p.kind === 'ticket' && p.value > 0);
+    const prizeTickets = [];
+    if (won.length && !s.cfg.test) {
+      const sns = await newSerials(env, now, won.length), today = cageDay(now);
+      for (const [i, p] of won.entries()) {
+        const forT = p.tourney_id ? await env.DB.prepare("SELECT id,name,day FROM tourneys WHERE id=? AND status NOT IN ('finished','cancelled') AND day>=?").bind(p.tourney_id, today).first() : null;
+        const t = { serial: sns[i].serial, value: p.value, valid_to: forT ? forT.day : addDays(today, DEFAULT_DAYS), note: p.note || '', for_tourney: forT ? `${forT.name} (${forT.day})` : '' };
+        prizeTickets.push(t);
+        stmts.push(insertTicket(env, now, sns[i], { value: p.value, valid_to: t.valid_to, for_tourney_id: forT ? forT.id : null, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: p.note || '',
+          issued_by: user, approved_by: approvedBy, tourney_id: id, entry_id: e.id, prizeFromLast: true }));
+        stmts.push(auditStmt(env, now, user || 'staff', 'ticket.issue', `${t.serial} · ${C.peso(p.value)} each · Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place${forT ? ' · for ' + t.for_tourney : ''}`, e.member_id));
+      }
     }
     stmts.push(env.DB.prepare('UPDATE tourney_entries SET prize=?,paid_at=?,paid_by=? WHERE id=?').bind(amount, now, str(user || '', 60), e.id));
     if (viaRequest) stmts.push(env.DB.prepare("UPDATE tourney_requests SET status='used' WHERE id=? AND status='approved'").bind(viaRequest.id));
-    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${prizeTicket ? ' · ticket ' + prizeTicket.serial : ''}${b.note ? ' · ' + str(b.note, 120) : ''}${viaRequest ? ` · no card, approved by ${viaRequest.decided_by} (request #${viaRequest.id}: ${viaRequest.reason})` : e.member_id && !uid && approvedBy ? ` · no card, approved by ${approvedBy}` : ''}`));
-    return { stmts, result: { ok: true, amount, due, ticket: prizeTicket } };
+    stmts.push(event(env, id, now, user, 'pay', `${who} · ${C.ordinal(e.place)} · ${C.peso(amount)}${note ? ' + ' + note : ''}${prizeTickets.length ? ' · ticket ' + prizeTickets.map((t) => t.serial).join(', ') : ''}${b.note ? ' · ' + str(b.note, 120) : ''}${viaRequest ? ` · no card, approved by ${viaRequest.decided_by} (request #${viaRequest.id}: ${viaRequest.reason})` : e.member_id && !uid && approvedBy ? ` · no card, approved by ${approvedBy}` : ''}`));
+    return { stmts, result: { ok: true, amount, due, ticket: prizeTickets[0] || null, tickets: prizeTickets } };
   });
 }
 
@@ -753,7 +759,7 @@ async function fullView(env, id, now) {
     advice: C.floorAdvice(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat })), { ...s.cfg.balance, regOpen: sum.regOpen }),
     entries: s.entries.map((e) => ({ ...e, rebuys: counts(e.id, 'rebuy'), addons: counts(e.id, 'addon'), due: prizeOf(e, s.entries, sum.payouts.rows), due_note: noteOf(e, sum.payouts.rows) })),
     tx: s.tx.slice(-3000).reverse(), events, approvers: await approversOf(env),
-    prize_tickets: await all(env.DB.prepare("SELECT prize_tx_id,serial,value,valid_to FROM tickets WHERE tourney_id=? AND prize_tx_id IS NOT NULL").bind(id)).catch(() => []),
+    prize_tickets: await all(env.DB.prepare("SELECT prize_tx_id,serial,value,valid_to,note FROM tickets WHERE tourney_id=? AND prize_tx_id IS NOT NULL").bind(id)).catch(() => []),
     requests: await all(env.DB.prepare("SELECT * FROM tourney_requests WHERE tourney_id=? AND status IN ('pending','approved') ORDER BY id DESC LIMIT 50").bind(id)).catch(() => []),
   };
 }
@@ -1013,6 +1019,7 @@ async function route(req, env, path, now, reply, user, role) {
       const active = await env.DB.prepare("SELECT COUNT(*) n FROM tourney_entries WHERE tourney_id=? AND status IN ('active','waiting')").bind(t.id).first();
       const cfg = JSON.parse(t.config);
       list.push({ id: t.id, name: t.name, day: t.day, start: cfg.startTime || '', test: !!cfg.test, status: t.status, series_id: t.series_id, entries: live.filter((x) => x.kind === 'buyin' || x.kind === 'rebuy').length, remaining: active.n,
+        price: ['contrib', 'fee'].reduce((a, k) => a + (Number(cfg.buyin && cfg.buyin[k]) || 0), 0) + (Number(cfg.bounty && cfg.bounty.amount) || 0),
         pool: C.prizePool(cfg.prize || {}, live.filter((x) => x.kind !== 'payout').reduce((a, x) => a + x.contrib, 0)).pool });
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });
