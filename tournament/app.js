@@ -1465,6 +1465,8 @@ function receiptSlip(x, e, copy) {
     <div class="hr"></div>${line('Received by', esc(x.actor || S.user))}${line('Date', when(x.at))}<div class="pw" style="margin-top:1.2mm">Please show the Dealer this copy at the table</div><div class="pf">Keep this copy at the table · No Refund · Good Luck!</div></div>`;
 }
 // Prize receipt: everything the place wins (prize item, cash, ticket), signed by the player and returned to the Cage.
+// Only cash is printed with an amount: the value of a ticket or an item stays in the system (owner, 22 Dec 2026).
+const prizeName = (t) => (!t.note || /^(Ticket|Prize) ₱[\d,]+$/.test(t.note) ? 'Tournament Ticket' : t.note);
 function prizeSlip(x, e, again) {
   const rows = (S.data.summary && S.data.summary.payouts && S.data.summary.payouts.rows) || [], row = e && e.place ? rows[e.place - 1] || {} : {};
   // The non-cash prizes are the last part of the note; what is left before them is the note typed for the place.
@@ -1478,9 +1480,9 @@ function prizeSlip(x, e, again) {
   return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">PRIZE RECEIPT</div>${line('No. T' + S.tid + '-' + x.id, when(x.at))}
     <div class="pw">${e ? esc(e.name) + (e.member_no ? ' · #' + esc(e.member_no) : e.id ? ' (guest ' + gcode(e) + ')' : '') : ''}</div>
     <div class="pk">${e && e.place ? `${placeText(e).toUpperCase()} PLACE <span class="pkn">${placeText(e)} / ${totalEntries()}</span>` : 'PRIZE'}</div><div class="hr"></div>
-    ${items.map((t) => line(esc(t.note), t.value ? C.peso(t.value) : '', true)).join('')}
+    ${items.map((t) => line(esc(t.note), '', true)).join('')}
     ${x.amount || !items.length && !tickets.length ? line(pay, C.peso(x.amount), true) : ''}
-    ${tickets.map((t) => `${line(esc(t.note || 'Ticket'), C.peso(t.value), true)}${t.serial ? `<div class="pf">Ticket ID <b>${esc(t.serial)}</b> · valid until ${esc(t.valid_to)}</div>` : ''}`).join('')}
+    ${tickets.map((t) => `${line(esc(prizeName(t)), '', true)}${t.serial ? `<div class="pf">Ticket ID <b>${esc(t.serial)}</b> · valid until ${esc(t.valid_to)}</div>` : ''}`).join('')}
     ${x.note ? `<div class="pf">DEAL / SPECIAL: ${esc(x.note)} (list ${C.peso(x.list_price)})</div>` : ''}<div class="hr"></div>
     ${line('Identity', idText)}${line('Cashier', esc(x.actor || S.user))}
     <div class="sig">Player signature — I received the prizes above</div><div class="pf"><b>Player: sign and return this receipt to the Cage</b></div><div class="pf">CAGE COPY</div></div>`;
