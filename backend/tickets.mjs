@@ -68,11 +68,13 @@ export const isSerialClash = (e) => /UNIQUE/i.test(String(e && e.message)) && /t
 // the prize payment).
 export function insertTicket(env, now, sn, f) {
   const link = (flag) => (flag ? 'last_insert_rowid()' : '?');
+  // Prize tickets: the payout just written for this entry (a place can win several tickets, so not last_insert_rowid()).
+  const prizeTx = f.prizeFromLast ? "(SELECT MAX(id) FROM tourney_tx WHERE entry_id=? AND kind='payout')" : '?';
   return env.DB.prepare(`INSERT INTO tickets(serial,year,seq,value,only_for,valid_to,reason,source,member_id,holder,note,issued_at,issued_day,issued_by,approved_by,paid_amount,cage_id,for_tourney_id,reward_id,promo_ledger_id,tourney_id,entry_id,prize_tx_id,status)
-    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${link(f.rewardFromLast)},?,?,?,${link(f.prizeFromLast)},'issued')`)
+    VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,${link(f.rewardFromLast)},?,?,?,${prizeTx},'issued')`)
     .bind(sn.serial, sn.year, sn.seq, f.value, str(f.only_for || '', 80), f.valid_to, f.reason, str(f.source || '', 160), f.member_id || null, str(f.holder || '', 80), str(f.note || '', 200),
       now, cageDay(now), str(f.issued_by || '', 60), str(f.approved_by || '', 60), f.paid_amount || 0, f.cage_id || '', f.for_tourney_id || null,
-      ...(f.rewardFromLast ? [] : [f.reward_id || null]), f.promo_ledger_id || null, f.tourney_id || null, f.entry_id || null, ...(f.prizeFromLast ? [] : [f.prize_tx_id || null]));
+      ...(f.rewardFromLast ? [] : [f.reward_id || null]), f.promo_ledger_id || null, f.tourney_id || null, f.entry_id || null, f.prizeFromLast ? f.entry_id : f.prize_tx_id || null);
 }
 
 // Can this ticket pay this entry? Returns '' when it can, otherwise why not.

@@ -146,10 +146,21 @@ export function prizePool(prize = {}, contributions = 0) {
   return { pool, contributions: c, service, leaderboard, net, overlay: pool - net };
 }
 
-// Ticket prizes (e.g. 1st–3rd each get a ₱1,200 ticket) come off the pool first; the rest is split as cash.
+// Non-cash prizes (prize.tickets): kind 'ticket' = a tournament ticket (a numbered ticket is issued when the place is paid;
+// tourney_id = the tournament it is for), kind 'item' = a gadget or any other prize (name + value, no ticket is issued).
+// Settings saved before 'kind' existed: a named prize that is no ticket / tournament (e.g. iPad) is an item.
+export const prizeKind = (t) => (t && (t.kind === 'item' || t.kind === 'ticket') ? t.kind : t && t.tourney_id ? 'ticket' : t && t.note && !/ticket|tournament|event|entry|seat|gtd/i.test(t.note) ? 'item' : 'ticket');
+// The prize of one place as text: '₱2,000 + Christmas Gift Tournament Ticket'; only the name when there is no cash.
+export const prizeText = (amount, note) => (note ? (amount ? peso(amount) + ' + ' : '') + note : peso(amount));
+// Non-cash prizes come off the pool first; the rest is split as cash. One place can get several (they add up).
+// Per place: value = all of them, ticket = the tickets only, prizes = the list.
 export function ticketPrizes(prize, places) {
   const out = Array(Math.max(0, places)).fill(null);
-  for (const t of (prize && prize.tickets) || []) for (let p = t.from; p <= t.to && p <= places; p++) out[p - 1] = { value: t.value, note: t.note || 'Ticket ' + peso(t.value) };
+  for (const t of (prize && prize.tickets) || []) for (let p = t.from; p <= t.to && p <= places; p++) {
+    const kind = prizeKind(t), one = { kind, value: t.value, note: t.note || (kind === 'item' ? 'Prize ' : 'Ticket ') + peso(t.value), tourney_id: kind === 'ticket' && t.tourney_id ? t.tourney_id : null };
+    const o = out[p - 1] || (out[p - 1] = { value: 0, ticket: 0, note: '', prizes: [] });
+    o.value += one.value; if (kind === 'ticket') o.ticket += one.value; o.prizes.push(one); o.note = o.prizes.map((x) => x.note).join(' + ');
+  }
   return out;
 }
 
@@ -602,7 +613,7 @@ export function cleanConfig(input) {
       servicePct: pct(p.servicePct, 10, 'Staff / Service fee'), leaderboardPct: pct(p.leaderboardPct, 3, 'Leaderboard'),
       addMin: int(p.addMin),
       gtdTable: (Array.isArray(p.gtdTable) ? p.gtdTable : []).slice(0, 300).map((r) => ({ amount: int(r && r.amount), note: txt(r && r.note, 60) })),
-      tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 5).map((t) => ({ from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 40) })).filter((t) => t.value > 0) },
+      tickets: (Array.isArray(p.tickets) ? p.tickets : []).slice(0, 20).map((t) => ({ kind: prizeKind(t), tourney_id: prizeKind(t) === 'ticket' ? int(t && t.tourney_id) || null : null, from: int(t && t.from, 1, 500) || 1, to: Math.max(int(t && t.from, 1, 500) || 1, int(t && t.to, 1, 500)), value: int(t && t.value), note: txt(t && t.note, 90) })).filter((t) => t.value > 0) },
     regFee: { pagcorPct: 25, cdcPct: 5 }, // fixed: PAGCOR 25% and CDC 5% of the registration fees
     // Bounty: a fixed amount in every buy-in / rebuy, outside the prize pool; whoever knocks the player out collects it.
     bounty: { amount: int((c.bounty || {}).amount) },
@@ -628,8 +639,8 @@ export function gtdCheck(cfg) {
   const tk = ticketPrizes(p, rows.length), tickets = tk.reduce((a, t) => a + (t ? t.value : 0), 0);
   const cash = rows.reduce((a, r) => a + r.amount, 0), total = cash + tickets, gtd = p.guarantee;
   if (!gtd) errors.push('Type the guarantee amount first.');
-  else if (total !== gtd) errors.push(`The places add up to ${peso(total)}${tickets ? ` (cash ${peso(cash)} + tickets ${peso(tickets)})` : ''}, not the guarantee ${peso(gtd)} — ${total > gtd ? 'over by ' + peso(total - gtd) : 'short by ' + peso(gtd - total)}.`);
-  else ok.push(`Adds up to the guarantee ${peso(gtd)}${tickets ? ` (cash ${peso(cash)} + tickets ${peso(tickets)})` : ''}.`);
+  else if (total !== gtd) errors.push(`The places add up to ${peso(total)}${tickets ? ` (cash ${peso(cash)} + non-cash prizes ${peso(tickets)})` : ''}, not the guarantee ${peso(gtd)} — ${total > gtd ? 'over by ' + peso(total - gtd) : 'short by ' + peso(gtd - total)}.`);
+  else ok.push(`Adds up to the guarantee ${peso(gtd)}${tickets ? ` (cash ${peso(cash)} + non-cash prizes ${peso(tickets)})` : ''}.`);
   if (rows.some((r) => !r.amount && !(tk[rows.indexOf(r)]))) errors.push('A place has no amount: remove empty places.');
   const up = rows.findIndex((r, i) => i && r.amount + (tk[i] ? tk[i].value : 0) > rows[i - 1].amount + (tk[i - 1] ? tk[i - 1].value : 0));
   if (up > 0) warnings.push(`${ordinal(up + 1)} place gets more than ${ordinal(up)}.`); else if (rows.length > 1) ok.push('Each place gets less than or the same as the place above.');
@@ -664,7 +675,7 @@ export function payoutList(cfg, entries, pool, noAuto = false) {
   let g = cfg.prize || {};
   if (g.mode === 'guaranteed' && Array.isArray(g.gtdTable) && g.gtdTable.length && pool <= g.guarantee) {
     const tg = ticketPrizes(g, g.gtdTable.length), tt = tg.reduce((a, t) => a + (t ? t.value : 0), 0);
-    return { places: g.gtdTable.length, rows: g.gtdTable.map((r, i) => ({ amount: r.amount, note: [r.note, tg[i] ? tg[i].note : ''].filter(Boolean).join(' + '), ticket: tg[i] ? tg[i].value : 0 })), manual: false, gtd: true, tickets: tt, cash: g.gtdTable.reduce((a, r) => a + r.amount, 0) };
+    return { places: g.gtdTable.length, rows: g.gtdTable.map((r, i) => ({ amount: r.amount, note: [r.note, tg[i] ? tg[i].note : ''].filter(Boolean).join(' + '), ticket: tg[i] ? tg[i].ticket : 0, prizes: tg[i] ? tg[i].prizes : [] })), manual: false, gtd: true, tickets: tt, cash: g.gtdTable.reduce((a, r) => a + r.amount, 0) };
   }
   let places = paidPlaces(entries, cfg.itm);
   // Guarantee broken (more money than guaranteed): split by the ITM template, but no place gets less than in the
@@ -694,7 +705,7 @@ export function payoutList(cfg, entries, pool, noAuto = false) {
     amounts = keepFloors(amounts, floorsFor(places), cfg.prize && cfg.prize.unit);
   }
   const pct = payoutPercents(places);
-  return { places, rows: amounts.map((amount, i) => ({ amount, pct: broken ? Math.round(amount / Math.max(1, cash) * 1000) / 10 : pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].value : 0 })), manual: false, tickets, cash, brokenGtd: !!broken };
+  return { places, rows: amounts.map((amount, i) => ({ amount, pct: broken ? Math.round(amount / Math.max(1, cash) * 1000) / 10 : pct[i], note: tk[i] ? tk[i].note : '', ticket: tk[i] ? tk[i].ticket : 0, prizes: tk[i] ? tk[i].prizes : [] })), manual: false, tickets, cash, brokenGtd: !!broken };
 }
 
 // Blind structure from a spreadsheet: Level, SB, BB, Ante, Duration, Type (header optional).
@@ -908,7 +919,7 @@ function importSimple(sheets, cfg, out) {
     if (rows.length) {
       rows.forEach((r, i) => { if (Number(r[0]) !== i + 1) throw new Error(`Prize Pool: places must be 1, 2, 3 … in order (row ${i + 2}).`); if (String(r[2] ?? '').trim() && !(numOf(r[3]) > 0)) throw new Error(`Prize Pool place ${r[0]}: write the value of "${r[2]}".`); });
       cfg.prize.gtdTable = rows.map((r) => ({ amount: numOf(r[1]) || 0, note: '' }));
-      cfg.prize.tickets = rows.filter((r) => numOf(r[3]) > 0).map((r) => ({ from: Number(r[0]), to: Number(r[0]), value: numOf(r[3]), note: String(r[2] ?? '').trim() || 'Prize' }));
+      cfg.prize.tickets = rows.filter((r) => numOf(r[3]) > 0).map((r) => ({ from: Number(r[0]), to: Number(r[0]), value: numOf(r[3]), note: String(r[2] ?? '').trim() || 'Prize' })).map((t) => ({ ...t, kind: prizeKind(t) }));
       cfg.prize.mode = 'guaranteed';
       cfg.prize.guarantee = rows.reduce((a, r) => a + (numOf(r[1]) || 0) + (numOf(r[3]) || 0), 0);
       out.changed.push(`Prize pool: ${rows.length} places, guaranteed ${peso(cfg.prize.guarantee)}`);
@@ -979,7 +990,7 @@ export function importWorkbook(sheets, base) {
     cfg.prize.tickets = rows.map((r, i) => {
       const from = numOf(r[0]), to = numOf(r[1]) || from, value = numOf(r[2]);
       if (!(from >= 1) || !(value > 0)) throw new Error(`Ticket Prizes row ${i + 2}: From place and Value are needed.`);
-      return { from, to: Math.max(from, to), value, note: String(r[3] ?? '').trim() };
+      return { kind: 'ticket', from, to: Math.max(from, to), value, note: String(r[3] ?? '').trim() };
     });
     out.changed.push(`Ticket prizes: ${cfg.prize.tickets.length} row${cfg.prize.tickets.length === 1 ? "" : "s"}`);
   }

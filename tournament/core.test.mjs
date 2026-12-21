@@ -274,3 +274,18 @@ console.log('template ok');
   const p2 = C.payoutList(cfg, 110, C.prizePool(cfg.prize, 125000).pool); assert.equal(p2.places, 8); assert.ok(p2.rows[7].amount >= 1500 && p2.rows[6].amount > p2.rows[7].amount);
   assert.equal(p2.rows.reduce((a, r) => a + r.amount, 0) + 78940, C.prizePool(cfg.prize, 125000).pool); }
 console.log('gtd added places ok');
+
+{ // Non-cash prizes: tournament tickets and items, shown as '₱2,000 + name', several for one place add up.
+  const base = { ...C.defaultConfig(), itm: { template: 'p10' } };
+  const cfg = C.cleanConfig({ ...base, prize: { ...base.prize, mode: 'guaranteed', guarantee: 15000, gtdTable: [2000, 1000, 500, 500, 0].map((amount) => ({ amount, note: '' })),
+    tickets: [{ kind: 'ticket', tourney_id: 14, from: 1, to: 5, value: 1200, note: 'Christmas Gift Tournament Ticket' }, { kind: 'item', from: 1, to: 1, value: 5000, note: 'AirPods + case' }] } });
+  const p = C.payoutList(cfg, 20, 15000);
+  assert.equal(C.prizeText(p.rows[0].amount, p.rows[0].note), '₱2,000 + Christmas Gift Tournament Ticket + AirPods + case');
+  assert.equal(C.prizeText(p.rows[4].amount, p.rows[4].note), 'Christmas Gift Tournament Ticket');
+  assert.equal(p.rows[0].ticket, 1200, 'the item is no ticket'); assert.equal(p.rows[0].prizes.length, 2); assert.equal(p.rows[0].prizes[0].tourney_id, 14);
+  assert.equal(p.tickets, 11000); assert.equal(p.cash, 4000);
+  // Saved before 'kind': gadgets are items, tickets stay tickets.
+  assert.equal(C.prizeKind({ value: 32990, note: 'iPad Air 11"' }), 'item'); assert.equal(C.prizeKind({ value: 1200, note: 'Christmas Gift Tournament' }), 'ticket'); assert.equal(C.prizeKind({ value: 1200, note: '' }), 'ticket');
+  assert.equal(C.prizeText(0, ''), '₱0');
+  console.log('non-cash prizes ok');
+}
