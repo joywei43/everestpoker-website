@@ -2,6 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync } from 'node:fs';
 import assert from 'node:assert/strict';
 import worker from './worker.mjs';
+import { summaryRanges } from './tournament.mjs';
 import { staffSql } from './create-staff.mjs';
 import * as C from '../tournament/core.js';
 
@@ -675,4 +676,25 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   assert.deepEqual(ss.map((t) => [t.day, t.status]), [['2027-01-03', 'setup']]);
   assert.deepEqual(C.cleanConfig(JSON.parse(ss[0].config)), C.templateConfig('supersunday'));
   sql.prepare("DELETE FROM tourneys WHERE name='SuperSunday 100K GTD'").run(); sql.exec(schema); assert.equal(n(), 0, 'a deleted one stays deleted'); }
+// Lobby summary: week Mon–Sun and calendar month; overlay from finished tournaments only; earnings for managers only.
+{ assert.deepEqual(summaryRanges('2026-12-23'), { week: { from: '2026-12-21', to: '2026-12-27' }, month: { from: '2026-12-01', to: '2026-12-31' } });
+  assert.deepEqual(summaryRanges('2027-01-03').week, { from: '2026-12-28', to: '2027-01-03' }, 'Sunday belongs to the week that started on Monday');
+  assert.equal(summaryRanges('2028-02-10').month.to, '2028-02-29');
+  assert.equal((await call('/tournament/summary')).status, 401);
+  const get = async (who) => { const r = await call('/tournament/summary', 'GET', null, who); assert.equal(r.status, 200, JSON.stringify(r.body)); return r.body; };
+  const day = C.manilaDay(Date.now()), a = (await get(boss)).week, gc = { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 20000 }, prize: { mode: 'guaranteed', guarantee: 5000, unit: 100 }, tables: [{ name: 'T1', seats: 9, open: true }] };
+  const mk = async (over) => (await call('/tournament/create', 'POST', { name: 'Summary test', day, config: gc, ...over }, maria)).body.id;
+  const gid = await mk({}), tid = await mk({ test: true });
+  let b = (await get(boss)).week;
+  assert.equal(b.totals.upcoming, a.totals.upcoming + 1, 'test tournaments are left out'); assert.equal(b.totals.upcomingGuarantee, a.totals.upcomingGuarantee + 5000); assert.equal(b.totals.overlay, a.totals.overlay, 'upcoming is no overlay');
+  for (const no of ['1', '2', '3']) assert.equal((await call(`/tournament/${gid}/register`, 'POST', { action: 'buyin', member_no: no, method: 'cash' }, maria)).status, 200);
+  await call(`/tournament/${gid}/clock`, 'POST', { action: 'start' }, boss);
+  b = (await get(boss)).week; let row = b.tournaments.find((x) => x.id === gid);
+  assert.equal(row.status, 'running'); assert.equal(row.short, 2000); assert.equal(row.overlay, 0); assert.equal(b.totals.overlay, a.totals.overlay, 'running: not booked yet');
+  sql.prepare("UPDATE tourneys SET status='finished' WHERE id=?").run(gid);
+  const s = await get(boss); b = s.week; row = b.tournaments.find((x) => x.id === gid);
+  assert.equal(row.overlay, 2000); assert.equal(row.players, 3); assert.equal(row.earnings, 600 * 0.7 - 2000);
+  assert.equal(b.totals.overlay, a.totals.overlay + 2000); assert.equal(b.totals.guarantee, a.totals.guarantee + 5000); assert.ok(b.totals.uniquePlayers <= b.totals.players);
+  assert.ok(s.month.tournaments.some((x) => x.id === gid)); assert.ok(!s.week.tournaments.some((x) => x.id === tid));
+  const st = await get(maria); assert.ok(!('earnings' in st.week.totals) && st.week.tournaments.every((x) => !('earnings' in x)), 'staff do not get earnings'); assert.equal(st.week.totals.overlay, b.totals.overlay); }
 console.log('PASS tournament API: buy-in/rebuy/add-on rules, seats, cage records, void, late reg, bust/tie/undo, moves, payouts, overlay, TV privacy, series, leaderboard, member history, paper sheet');

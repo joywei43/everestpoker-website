@@ -12,7 +12,7 @@ const S = {
   user: '', role: '', route: { page: 'lobby' }, list: null, data: null, tid: null, skew: 0, loading: false,
   sel: null, selErr: '', method: 'cash', ticket: null, guest: '', search: [], tile: null, multi: false, picked: [], moveTo: null, plan: null,
   promo: '', pprice: '', preason: '', pappr: '', tserial: '', tcheck: null, tserial2: '', trest: 'cash', mtk: { k: '', list: [] }, payCard: null, payAmt: null, payNote: '', payAppr: '', selTable: '', drag: null,
-  draft: null, payEdit: null, deal: null, voidId: null, payFor: null, lb: null, lbSeries: null, member: null, seriesEdit: null, filter: 'active', q: '',
+  draft: null, payEdit: null, deal: null, voidId: null, payFor: null, lb: null, lbSeries: null, sum: null, sumErr: '', sumTab: 'week', member: null, seriesEdit: null, filter: 'active', q: '',
 };
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -53,6 +53,12 @@ async function loadT() {
   S.skew = d.serverNow - Math.round((t0 + Date.now()) / 2);
   S.data = d; safeRender();
 }
+// The lobby summary is drawn into its own box, so a refresh or week / month switch never clears the New tournament form.
+async function loadSum() {
+  try { S.sum = await api('/tournament/summary'); S.sumErr = ''; } catch (e) { S.sumErr = e.message; }
+  drawSum();
+}
+function drawSum() { const el = $('sumbox'); if (el) el.innerHTML = sumBox(); }
 async function loadList() { S.list = await api('/tournament'); safeRender(); }
 
 /* ---------------- routing ---------------- */
@@ -97,6 +103,7 @@ async function route() {
     S.tid = null; S.data = null; render();
     if (S.route.page === 'paper' && !S.paper) S.paper = paperBlank();
     if (S.route.page === 'lobby' || S.route.page === 'paper' || !S.list) loadList().catch((e) => toast(e.message, true));
+    if (S.route.page === 'lobby') loadSum();
     if (S.route.page === 'leaderboard' && S.route.id) loadLb(S.route.id);
     if (S.route.page === 'member' && S.route.no) loadMember(S.route.no);
   }
@@ -186,7 +193,8 @@ function lobbyView() {
     ${L.tournaments.map((t) => `<tr class="${t.status === 'cancelled' ? 'dim' : ''}"><td class="num">${esc(t.day)}</td><td><a href="#/t/${t.id}/clock"><b>${esc(t.name)}</b></a>${t.series_id && series.get(t.series_id) ? `<div class="sub">${esc(series.get(t.series_id).name)}</div>` : ''}</td><td>${t.test ? '<span class="pill" style="background:#E8A317;color:#1a1200">TEST</span> ' : ''}${t.status === 'setup' && t.day < L.today ? '<span class="pill out">Past · never started</span>' : statusPill(t.status)}${t.start && t.status === 'setup' ? ` <span class="sub">${esc(t.start)}</span>` : ''}</td>
       <td class="r num">${t.entries}</td><td class="r num">${t.status === 'finished' ? '—' : t.remaining}</td><td class="r num">${C.peso(t.pool)}</td><td class="r"><a href="#/t/${t.id}/clock"><button>Open</button></a></td></tr>`).join('') || '<tr><td colspan="7" class="sub">No tournaments yet.</td></tr>'}
     </table></div></div>
-    <div><h2>New tournament</h2><form class="card" id="newf">
+    <div><div id="sumbox">${sumBox()}</div>
+      <h2>New tournament</h2><form class="card" id="newf">
       <label>Name</label><input name="name" required placeholder="e.g. 10,000 Daily Freeroll">
       <div class="f2"><div><label>Day</label><input name="day" type="date" value="${esc(L.today)}"></div>
       <div><label>Series (leaderboard)</label><select name="series_id"><option value="">— none —</option>${L.series.filter((s) => s.active).map((s) => `<option value="${s.id}">${esc(s.name)}</option>`).join('')}</select></div></div>
@@ -198,6 +206,34 @@ function lobbyView() {
       ${isManager() ? '<div class="card" style="margin-top:14px"><b>Ran it on paper?</b><div class="sub" style="margin:4px 0 8px">Type in the paper sheet afterwards (players, rebuys, add-ons, places, prizes). Goes into member results and reports, not into the cage books.</div><a href="#/paper"><button>Type in a paper sheet</button></a></div>' : ''}
       ${seriesBox(L.series)}
     </div></div>`;
+}
+// This week / this month: guarantees, overlay (what the room added), players.
+function sumBox() {
+  const k = S.sumTab, x = S.sum && S.sum[k];
+  const dm = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+  const wd = (d) => new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'UTC' });
+  const head = `<div class="row" style="justify-content:space-between;margin-bottom:10px"><h2 style="margin:0">Summary${x ? ` <span class="sub" style="text-transform:none;letter-spacing:0;font-weight:400">${dm(x.from)} – ${dm(x.to)}</span>` : ''}</h2>
+    <div class="seg"><button type="button" data-act="sum-tab" data-k="week" class="${k === 'week' ? 'on' : ''}">This week</button><button type="button" data-act="sum-tab" data-k="month" class="${k === 'month' ? 'on' : ''}">This month</button></div></div>`;
+  if (!x) return head + `<div class="card sub">${S.sumErr ? 'Could not load the summary: ' + esc(S.sumErr) : 'Loading…'}</div>`;
+  const t = x.totals, n = (v, w) => `${C.fmt(v)} ${v === 1 ? w : w + 's'}`;
+  const tile = (label, val, sub, color) => `<div class="stat"><span>${label}</span><b${color ? ` style="color:${color}"` : ''}>${val}</b><div class="sub">${sub}</div></div>`;
+  const row = (r) => {
+    const up = r.status === 'setup';
+    const res = up ? `<span class="sub">${esc(r.start || 'Upcoming')}</span>` : r.status === 'running' ? (r.short ? `<span style="color:#f3d48a">${C.peso(r.short)} short</span>` : 'Running')
+      : r.overlay ? `<b style="color:#f2a9a9">−${C.peso(r.overlay)}</b>` : r.guarantee ? '<span style="color:#9fe3bd">Covered</span>' : '—';
+    return `<tr><td class="num">${wd(r.day)} ${dm(r.day)}</td><td><a href="#/t/${r.id}/clock"><b>${esc(r.name)}</b></a></td><td class="r num">${r.guarantee ? C.peso(r.guarantee) : '—'}</td>
+      <td class="r num">${up ? '—' : `${r.players}<div class="sub">${r.entries} ${r.entries === 1 ? 'entry' : 'entries'}</div>`}</td><td class="r num">${res}</td></tr>`;
+  };
+  return head + `<div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px">
+      ${tile('Guaranteed', C.peso(t.guarantee), `${n(t.played, 'tournament')} played${t.upcoming ? ` · ${t.upcoming} to come (${C.peso(t.upcomingGuarantee)})` : ''}`)}
+      ${tile('Overlay', t.overlay ? '−' + C.peso(t.overlay) : C.peso(0), t.overlay ? `Added by the room in ${t.overlayCount} of ${t.finished} finished` : 'No top-up needed', t.overlay ? '#f2a9a9' : '#9fe3bd')}
+      ${tile('Players', C.fmt(t.uniquePlayers), 'Different people')}
+      ${tile('Entries', C.fmt(t.entries), `${n(t.buyins, 'buy-in')} · ${C.fmt(t.rebuys)} ${t.rebuys === 1 ? 're-entry' : 're-entries'} · ${n(t.addons, 'add-on')}`)}
+      ${tile('Prize pool', C.peso(t.pool), 'Tournaments played', 'var(--gold)')}
+      ${isManager() && t.earnings != null ? tile('Net result', (t.earnings < 0 ? '−' : '') + C.peso(Math.abs(t.earnings)), '70% fee + service − overlay − discounts', t.earnings < 0 ? '#f2a9a9' : '#9fe3bd') : ''}
+    </div>
+    <div class="card" style="padding:0;margin-top:10px;max-height:340px;overflow:auto"><table><tr><th>Day</th><th>Tournament</th><th class="r">GTD</th><th class="r">Players</th><th class="r">Overlay</th></tr>
+      ${x.tournaments.map(row).join('') || `<tr><td colspan="5" class="sub">No tournaments ${k === 'week' ? 'this week' : 'this month'}.</td></tr>`}</table></div>`;
 }
 function seriesBox(list) {
   const e = S.seriesEdit;
@@ -1187,6 +1223,7 @@ document.addEventListener('keydown', (e) => {
 });
 const H = {
   async logout() { try { await api('/logout', 'POST', {}); } catch {} S.token = ''; sessionStorage.removeItem(KEY); sessionStorage.removeItem('cage-token'); sessionStorage.removeItem('ppm-session'); render(); },
+  'sum-tab'(b) { S.sumTab = b.dataset.k; drawSum(); },
   'series-new'() { S.seriesEdit = { points: { type: 'formula', mult: 10 } }; render(); },
   'series-edit'(b) { const s = S.list.series.find((x) => x.id === Number(b.dataset.id)); S.seriesEdit = { ...s, points: JSON.parse(s.points || '{}') }; render(); },
   'series-cancel'() { S.seriesEdit = null; render(); },
@@ -1556,6 +1593,7 @@ async function start() {
 }
 setInterval(() => { if (document.hidden || !S.token) return; if (S.tid) loadT().catch(() => {}); }, 3000);
 setInterval(() => { if (!document.hidden && S.token && S.route.page === 'lobby') loadList().catch(() => {}); }, 20000);
+setInterval(() => { if (!document.hidden && S.token && S.route.page === 'lobby' && !EMBED) loadSum(); }, 120000);
 // The Cage page forwards card taps to this frame when its Tournament tab is open.
 window.addEventListener('message', (e) => { if (e.origin === location.origin && e.data && e.data.type === 'everest-card' && S.tid && S.route.view === 'cage') cardTap(e.data.uid); });
 setInterval(() => { if (EMBED && !document.hidden && S.token) loadList().then(() => { if (!S.tid) embedRoute(); }).catch(() => {}); }, 30000);
