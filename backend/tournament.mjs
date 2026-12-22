@@ -6,6 +6,7 @@
 //   GET  /tournament/notify                 today's tournaments for the Telegram bot (no names)
 // Staff:
 //   GET  /tournament                       list (recent first) + series
+//   GET  /tournament/summary               this week (Mon–Sun) and this month for the lobby (earnings for managers only)
 //   POST /tournament/create                {name, day, series_id, config, copy_from?}
 //   GET  /tournament/<id>                   everything for the director / cage / tables pages
 //   POST /tournament/<id>/setup             {name?, day?, series_id?, config?}
@@ -1008,6 +1009,40 @@ async function monthReport(env, month, now) {
     quarter: { quarter: q, from: qFrom, to: qr.to, tournaments: ql.length, collected, guarantee, short: Math.max(0, guarantee - collected) }, today: manilaDay(now) };
 }
 
+/* ---------------- lobby summary: this week (Mon–Sun) and this month ---------------- */
+// Overlay = what the room really added to reach the guarantee, so it is counted for finished tournaments only; a running one
+// shows how much is still missing (short) and an upcoming one only its guarantee. Test and cancelled tournaments are left out.
+const dayAdd = (day, n) => new Date(Date.parse(day + 'T00:00:00Z') + n * 86400000).toISOString().slice(0, 10);
+export function summaryRanges(today) {
+  const monday = dayAdd(today, -((new Date(today + 'T00:00:00Z').getUTCDay() + 6) % 7)), m = today.slice(0, 7);
+  const last = new Date(Date.UTC(Number(m.slice(0, 4)), Number(m.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  return { week: { from: monday, to: dayAdd(monday, 6) }, month: { from: m + '-01', to: last } };
+}
+async function lobbySummary(env, now, manager) {
+  const today = manilaDay(now), R = summaryRanges(today);
+  const first = [R.week.from, R.month.from].sort()[0], from = first < REPORT_FROM ? REPORT_FROM : first, to = [R.week.to, R.month.to].sort()[1];
+  const played = (await results(env, 'AND day>=? AND day<=?', from, to)).map(({ t, s, sum }) => {
+    const m = tourneyMoney(s, sum), done = t.status === 'finished', gap = Math.max(0, sum.overlay);
+    const who = [...new Set(s.entries.filter((e) => e.status !== 'void').map((e) => (e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase())))];
+    return { who, row: { id: t.id, name: t.name, day: t.day, status: t.status, guarantee: m.guarantee, players: sum.players, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons,
+      pool: sum.pool, overlay: done ? gap : 0, short: done ? 0 : gap, ...(manager ? { earnings: done ? m.earnings : 0 } : {}) } };
+  });
+  const next = (await all(env.DB.prepare("SELECT id,name,day,config FROM tourneys WHERE status='setup' AND COALESCE(json_extract(config,'$.test'),0)=0 AND day>=? AND day<=? ORDER BY day,id").bind(today, to))).map((t) => {
+    const c = JSON.parse(t.config), g = c.prize || {};
+    return { id: t.id, name: t.name, day: t.day, start: c.startTime || '', status: 'setup', guarantee: g.mode === 'guaranteed' ? Math.floor(Number(g.guarantee) || 0) : 0 };
+  });
+  const part = ({ from: a, to: b }) => {
+    const inside = (d) => d >= a && d <= b, P = played.filter((x) => inside(x.row.day)), U = next.filter((x) => inside(x.day));
+    const add = (k) => Math.round(P.reduce((n, x) => n + (Number(x.row[k]) || 0), 0) * 100) / 100;
+    const totals = { played: P.length, finished: P.filter((x) => x.row.status === 'finished').length, uniquePlayers: new Set(P.flatMap((x) => x.who)).size,
+      upcoming: U.length, upcomingGuarantee: U.reduce((n, x) => n + x.guarantee, 0) };
+    for (const k of ['guarantee', 'players', 'entries', 'buyins', 'rebuys', 'addons', 'pool', 'overlay', 'short', ...(manager ? ['earnings'] : [])]) totals[k] = add(k);
+    totals.overlayCount = P.filter((x) => x.row.overlay > 0).length;
+    return { from: a, to: b, totals, tournaments: [...P.map((x) => x.row), ...U] };
+  };
+  return { today, week: part(R.week), month: part(R.month) };
+}
+
 async function route(req, env, path, now, reply, user, role) {
   const q = new URL(req.url).searchParams;
   if (path === '/tournament' && req.method === 'GET') {
@@ -1024,6 +1059,7 @@ async function route(req, env, path, now, reply, user, role) {
     }
     return reply({ tournaments: list, series: await all(env.DB.prepare('SELECT * FROM tourney_series ORDER BY active DESC, from_day DESC, id DESC')), today: manilaDay(now) });
   }
+  if (path === '/tournament/summary' && req.method === 'GET') return reply(await lobbySummary(env, now, isManager(role)));
   if (path === '/tournament/month' && req.method === 'GET') {
     if (!isManager(role)) return reply({ error: 'Only a manager can see the tournament money report.' }, 403);
     return reply(await monthReport(env, new URL(req.url).searchParams.get('m') || manilaDay(now).slice(0, 7), now));
