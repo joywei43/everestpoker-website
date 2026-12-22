@@ -473,3 +473,13 @@ CREATE INDEX IF NOT EXISTS tickets_member ON tickets(member_id);
 
 -- Event posters shown as a pop-up over the public waiting list (Admin → Promotions). data = image data URL.
 CREATE TABLE IF NOT EXISTS wait_posters(id INTEGER PRIMARY KEY AUTOINCREMENT, title TEXT NOT NULL DEFAULT '', data TEXT NOT NULL, starts TEXT NOT NULL DEFAULT '', ends TEXT NOT NULL DEFAULT '', active INTEGER NOT NULL DEFAULT 1, sort INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '', updated_at INTEGER NOT NULL, updated_by TEXT NOT NULL DEFAULT '');
+
+-- 22 Dec 2026 (owner): the two sessions of the duplicate JIN card EV-000238 (20 and 21 Dec) count for In-House, not Hee,
+-- whether or not the card is already merged into EV-000044. The duplicate card itself goes to In-House while it still exists. Done once.
+UPDATE play_sessions SET group_id='inhouse'
+ WHERE group_id='hee' AND table_name='T2' AND buy_in=20000 AND ((play_date='2026-12-20' AND seat=5) OR (play_date='2026-12-21' AND seat=6))
+ AND member_id IN (SELECT id FROM members WHERE member_no IN ('EV-000238','EV-000044')) AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
+UPDATE member_group_history SET group_id='inhouse',note='In-House, not Hee (owner)' WHERE group_id='hee' AND member_id=(SELECT id FROM members WHERE member_no='EV-000238') AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
+UPDATE members SET group_id='inhouse' WHERE member_no='EV-000238' AND group_id='hee' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT unixepoch(),'setup','agents.jin-inhouse-2026-12-22',m.id,'JIN sessions 20 Dec T2 S5 and 21 Dec T2 S6: Hee → In-House' FROM members m WHERE m.member_no='EV-000044' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
