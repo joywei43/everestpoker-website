@@ -483,3 +483,26 @@ UPDATE member_group_history SET group_id='inhouse',note='In-House, not Hee (owne
 UPDATE members SET group_id='inhouse' WHERE member_no='EV-000238' AND group_id='hee' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
 INSERT INTO audit_log(at,actor,action,member_id,detail)
  SELECT unixepoch(),'setup','agents.jin-inhouse-2026-12-22',m.id,'JIN sessions 20 Dec T2 S5 and 21 Dec T2 S6: Hee → In-House' FROM members m WHERE m.member_no='EV-000044' AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='agents.jin-inhouse-2026-12-22');
+
+-- 23 Dec 2026 (owner): JIN EV-000238 was merged into EV-000044 before Merge moved the cage's records, so his buy-ins stayed on the
+-- old number. Same rules as cageFollow in members.mjs; amounts do not change. Done once, only after the member merge.
+CREATE TABLE IF NOT EXISTS cage_move_jin(src TEXT PRIMARY KEY, dst TEXT);
+INSERT OR IGNORE INTO cage_move_jin(src,dst)
+ SELECT o.id, (SELECT k.id FROM cage_docs k WHERE k.coll='players' AND k.deleted=0 AND upper(json_extract(k.data,'$.no')) IN ('EV-000044','000044','44') ORDER BY k.id LIMIT 1)
+ FROM cage_docs o WHERE o.coll='players' AND o.deleted=0 AND upper(json_extract(o.data,'$.no')) IN ('EV-000238','000238','238')
+ AND NOT EXISTS (SELECT 1 FROM members WHERE member_no='EV-000238') AND EXISTS (SELECT 1 FROM members WHERE member_no='EV-000044')
+ AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='cage.jin-merge-2026-12-23');
+UPDATE cage_meta SET rev=rev+1 WHERE id=1 AND EXISTS (SELECT 1 FROM cage_move_jin);
+-- No cage record for EV-000044 yet: the old one simply takes that number.
+UPDATE cage_docs SET data=json_set(data,'$.no','EV-000044'),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch() WHERE coll='players' AND id IN (SELECT src FROM cage_move_jin WHERE dst IS NULL);
+UPDATE cage_docs SET data=json_set(data,'$.openDep',COALESCE(json_extract(data,'$.openDep'),0)+(SELECT COALESCE(SUM(json_extract(o.data,'$.openDep')),0) FROM cage_docs o JOIN cage_move_jin j ON j.src=o.id WHERE o.coll='players' AND o.deleted=0),
+ '$.openLoan',COALESCE(json_extract(data,'$.openLoan'),0)+(SELECT COALESCE(SUM(json_extract(o.data,'$.openLoan')),0) FROM cage_docs o JOIN cage_move_jin j ON j.src=o.id WHERE o.coll='players' AND o.deleted=0)),
+ version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch() WHERE coll='players' AND id IN (SELECT dst FROM cage_move_jin);
+UPDATE cage_docs SET data=replace(data,(SELECT ':"'||src||'"' FROM cage_move_jin WHERE dst IS NOT NULL AND instr(cage_docs.data,':"'||src||'"')>0 LIMIT 1),(SELECT ':"'||dst||'"' FROM cage_move_jin WHERE dst IS NOT NULL LIMIT 1)),
+ version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch()
+ WHERE coll IN ('entries','players','corrections') AND deleted=0 AND EXISTS (SELECT 1 FROM cage_move_jin WHERE dst IS NOT NULL AND instr(cage_docs.data,':"'||src||'"')>0);
+UPDATE ppm_holds SET cage_player=(SELECT dst FROM cage_move_jin WHERE src=cage_player) WHERE cage_player IN (SELECT src FROM cage_move_jin WHERE dst IS NOT NULL);
+UPDATE cage_docs SET data='null',deleted=1,version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch(),updated_by='setup' WHERE coll='players' AND id IN (SELECT src FROM cage_move_jin WHERE dst IS NOT NULL);
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT unixepoch(),'setup','cage.jin-merge-2026-12-23',(SELECT id FROM members WHERE member_no='EV-000044'),'Cage records of JIN EV-000238 moved to EV-000044 (after the member merge); amounts unchanged' WHERE EXISTS (SELECT 1 FROM cage_move_jin);
+DROP TABLE cage_move_jin;

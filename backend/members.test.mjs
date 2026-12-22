@@ -483,6 +483,30 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   assert.equal((await call('/members/555004/delete', 'POST', { confirm: true }, boss.token)).status, 200, 'card and old buy-ins do not block a delete');
   sql.exec("DELETE FROM tourney_entries WHERE tourney_id=999; DELETE FROM tourney_tx WHERE tourney_id=999; DELETE FROM promo_ledger WHERE campaign_id=999; DELETE FROM ppm_holds WHERE hold_entry='h1'; DELETE FROM ppm_waiting WHERE member_no='EV-555001'");
 }
+{ // Merge / new number: the cage's records follow the kept member (was: "never seated in PPM" for the old number).
+  const mk = async (nickname, member_no) => assert.equal((await call('/members', 'POST', { nickname, member_no, confirm_duplicate: true }, boss.token)).status, 200);
+  const doc = (coll, id, d) => sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated) VALUES(?,?,?,0,1,1,0)").run(coll, id, JSON.stringify(d));
+  const get = (coll, id) => { const r = sql.prepare('SELECT * FROM cage_docs WHERE coll=? AND id=?').get(coll, id); return { ...r, d: JSON.parse(r.data) }; };
+  await mk('Cg Keep', '556001'); await mk('Cg Dup', '556002');
+  doc('players', 'pk', { name: 'Cg', no: 'EV-556001', openDep: 100, openLoan: 0 }); doc('players', 'pd', { name: 'CG', no: '556002', openDep: 50, openLoan: 0 });
+  doc('players', 'ps', { name: 'Sub', under: 'pd' }); doc('players', 'other', { name: 'Other', no: 'EV-556009' });
+  doc('entries', 'x1', { type: 'buyin', date: '2026-12-20', player: 'pd', amount: 20000, legs: [{ a: 'day', m: 'cash', v: 20000 }, { a: 'dep', p: 'pd', v: 5 }], snap: { pd: 1 }, note: 'pd' });
+  doc('entries', 'x2', { type: 'buyin', date: '2026-12-20', player: 'other', amount: 7000, legs: [] });
+  doc('entries', 'x3', { type: 'comp_chips', player: null, memberNo: 'EV-556002', amount: 500, legs: [] });
+  doc('corrections', 'k1', { status: 'pending', newEntry: { player: 'pd' } });
+  const rev0 = sql.prepare('SELECT rev FROM cage_meta WHERE id=1').get().rev;
+  assert.equal((await call('/members/556002/merge', 'POST', { into: '556001' }, boss.token)).status, 200);
+  const x1 = get('entries', 'x1');
+  assert.deepEqual([x1.d.player, x1.d.legs[1].p, x1.d.amount, x1.d.legs[0].v, x1.d.snap.pd, x1.version], ['pk', 'pk', 20000, 20000, 1, 2]);
+  assert.equal(x1.rev, rev0 + 1, 'open cage pages pick it up');
+  assert.equal(get('entries', 'x2').version, 1, 'other players untouched'); assert.equal(get('entries', 'x2').d.player, 'other');
+  assert.equal(get('entries', 'x3').d.memberNo, 'EV-556001'); assert.equal(get('corrections', 'k1').d.newEntry.player, 'pk'); assert.equal(get('players', 'ps').d.under, 'pk');
+  assert.equal(get('players', 'pd').deleted, 1); assert.equal(get('players', 'pk').d.openDep, 150);
+  // Only the old number is known at the cage: that record takes the new number.
+  assert.equal((await call('/members/556001/number', 'POST', { member_no: '556003' }, boss.token)).status, 200);
+  assert.equal(get('players', 'pk').d.no, 'EV-556003');
+  sql.exec('DELETE FROM cage_docs');
+}
 { // Master deletes a game session; the next PPM save does not bring it back.
   await call('/members', 'POST', { nickname: 'Oops Table', member_no: '777777' }, boss.token);
   let cur = (await call('/ppm', 'GET', null, boss.token)).body;
