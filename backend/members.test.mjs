@@ -454,6 +454,35 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   const empty = (await call('/members', 'POST', { nickname: 'Oops' }, boss.token)).body.member_no;
   assert.equal((await call('/members/' + empty + '/delete', 'POST', { staff: 'Boss' }, boss.token)).status, 200, 'no records: deleted at once');
 }
+{ // Merge and delete with a member card, a cage buy-in, promotion points, tickets and tournaments (was a Service error).
+  const mk = async (nickname, member_no) => { assert.equal((await call('/members', 'POST', { nickname, member_no, confirm_duplicate: true }, boss.token)).status, 200); return sql.prepare('SELECT id FROM members WHERE member_no=?').get('EV-' + member_no).id; };
+  const card = (uid, id) => sql.prepare('INSERT INTO member_cards(uid,member_id,active,linked_at) VALUES(?,?,1,1)').run(uid, id);
+  const wait = (id, no, status) => Number(sql.prepare('INSERT INTO ppm_waiting(member_id,member_no,amount,status,created_at) VALUES(?,?,20000,?,1)').run(id, no, status).lastInsertRowid);
+  const keep = await mk('Jin Keep', '555001'), dup = await mk('Jin Dup', '555002');
+  card('CARD-DUP', dup);
+  const w = wait(dup, 'EV-555002', 'waiting');
+  sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at) VALUES(?,?,'EV-555002','Jin',20000,'h1',1)").run(w, dup);
+  sql.prepare("INSERT INTO promo_ledger(campaign_id,member_id,kind,points_c,created_at) VALUES(999,?,'adjust',500,1)").run(dup);
+  sql.prepare("INSERT INTO tourney_entries(tourney_id,member_id,member_no,name,created_at) VALUES(999,?,'EV-555002','Jin',1)").run(dup);
+  sql.prepare("INSERT INTO tourney_tx(tourney_id,member_id,kind,at) VALUES(999,?,'buyin',1)").run(dup);
+  assert.equal((await call('/members/555002/delete', 'POST', { confirm: true }, boss.token)).status, 409, 'chips on hold: not deleted');
+  const mg = await call('/members/555002/merge', 'POST', { into: '555001' }, boss.token);
+  assert.equal(mg.status, 200, JSON.stringify(mg.body));
+  for (const t of ['member_cards', 'ppm_waiting', 'ppm_holds', 'promo_ledger', 'tourney_entries', 'tourney_tx']) {
+    assert.equal(sql.prepare(`SELECT COUNT(*) n FROM ${t} WHERE member_id=?`).get(dup).n, 0, t + ' left behind');
+    assert.equal(sql.prepare(`SELECT COUNT(*) n FROM ${t} WHERE member_id=?`).get(keep).n, 1, t + ' moved');
+  }
+  assert.equal(sql.prepare('SELECT member_no FROM ppm_waiting WHERE id=?').get(w).member_no, 'EV-555001');
+  assert.equal(sql.prepare("SELECT active FROM member_cards WHERE uid='CARD-DUP'").get().active, 1, 'only card stays active');
+  const dup2 = await mk('Jin Dup2', '555003'); card('CARD-DUP2', dup2);
+  assert.equal((await call('/members/555003/merge', 'POST', { into: '555001' }, boss.token)).status, 200);
+  assert.deepEqual(sql.prepare('SELECT uid FROM member_cards WHERE member_id=? AND active=1').all(keep).map((r) => r.uid), ['CARD-DUP'], 'one active card after a merge');
+  const pts = await call('/members/555001/delete', 'POST', { confirm: true }, boss.token);
+  assert.equal(pts.status, 409);
+  const plain = await mk('Card Only', '555004'); card('CARD-4', plain); wait(plain, 'EV-555004', 'seated');
+  assert.equal((await call('/members/555004/delete', 'POST', { confirm: true }, boss.token)).status, 200, 'card and old buy-ins do not block a delete');
+  sql.exec("DELETE FROM tourney_entries WHERE tourney_id=999; DELETE FROM tourney_tx WHERE tourney_id=999; DELETE FROM promo_ledger WHERE campaign_id=999; DELETE FROM ppm_holds WHERE hold_entry='h1'; DELETE FROM ppm_waiting WHERE member_no='EV-555001'");
+}
 { // Master deletes a game session; the next PPM save does not bring it back.
   await call('/members', 'POST', { nickname: 'Oops Table', member_no: '777777' }, boss.token);
   let cur = (await call('/ppm', 'GET', null, boss.token)).body;
