@@ -306,6 +306,31 @@ function describeSessionChange(action, row, p) {
 }
 
 // Keep a member's place on the waiting list when their number changes.
+// The cage keeps its own player records (cage_docs), tied to a member by number. After a merge or a new number they must
+// follow, or the cage money shows as a second person ("never seated in PPM"). Same rules as the cage's own Merge 合併:
+// every record of the old player goes to the kept one, balances are added; amounts, days and legs are not changed.
+async function cageFollow(env, from, to, now, by) {
+  const list = (await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND deleted=0"))).map((r) => { try { return { id: r.id, d: JSON.parse(r.data) || {} }; } catch { return { id: r.id, d: {} }; } });
+  const has = (no) => (x) => x.d.no && normNo(String(x.d.no).trim().replace(/^#/, '')) === normNo(no);
+  const olds = list.filter(has(from)); let keep = list.find(has(to));
+  const stmts = [], REV = '(SELECT rev FROM cage_meta WHERE id=1)';
+  const put = (id, d) => stmts.push(env.DB.prepare(`UPDATE cage_docs SET data=?,version=version+1,rev=${REV},updated=?,updated_by=? WHERE coll='players' AND id=?`).bind(JSON.stringify(d), now, by, id));
+  for (const o of olds) {
+    if (!keep) { o.d.no = to; keep = o; put(o.id, o.d); continue; }
+    const k = keep.d, sum = (f) => (Number(k[f]) || 0) + (Number(o.d[f]) || 0);
+    if (Number(o.d.openDep) || Number(o.d.openLoan)) { k.openDep = sum('openDep'); k.openLoan = sum('openLoan'); }
+    if (o.d.account && !k.account) Object.assign(k, { account: true, acctType: o.d.acctType || k.acctType, under: null });
+    put(keep.id, k);
+    // Only values ("player":"<id>", "p":"<id>" …), never keys.
+    const was = ':' + JSON.stringify(o.id), is = ':' + JSON.stringify(keep.id);
+    stmts.push(env.DB.prepare(`UPDATE cage_docs SET data=replace(data,?,?),version=version+1,rev=${REV},updated=? WHERE coll IN ('entries','players','corrections') AND deleted=0 AND instr(data,?)>0`).bind(was, is, now, was),
+      env.DB.prepare('UPDATE ppm_holds SET cage_player=? WHERE cage_player=?').bind(keep.id, o.id),
+      env.DB.prepare(`UPDATE cage_docs SET data='null',deleted=1,version=version+1,rev=${REV},updated=?,updated_by=? WHERE coll='players' AND id=?`).bind(now, by, o.id));
+  }
+  stmts.push(env.DB.prepare(`UPDATE cage_docs SET data=json_set(data,'$.memberNo',?),version=version+1,rev=${REV},updated=? WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.memberNo')=?`).bind(to, now, from));
+  return [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'), ...stmts];
+}
+
 async function renumberWaitlist(env, from, to) {
   const room = await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();
   if (!room || !room.data.includes(from)) return;
@@ -858,6 +883,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
         env.DB.prepare('DELETE FROM member_group_history WHERE member_id=?').bind(m.id),
         env.DB.prepare('DELETE FROM member_sessions WHERE member_id=?').bind(m.id),
         env.DB.prepare(`UPDATE members SET ${sets.join(',')} WHERE id=?`).bind(...Object.values(fill), notes, now, keep.id),
+        ...await cageFollow(env, m.member_no, keep.member_no, now, who(b)),
         env.DB.prepare('DELETE FROM members WHERE id=?').bind(m.id),
         audit(env, now, who(b), 'member.merge', keep.id, `${m.member_no} (${displayName(m)}) merged in: ${moved.sessions} sessions, ${moved.rewards} rewards`)
       ]);
@@ -905,6 +931,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
         env.DB.prepare('DELETE FROM member_number_history WHERE old_no=? COLLATE NOCASE').bind(next),
         env.DB.prepare('INSERT OR REPLACE INTO member_number_history(old_no,member_id,changed_at,changed_by) VALUES(?,?,?,?)').bind(m.member_no, m.id, now, who(b)),
         env.DB.prepare('UPDATE members SET member_no=?,updated_at=? WHERE id=?').bind(next, now, m.id),
+        ...await cageFollow(env, m.member_no, next, now, who(b)),
         audit(env, now, who(b), 'member.number', m.id, `${m.member_no} → ${next}`)
       ]);
       await renumberWaitlist(env, m.member_no, next);
