@@ -95,6 +95,26 @@ assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.
   assert.equal(oc.visitors.total, 5, 'Zed counts as a visitor');
   const rc = (await call('/report?from=2026-11-02&to=2026-11-02', 'GET', null, boss)).body.days[0];
   assert.equal(rc.buy_in, 52000); assert.equal(rc.cash_out, 39000); assert.equal(rc.money_source, 'cage'); assert.equal(rc.ppm_buy_in, 58000);
+  // Chips on hold, or bought in again and waiting for a seat: not busted, no W/L yet.
+  const jiho = async () => (await call('/operation', 'GET', null, boss)).body.visitor_list.find((v) => v.member_no === 'EV-000002');
+  doc('players', 'pj', { name: 'Jiho', no: '000002' }); ent('c9', 'buyin', 'pj', 5000, 'cash', '14:58');
+  let j = await jiho(); assert.equal(j.busted, 1, 'left, nothing on hold, no cash-out'); assert.equal(j.win_loss, -5000);
+  const jid = sql.prepare("SELECT id FROM members WHERE member_no='EV-000002'").get().id, held = at('2026-11-02 16:00:00') / 1000;
+  sql.prepare("INSERT INTO ppm_waiting(id,member_id,member_no,name,amount,status,created_at,created_by) VALUES(900,?,'EV-000002','Jiho',6050,'waiting',?,'t')").run(jid, held);
+  j = await jiho(); assert.equal(j.busted, 0, 'bought in again, waiting for a seat'); assert.equal(j.win_loss, null); assert.equal(j.waiting_seat, true); assert.equal(j.on_hold, 0);
+  sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(900,?,'EV-000002','pj',6050,'h',?,'t')").run(jid, held);
+  j = await jiho(); assert.equal(j.busted, 0, 'chips on hold'); assert.equal(j.win_loss, null); assert.equal(j.with_cash_out, 0); assert.equal(j.on_hold, 6050);
+  // Hold released (sat back the next day): the day it was held still is not a bust, because he left with chips.
+  sql.prepare("UPDATE ppm_waiting SET status='seated' WHERE id=900").run(); sql.prepare("UPDATE ppm_holds SET release_entry='r' WHERE waiting_id=900").run();
+  const js = sql.prepare("SELECT id FROM play_sessions WHERE member_id=? ORDER BY start_at DESC LIMIT 1").get(jid).id;
+  sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,6050,0,'cage',0)").run(js);
+  j = await jiho(); assert.equal(j.busted, 0); assert.equal(j.on_hold, undefined);
+  // Busted, then bought in again and playing: the first game is not shown as busted (also with one table selected).
+  sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) SELECT ps.id,0,1,'t',0 FROM play_sessions ps JOIN members m ON m.id=ps.member_id WHERE m.member_no='EV-000001' ON CONFLICT(session_id) DO UPDATE SET cash_out=0,busted=1").run();
+  const again = (await call('/operation', 'GET', null, boss)).body.visitor_list.find((v) => v.member_no === 'EV-000001');
+  assert.equal(again.busted, 0); assert.ok(again.segments.every((g) => !g.busted));
+  sql.prepare("UPDATE session_results SET cash_out=32000,busted=0 WHERE session_id IN (SELECT ps.id FROM play_sessions ps JOIN members m ON m.id=ps.member_id WHERE m.member_no='EV-000001')").run();
+  sql.prepare('DELETE FROM session_results WHERE session_id=?').run(js); sql.prepare('DELETE FROM ppm_holds').run(); sql.prepare('DELETE FROM ppm_waiting').run();
   sql.prepare("DELETE FROM cage_docs").run();
 }
 

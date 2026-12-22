@@ -186,14 +186,28 @@ export async function handleOperation(req, env, now, reply, role) {
       p.cage = c;
     }
   }
-  const visitorList = [...people.values()].map((p) => {
+  // Still in the game though not at a table: chips on hold, or bought in again and waiting for a seat. Never "busted", no W/L yet.
+  const inGame = new Map();
+  for (const w of await all(env.DB.prepare(`SELECT w.member_no, w.created_at, h.amount hold_amount FROM ppm_waiting w LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL
+    WHERE w.status='waiting' AND w.created_at<?`).bind(bd.end))) {
+    if (w.created_at < bd.start && !(bd.is_today && w.hold_amount)) continue; // an old waiting row says nothing about this day; chips still on hold do
+    const key = 'm:' + w.member_no, x = inGame.get(key) || { hold: 0 };
+    x.hold += w.hold_amount || 0; inGame.set(key, x);
+  }
+  const visitorList = [...people.entries()].map(([key, p]) => {
+    const waits = p.playing_now ? null : inGame.get(key), stillIn = !!p.playing_now || !!waits;
+    // Busted only if the player's last game of the day ended with nothing and he did not buy in again.
+    const last = p.segments[p.segments.length - 1];
+    p.segments = p.segments.map((g) => ({ ...g, busted: !!g.busted && !stillIn && g === last }));
+    p.busted = p.segments.some((g) => g.busted) ? 1 : 0;
+    if (waits) { p.on_hold = waits.hold; p.waiting_seat = true; }
     const out = { ...p, tables: [...p.tables].sort(), win_loss: p.with_cash_out ? p.cash_out - p.cash_out_buy_in : null };
     if (!cm) return out;
     out.money_source = 'cage'; out.ppm_buy_in = p.buy_in; out.ppm_cash_out = p.cash_out; delete out.cage;
     if (!p.cage) { out.no_cage = p.buy_in > 0; return out; } // PPM only (e.g. a name the cage does not know): PPM numbers
-    const playing = !!p.playing_now, c = p.cage;
+    const c = p.cage, leftWithChips = !!(last && last.cash_out > 0); // e.g. chips put on hold and carried to the next day
     Object.assign(out, { buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, cage_buys: c.buys, cage_outs: c.outs,
-      with_cash_out: playing && !c.cash_out ? 0 : 1, busted: !playing && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: playing ? null : c.cash_out - c.buy_in });
+      with_cash_out: stillIn && !c.cash_out ? 0 : 1, busted: !stillIn && !leftWithChips && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: stillIn ? null : c.cash_out - c.buy_in });
     return out;
   })
     .sort((a, b) => (b.playing_now ? 1 : 0) - (a.playing_now ? 1 : 0) || (b.play_seconds - a.play_seconds));
