@@ -839,6 +839,18 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
         env.DB.prepare('UPDATE play_sessions SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
         env.DB.prepare('UPDATE rewards SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
         env.DB.prepare('UPDATE ppm_seat_links SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
+        // Member cards: the kept member's own card stays the active one; otherwise this member's card now opens the kept member.
+        env.DB.prepare('UPDATE member_cards SET active=0,replaced_at=?,replaced_by=? WHERE member_id=? AND active=1 AND EXISTS (SELECT 1 FROM member_cards k WHERE k.member_id=? AND k.active=1)').bind(now, who(b), m.id, keep.id),
+        env.DB.prepare('UPDATE member_cards SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
+        // Cage buy-ins waiting for a seat, chips on hold, promotion points, tickets and tournaments.
+        env.DB.prepare('UPDATE ppm_waiting SET member_id=?,member_no=? WHERE member_id=?').bind(keep.id, keep.member_no, m.id),
+        env.DB.prepare('UPDATE ppm_holds SET member_id=?,member_no=? WHERE member_id=?').bind(keep.id, keep.member_no, m.id),
+        env.DB.prepare('UPDATE promo_ledger SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
+        env.DB.prepare('UPDATE tickets SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
+        env.DB.prepare('UPDATE tickets SET used_member_id=? WHERE used_member_id=?').bind(keep.id, m.id),
+        env.DB.prepare('UPDATE tourney_entries SET member_id=?,member_no=? WHERE member_id=?').bind(keep.id, keep.member_no, m.id),
+        env.DB.prepare('UPDATE tourney_tx SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
+        env.DB.prepare('UPDATE change_requests SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
         env.DB.prepare('UPDATE member_number_history SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
         env.DB.prepare('INSERT OR REPLACE INTO member_number_history(old_no,member_id,changed_at,changed_by) VALUES(?,?,?,?)').bind(m.member_no, keep.id, now, who(b)),
         keepPhoto ? env.DB.prepare('DELETE FROM member_photos WHERE member_id=?').bind(m.id) : env.DB.prepare('UPDATE member_photos SET member_id=? WHERE member_id=?').bind(keep.id, m.id),
@@ -858,7 +870,13 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const b = await readJson(req, 2000);
       const has = await env.DB.prepare('SELECT (SELECT COUNT(*) FROM play_sessions WHERE member_id=?) sessions, (SELECT COUNT(*) FROM rewards WHERE member_id=?) rewards').bind(m.id, m.id).first();
       if ((has.sessions || has.rewards) && !b.confirm) return reply({ error: `${m.member_no} has ${has.sessions} game records and ${has.rewards} rewards.`, code: 'has_records', ...has }, 409);
+      // Money or points still tied to this member: never dropped by a delete.
+      const held = await env.DB.prepare("SELECT (SELECT COUNT(*) FROM ppm_waiting WHERE member_id=? AND status='waiting') waiting, (SELECT COUNT(*) FROM ppm_holds WHERE member_id=? AND release_entry IS NULL) holds, (SELECT COUNT(*) FROM promo_ledger WHERE member_id=?) points").bind(m.id, m.id, m.id).first();
+      if (held.waiting || held.holds) return bad(reply, `${m.member_no} has a cage buy-in waiting for a seat or chips on hold. Seat or settle it first, or use "Merge into…".`, 409);
+      if (held.points) return bad(reply, `${m.member_no} has promotion points redeemed or adjusted. Use "Merge into…" so they are kept.`, 409);
       await env.DB.batch([
+        env.DB.prepare('DELETE FROM member_cards WHERE member_id=?').bind(m.id),
+        env.DB.prepare('DELETE FROM ppm_waiting WHERE member_id=?').bind(m.id),
         env.DB.prepare('UPDATE play_sessions SET member_id=NULL WHERE member_id=?').bind(m.id),
         env.DB.prepare('DELETE FROM rewards WHERE member_id=?').bind(m.id),
         env.DB.prepare('DELETE FROM ppm_seat_links WHERE member_id=?').bind(m.id),
