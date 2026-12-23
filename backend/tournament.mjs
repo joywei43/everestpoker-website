@@ -259,6 +259,17 @@ async function register(env, id, now, user, b) {
     const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : guest || (mine[0] && mine[0].name) || 'Guest';
     // Double Re-Buy / Double Add-on: twice the amount and chips, the registration fee once.
     const double = !!b.double;
+    // Buy-in / Re-Entry + Add-on (or Double Add-on) in one press during the add-on break (owner, 23 Dec 2026): the player sits down
+    // with all the chips. Two money records and two cage records, saved together or not at all.
+    const combo = action !== 'addon' && ['single', 'double'].includes(b.with_addon) ? b.with_addon : '';
+    if (b.with_addon && !combo) throw err(`An Add-on in the same step goes with a Buy-in or a ${cfg.rebuy.label}.`);
+    if (combo) {
+      const shut = C.addonClosed(cfg, sum.at);
+      if (shut) throw err(shut, 409);
+      if (combo === 'double' && !cfg.addon.double) throw err('Double Add-on is not on for this tournament.');
+      if (b.promo === 'special') throw err(`Special price is for one item: record the ${action === 'buyin' ? 'Buy-in' : cfg.rebuy.label} first, then the Add-on.`);
+      if (b.record_only) throw err('Record the late entries one by one.');
+    }
     if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
     const base0 = action === 'buyin' ? cfg.buyin : action === 'rebuy' ? cfg.rebuy : cfg.addon;
     let part = double ? { ...base0, contrib: base0.doubleContrib ?? base0.contrib * 2, fee: base0.doubleFee ?? base0.fee, stack: base0.stack * 2 } : base0;
@@ -370,6 +381,12 @@ async function register(env, id, now, user, b) {
       entryId = target.id;
     }
 
+    if (combo) {
+      if (late) throw err('Record the late entries one by one.');
+      const used = newEntry ? 0 : s.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === entryId).length;
+      if (used >= cfg.addon.max) throw err(`${who} already took ${used} add-on${used > 1 ? 's' : ''}: use ${cfg.rebuy.label} only.`);
+    }
+
     if (revive) {
       const players = s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat }));
       const free = cfg.tables.some((t) => t.name === revive.tbl && t.open) && !players.some((p) => p.table === revive.tbl && p.seat === revive.seat);
@@ -409,13 +426,29 @@ async function register(env, id, now, user, b) {
     tks.forEach((t, i) => { const unusedValue = t.reason === 'presale' ? t.value - covers[i] : 0;
       if (unusedValue > 0) { const k = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: unusedValue, legs: [], pl: { cat: 'Tournament tickets not fully used (kept)', v: unusedValue }, tourney: id,
         summary: `Tournament ${s.t.name} · ${label} · ${who} · presale ticket ${t.serial} worth ${C.peso(t.value)} used for ${C.peso(covers[i])}: the other ${C.peso(unusedValue)} is kept` }); stmts.push(...k.stmts); } });
+    // The add-on part of a combo: its own money record and cage record (a ticket pays the Buy-in / Re-Entry; the add-on is cash / chips).
+    let extra = null;
+    if (combo) {
+      const A = cfg.addon, dbl = combo === 'double', aLabel = (dbl ? 'Double ' : '') + KIND_LABEL.addon;
+      const contrib = dbl ? A.doubleContrib ?? A.contrib * 2 : A.contrib, aFee = dbl ? A.doubleFee ?? A.fee : A.fee, stack = A.stack * (dbl ? 2 : 1), aAmount = contrib + aFee;
+      const aMethod = !aAmount ? 'free' : ['cash', 'chips'].includes(b.method) ? b.method : restMethod0;
+      const aCage = aAmount ? moneyIn(aMethod, aAmount, contrib) : null;
+      const ac = aCage && (aCage.legs.length || aCage.pl) ? cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_in', method: aMethod, medium: aCage.medium, amount: aAmount, legs: aCage.legs, pl: aCage.pl, tourney: id,
+        summary: `Tournament ${s.t.name} · ${aLabel} · ${who} · ${C.peso(aAmount)} (prize pool ${C.peso(contrib)}${aFee ? ', fee ' + C.peso(aFee) : ''})${aMethod === 'chips' ? ' · paid in chips' : ''} · together with ${label}` }) : null;
+      // The new entry is the newest one of this tournament (the version check keeps anyone else out of this batch).
+      stmts.push(env.DB.prepare(`INSERT INTO tourney_tx(tourney_id,entry_id,member_id,kind,method,amount,contrib,fee,chips,at,actor,cage_id,list_price,discount,ticket_value,promo,note,approved_by,bounty,card_uid) VALUES(?,${newEntry ? '(SELECT MAX(id) FROM tourney_entries WHERE tourney_id=?)' : '?'},?,'addon',?,?,?,?,?,?,?,?,?,0,0,'',?,'',0,?)`)
+        .bind(id, newEntry ? id : entryId, member ? member.id : (mine[0] && mine[0].member_id) || null, aMethod, aAmount, contrib, aFee, stack, now, str(user || '', 60), ac ? ac.cid : '', aAmount, dbl ? 'Double' : '', cardUid));
+      if (ac) stmts.push(...ac.stmts);
+      stmts.push(event(env, id, now, user, 'addon', `${who} · ${aLabel} (with ${label})`));
+      extra = { label: aLabel, amount: aAmount, pool: contrib, fee: aFee, method: aMethod, chips: stack, total_chips: part.stack + stack };
+    }
     if ((newEntry || revive) && seat) stmts.push(event(env, id, now, user, 'seat', `${who} · ${label} → ${seat.table} seat ${seat.seat}${special}`));
     else if (newEntry || revive) stmts.push(event(env, id, now, user, 'wait', `${who} · ${label} → waiting list #${waitPos} (all seats taken)${special}`));
     else stmts.push(event(env, id, now, user, action, `${who} · ${label}${special}`));
     if (late) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.late', `${s.t.name}: ${who} ${label} after the deadline · approved by ${lateBy}`, member ? member.id : null));
     if (promo) stmts.push(auditStmt(env, now, user || 'staff', 'tournament.promo', `${s.t.name}: ${who} ${label}${special}`, member ? member.id : null));
     if (s.t.status === 'setup' && sum.at.started) stmts.push(env.DB.prepare("UPDATE tourneys SET status='running' WHERE id=?").bind(id));
-    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, ticket: tk ? { serial: tk.serial, value: tk.value, reason: tk.reason } : null, tickets: tks.map((t, i) => ({ serial: t.serial, value: t.value, counts: covers[i] })), rest, rest_method: restMethod, seat, waiting: waitPos, entry_id: entryId, cash_split: method === 'cash' && cage ? { pool: (cage.legs.find((l) => l.a === 'tour') || {}).v || 0, fee: (cage.legs.find((l) => l.a === 'cf') || {}).v || 0 } : null } };
+    return { stmts, result: { ok: true, action, label, who, amount: paid, list_price: amount, promo, method, ticket: tk ? { serial: tk.serial, value: tk.value, reason: tk.reason } : null, tickets: tks.map((t, i) => ({ serial: t.serial, value: t.value, counts: covers[i] })), rest, rest_method: restMethod, addon: extra, seat, waiting: waitPos, entry_id: entryId, cash_split: method === 'cash' && cage || extra && extra.method === 'cash' ? { pool: (method === 'cash' && cage && (cage.legs.find((l) => l.a === 'tour') || {}).v || 0) + (extra && extra.method === 'cash' ? extra.pool : 0), fee: (method === 'cash' && cage && (cage.legs.find((l) => l.a === 'cf') || {}).v || 0) + (extra && extra.method === 'cash' ? extra.fee : 0) } : null } };
   });
 }
 
@@ -666,6 +699,8 @@ async function finish(env, id, now, user, b) {
     if (active.length > 1) {
       if (order.length !== active.length || !active.every((e) => order.includes(e.id))) throw err(`${active.length} players are still in. Put them in finishing order (deal) or keep playing.`);
     } else order = active.map((e) => e.id);
+    // "Champion" pressed on a screen that is out of date (an elimination was undone, or another player won): refuse.
+    if (b.champion && (active.length !== 1 || active[0].id !== Number(b.champion))) throw err('This player is not the last one left. Reload.', 409);
     const stmts = order.map((eid, i) => env.DB.prepare("UPDATE tourney_entries SET place=?,place_to=NULL,status=CASE WHEN ?=0 THEN 'active' ELSE 'busted' END,busted_at=COALESCE(busted_at,?) WHERE id=?").bind(i + 1, i, now, eid));
     // Bounties: the winner keeps their own; in a deal, each remaining player keeps their own.
     if (s.cfg.bounty.amount) for (const eid of order) { const e = active.find((x) => x.id === eid); if (!e.elim_by) stmts.push(env.DB.prepare('UPDATE tourney_entries SET elim_by=?,bounty=? WHERE id=?').bind(eid, s.cfg.bounty.amount, eid)); }

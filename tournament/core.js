@@ -365,6 +365,14 @@ export function addonClosed(cfg, at) {
   if (at.idx > i) return `Add-on is over: it was during ${where}.`;
   return '';
 }
+// The last player standing (owner, 23 Dec 2026): one player left, nobody waiting, registration closed and somebody already
+// placed → that player is the Champion and the tournament can be finished. Else null.
+export function championOf(entries, cfg, at, status) {
+  if (status === 'finished' || status === 'cancelled') return null;
+  const left = entries.filter((e) => e.status === 'active' || e.status === 'waiting');
+  if (left.length !== 1 || !entries.some((e) => e.status === 'busted') || !at.started || regOpen(cfg.levels, cfg, at)) return null;
+  return left[0];
+}
 export function lateRegLeft(levels, cfg, at) {
   if (!regOpen(levels, cfg, at)) return 0;
   const L = cfg.lateRegIdx;

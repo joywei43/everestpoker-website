@@ -493,6 +493,61 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
   rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
   assert.equal(rv.summary.rebuys, 3); assert.equal(rv.summary.addons, 2);
   assert.equal(rv.entries.find((e) => e.member_no === 'EV-000002').addons, 2);
+  // Re-Buy + Double Add-on in one press at the break: same entry comes back, two money records.
+  x = await rr({ action: 'rebuy', member_no: '1', with_addon: 'double' }); assert.equal(x.status, 409, 'still playing');
+  const p3 = rv.entries.find((e) => e.member_no === 'EV-000003');
+  await call(`/tournament/${rt}/bust`, 'POST', { entry_ids: [p3.id] }, maria);
+  x = await rr({ action: 'rebuy', member_no: '3', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+  assert.equal(x.body.amount, 350); assert.equal(x.body.addon.amount, 600); assert.equal(x.body.addon.total_chips, 50000);
+  rv = (await call(`/tournament/${rt}`, 'GET', null, maria)).body;
+  assert.deepEqual(rv.tx.filter((t) => t.entry_id === p3.id && t.kind !== 'buyin').map((t) => [t.kind, t.amount, t.chips]).sort(), [['addon', 600, 40000], ['rebuy', 350, 10000]]);
+  await call(`/tournament/${rt}/bust`, 'POST', { entry_ids: [p3.id] }, maria);
+  assert.match((await rr({ action: 'rebuy', member_no: '3', with_addon: 'single' })).body.error, /already took 1 add-on/);
+  // Re-Entry + Add-on: a new entry holds both; the cage gets both amounts; refused outside the break, nothing half-saved.
+  {
+    const ct = (await call('/tournament/create', 'POST', { name: 'Combo test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 250, fee: 50, stack: 10000 }, addon: { ...base.addon, enabled: true, double: true, contrib: 300, doubleContrib: 500, fee: 0, stack: 10000, max: 1 } } }, maria)).body.id;
+    const cr = (b) => call(`/tournament/${ct}/register`, 'POST', { method: 'cash', ...b }, maria), get = async () => (await call(`/tournament/${ct}`, 'GET', null, maria)).body;
+    for (const no of ['1', '2', '3']) await cr({ action: 'buyin', member_no: no });
+    await call(`/tournament/${ct}/clock`, 'POST', { action: 'start' }, maria);
+    let cv = await get(); const old = cv.entries.find((e) => e.member_no === 'EV-000001');
+    await call(`/tournament/${ct}/bust`, 'POST', { entry_ids: [old.id] }, maria);
+    assert.match((await cr({ action: 'rebuy', member_no: '1', with_addon: 'double' })).body.error, /Add-on is only during/);
+    cv = await get(); assert.equal(cv.tx.filter((t) => t.kind === 'rebuy').length, 0);
+    await call(`/tournament/${ct}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(cv.config) }, maria);
+    assert.equal((await cr({ action: 'addon', member_no: '2', with_addon: 'single' })).status, 400);
+    x = await cr({ action: 'rebuy', member_no: '1', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.ok(x.body.seat); assert.deepEqual(x.body.cash_split, { pool: 750, fee: 50 });
+    cv = await get(); const nu = cv.entries.filter((e) => e.member_no === 'EV-000001').find((e) => e.id !== old.id), two = cv.tx.filter((t) => t.entry_id === nu.id);
+    assert.deepEqual(two.map((t) => [t.kind, t.amount, t.contrib, t.fee, t.note]).sort(), [['addon', 500, 500, 0, 'Double'], ['rebuy', 300, 250, 50, '']]);
+    assert.equal(cv.summary.pool, 750); assert.equal(nu.status, 'active');
+    assert.ok(two.every((t) => t.cage_id) && two[0].cage_id !== two[1].cage_id, 'each has its own cage record');
+    assert.match((await cr({ action: 'addon', member_no: '1' })).body.error, /already took 1 add-on/);
+    // Free Buy-in + Add-on: a new player at the break; the add-on is paid in chips; seated with all the chips.
+    x = await cr({ action: 'buyin', member_no: '4', method: 'chips', with_addon: 'single' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+    assert.ok(x.body.seat); assert.equal(x.body.method, 'free'); assert.equal(x.body.addon.method, 'chips'); assert.equal(x.body.addon.amount, 300); assert.equal(x.body.cash_split, null);
+    cv = await get(); const n4 = cv.entries.find((e) => e.member_no === 'EV-000004');
+    assert.deepEqual(cv.tx.filter((t) => t.entry_id === n4.id).map((t) => [t.kind, t.amount]).sort(), [['addon', 300], ['buyin', 0]]); assert.equal(cv.summary.pool, 1050);
+    // A guest too: Buy-in + Double Add-on.
+    x = await cr({ action: 'buyin', guest_name: 'Walk In', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.addon.amount, 500);
+    cv = await get(); const gw = cv.entries.find((e) => e.name === 'Walk In'); assert.equal(cv.tx.filter((t) => t.entry_id === gw.id).length, 2);
+  }
+  // Last player left → Champion finishes the tournament; refused for anyone else or while two are still in.
+  {
+    const wt = (await call('/tournament/create', 'POST', { name: 'Champion test', day: C.manilaDay(Date.now()), config: { ...base } }, maria)).body.id;
+    const get = async () => (await call(`/tournament/${wt}`, 'GET', null, maria)).body, champ = (v, now = Date.now()) => C.championOf(v.entries, v.config, C.clockAt(v.config.levels, v.clock, now), v.tourney.status);
+    for (const no of ['1', '2', '3']) await call(`/tournament/${wt}/register`, 'POST', { action: 'buyin', method: 'cash', member_no: no }, maria);
+    let wv = await get(); const [a, b2, c2] = wv.entries;
+    await call(`/tournament/${wt}/clock`, 'POST', { action: 'start' }, maria);
+    await call(`/tournament/${wt}/bust`, 'POST', { entry_ids: [a.id] }, maria);
+    await call(`/tournament/${wt}/clock`, 'POST', { action: 'goto', arg: base.lateRegIdx + 1 }, maria);
+    wv = await get(); assert.equal(champ(wv), null, 'two left');
+    assert.match((await call(`/tournament/${wt}/finish`, 'POST', { champion: b2.id }, maria)).body.error, /not the last one|still in/);
+    await call(`/tournament/${wt}/bust`, 'POST', { entry_ids: [b2.id] }, maria);
+    wv = await get(); assert.equal(champ(wv).id, c2.id);
+    assert.equal(C.championOf(wv.entries, wv.config, { ...C.clockAt(wv.config.levels, wv.clock, Date.now()), idx: 0 }, 'running'), null, 'late registration open: others can still come back');
+    assert.equal((await call(`/tournament/${wt}/finish`, 'POST', { champion: b2.id }, maria)).status, 409);
+    x = await call(`/tournament/${wt}/finish`, 'POST', { champion: c2.id }, maria); assert.equal(x.status, 200, JSON.stringify(x.body));
+    wv = await get(); assert.equal(wv.tourney.status, 'finished'); assert.equal(wv.entries.find((e) => e.id === c2.id).place, 1); assert.equal(champ(wv), null);
+  }
   // Re-Entry tournaments refuse a double unless it is on; a Re-Entry is a new entry with the fee again.
   const et = (await call('/tournament/create', 'POST', { name: 'Reentry test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 300, fee: 50, stack: 10000 } } }, maria)).body.id;
   const er = (b) => call(`/tournament/${et}/register`, 'POST', { method: 'cash', ...b }, maria);
