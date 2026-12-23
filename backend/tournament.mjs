@@ -259,15 +259,15 @@ async function register(env, id, now, user, b) {
     const who = member ? `${member.nickname || displayName(member)} #${member.member_no}` : guest || (mine[0] && mine[0].name) || 'Guest';
     // Double Re-Buy / Double Add-on: twice the amount and chips, the registration fee once.
     const double = !!b.double;
-    // Re-Entry + Add-on (or Double Add-on) in one press during the add-on break (owner, 23 Dec 2026): the player comes back
+    // Buy-in / Re-Entry + Add-on (or Double Add-on) in one press during the add-on break (owner, 23 Dec 2026): the player sits down
     // with all the chips. Two money records and two cage records, saved together or not at all.
-    const combo = action === 'rebuy' && ['single', 'double'].includes(b.with_addon) ? b.with_addon : '';
-    if (b.with_addon && !combo) throw err(`An Add-on in the same step goes with a ${cfg.rebuy.label} only.`);
+    const combo = action !== 'addon' && ['single', 'double'].includes(b.with_addon) ? b.with_addon : '';
+    if (b.with_addon && !combo) throw err(`An Add-on in the same step goes with a Buy-in or a ${cfg.rebuy.label}.`);
     if (combo) {
       const shut = C.addonClosed(cfg, sum.at);
       if (shut) throw err(shut, 409);
       if (combo === 'double' && !cfg.addon.double) throw err('Double Add-on is not on for this tournament.');
-      if (b.promo === 'special') throw err(`Special price is for one item: record the ${cfg.rebuy.label} first, then the Add-on.`);
+      if (b.promo === 'special') throw err(`Special price is for one item: record the ${action === 'buyin' ? 'Buy-in' : cfg.rebuy.label} first, then the Add-on.`);
       if (b.record_only) throw err('Record the late entries one by one.');
     }
     if (double && !((action === 'rebuy' && cfg.rebuy.double) || (action === 'addon' && cfg.addon.double))) throw err(`Double ${action === 'addon' ? 'Add-on' : cfg.rebuy.label} is not on for this tournament.`);
@@ -426,7 +426,7 @@ async function register(env, id, now, user, b) {
     tks.forEach((t, i) => { const unusedValue = t.reason === 'presale' ? t.value - covers[i] : 0;
       if (unusedValue > 0) { const k = cageStmts(env, now, user, !!s.cfg.test, { type: 'tourney_adj', method: null, medium: null, amount: unusedValue, legs: [], pl: { cat: 'Tournament tickets not fully used (kept)', v: unusedValue }, tourney: id,
         summary: `Tournament ${s.t.name} · ${label} · ${who} · presale ticket ${t.serial} worth ${C.peso(t.value)} used for ${C.peso(covers[i])}: the other ${C.peso(unusedValue)} is kept` }); stmts.push(...k.stmts); } });
-    // The add-on part of a combo: its own money record and cage record (a ticket pays the Re-Entry; the add-on is cash / chips).
+    // The add-on part of a combo: its own money record and cage record (a ticket pays the Buy-in / Re-Entry; the add-on is cash / chips).
     let extra = null;
     if (combo) {
       const A = cfg.addon, dbl = combo === 'double', aLabel = (dbl ? 'Double ' : '') + KIND_LABEL.addon;

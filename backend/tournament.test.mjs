@@ -514,13 +514,21 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
     assert.match((await cr({ action: 'rebuy', member_no: '1', with_addon: 'double' })).body.error, /Add-on is only during/);
     cv = await get(); assert.equal(cv.tx.filter((t) => t.kind === 'rebuy').length, 0);
     await call(`/tournament/${ct}/clock`, 'POST', { action: 'goto', arg: C.addonBreak(cv.config) }, maria);
-    assert.equal((await cr({ action: 'buyin', member_no: '4', with_addon: 'single' })).status, 400);
+    assert.equal((await cr({ action: 'addon', member_no: '2', with_addon: 'single' })).status, 400);
     x = await cr({ action: 'rebuy', member_no: '1', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.ok(x.body.seat); assert.deepEqual(x.body.cash_split, { pool: 750, fee: 50 });
     cv = await get(); const nu = cv.entries.filter((e) => e.member_no === 'EV-000001').find((e) => e.id !== old.id), two = cv.tx.filter((t) => t.entry_id === nu.id);
     assert.deepEqual(two.map((t) => [t.kind, t.amount, t.contrib, t.fee, t.note]).sort(), [['addon', 500, 500, 0, 'Double'], ['rebuy', 300, 250, 50, '']]);
     assert.equal(cv.summary.pool, 750); assert.equal(nu.status, 'active');
     assert.ok(two.every((t) => t.cage_id) && two[0].cage_id !== two[1].cage_id, 'each has its own cage record');
     assert.match((await cr({ action: 'addon', member_no: '1' })).body.error, /already took 1 add-on/);
+    // Free Buy-in + Add-on: a new player at the break; the add-on is paid in chips; seated with all the chips.
+    x = await cr({ action: 'buyin', member_no: '4', method: 'chips', with_addon: 'single' }); assert.equal(x.status, 200, JSON.stringify(x.body));
+    assert.ok(x.body.seat); assert.equal(x.body.method, 'free'); assert.equal(x.body.addon.method, 'chips'); assert.equal(x.body.addon.amount, 300); assert.equal(x.body.cash_split, null);
+    cv = await get(); const n4 = cv.entries.find((e) => e.member_no === 'EV-000004');
+    assert.deepEqual(cv.tx.filter((t) => t.entry_id === n4.id).map((t) => [t.kind, t.amount]).sort(), [['addon', 300], ['buyin', 0]]); assert.equal(cv.summary.pool, 1050);
+    // A guest too: Buy-in + Double Add-on.
+    x = await cr({ action: 'buyin', guest_name: 'Walk In', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.addon.amount, 500);
+    cv = await get(); const gw = cv.entries.find((e) => e.name === 'Walk In'); assert.equal(cv.tx.filter((t) => t.entry_id === gw.id).length, 2);
   }
   // Re-Entry tournaments refuse a double unless it is on; a Re-Entry is a new entry with the fee again.
   const et = (await call('/tournament/create', 'POST', { name: 'Reentry test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 300, fee: 50, stack: 10000 } } }, maria)).body.id;
