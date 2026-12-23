@@ -457,6 +457,17 @@ function cageView() {
   const priceText = (p, k) => S.method === 'ticket' ? `Ticket · worth ${C.peso(price(p))}` : promo === 'dress' && k === 'rebuy' ? `${C.peso(Math.round(p.contrib * (100 - cfg.rebuy.promoPct) / 100) + p.fee + bty)} · −${cfg.rebuy.promoPct}% (list ${C.peso(price(p))})` : promo === 'dress' ? `${C.peso(price(p))} · no discount` : promo === 'feewaived' ? `${C.peso(p.contrib + bPart(p))} · FEE WAIVED` : promo === 'special' ? `Special ${S.pprice !== '' ? C.peso(Number(S.pprice)) : '₱…'} (list ${C.peso(price(p))})` : `${C.peso(price(p))}${p.fee || bPart(p) ? ` (${C.peso(p.contrib)}${bPart(p) ? ' + ' + C.peso(bPart(p)) + ' bounty' : ''}${p.fee ? ' + ' + C.peso(p.fee) + ' reg. fee' : ''})` : ''}`;
   // A ticket pays one Buy-in / Re-Entry / Add-on: on a Double it pays the first half (the second half is chosen below).
   const btn = (k, label, p, cls, dbl) => { const single = price(p); if (dbl) p = { ...p, contrib: p.doubleContrib ?? p.contrib * 2, fee: p.doubleFee ?? p.fee, stack: p.stack * 2 }; const tb = ticketBlocks(dbl ? single : price(p)); return `<button class="${can[k] && !tb ? cls : ''} big" data-act="register" data-k="${k}" ${dbl ? 'data-double="1"' : ''} ${can[k] && !readOnly() && !tb ? '' : 'disabled'} ${tb && S.tcheck && S.tcheck.t && !S.tcheck.problem ? `title="The ticket is worth ${C.peso(S.tcheck.t.value)}; this costs ${C.peso(price(p))}"` : ''} style="flex:1">${dbl ? 'Double ' : ''}${label}<br><small>${priceText(p, k)} · ${C.fmt(p.stack)} chips</small></button>`; };
+  // Add-on break: Re-Entry + Add-on (or Double Add-on) in one press; the player comes back with all the chips.
+  // A ticket pays the Re-Entry; the add-on is then cash / chips (chosen under "second half").
+  const comboBtn = (dbl) => {
+    const R = cfg.rebuy, A = cfg.addon, aAmt = (dbl ? A.doubleContrib ?? A.contrib * 2 : A.contrib) + (dbl ? A.doubleFee ?? A.fee : A.fee);
+    const used = R.mode === 'rebuy' || activeE ? ((activeE || mine.slice().sort((x, y) => y.id - x.id)[0] || {}).id) : 0;
+    const ok = can.rebuy && reg.open && !addShut && promo !== 'special' && !(used && d.tx.filter((x) => !x.voided && x.kind === 'addon' && x.entry_id === used).length >= A.max) && !ticketBlocks(price(R)) && !(S.method === 'ticket' && S.trest === 'ticket');
+    const rAmt = promo === 'dress' ? Math.round(R.contrib * (100 - R.promoPct) / 100) + R.fee + bty : promo === 'feewaived' ? R.contrib + bty : price(R);
+    const money = S.method === 'ticket' ? `Ticket + ${C.peso(aAmt)} ${S.trest === 'chips' ? 'chips' : 'cash'}` : `${C.peso(rAmt)} + ${C.peso(aAmt)} = ${C.peso(rAmt + aAmt)}`;
+    return `<button class="${ok ? 'pri' : ''} big" data-act="register" data-k="rebuy" data-with="${dbl ? 'double' : 'single'}" ${ok && !readOnly() ? '' : 'disabled'} style="flex:1">${esc(R.label)} + ${dbl ? 'Double ' : ''}Add-on<br><small>${money} · ${C.fmt(R.stack + A.stack * (dbl ? 2 : 1))} chips</small></button>`;
+  };
+  const combos = m && cfg.rebuy.enabled && cfg.addon.enabled && !addShut && mine.length && !waitE ? `<div class="row" style="margin-top:8px;align-items:stretch">${comboBtn(false)}${cfg.addon.double ? comboBtn(true) : ''}</div>${S.method === 'ticket' ? `<div class="sub" style="margin-top:4px">${esc(cfg.rebuy.label)} + Add-on: the ticket pays the ${esc(cfg.rebuy.label)}; the Add-on is paid in cash or chips. With a 2nd ticket, press them one after the other.</div>` : ''}` : '';
   return `<div class="split"><div>
     <div class="note ${reg.open ? 'ok' : 'warn'}">${reg.open ? `Registration open${reg.left != null && at.started ? ' · closes in <b data-clk="reg"></b>' : schedText()}` : reg.block ? esc(reg.block) : 'Registration is closed.'}${cfg.addon.enabled ? (C.addonClosed(cfg, at) ? ` · <span class="sub">${esc(C.addonClosed(cfg, at))}</span>` : ' · <b>Add-on open now</b>') : ''}</div>
     <div class="row" style="margin:-2px 0 10px"><span class="sub">80 mm printer (this computer):</span><select id="pmode" style="width:auto">${PRINT_MODES.map(([k, l]) => `<option value="${k}" ${printMode() === k ? 'selected' : ''}>${l}</option>`).join('')}</select><button class="link" data-act="print-test">Test print</button></div>
@@ -476,7 +487,7 @@ function cageView() {
       ${S.method !== 'ticket' ? `<div class="row" style="margin-top:8px"><span class="sub">Price</span><div class="seg">${[['', 'Normal'], ...(cfg.rebuy.enabled && cfg.rebuy.promoPct ? [['dress', `${esc(cfg.rebuy.promoLabel || 'Discount')} −${cfg.rebuy.promoPct}%`]] : []), ['feewaived', 'Fee waived'], ['special', 'Special price']].map(([k, l]) => `<button data-act="promo" data-k="${k}" class="${S.promo === k ? 'on' : ''}">${l}</button>`).join('')}</div></div>
       ${S.promo === 'dress' ? `<div class="note ok" style="margin-top:6px">${esc(cfg.rebuy.label)} only · ${esc(cfg.rebuy.promoLabel || 'Discount')}: pays ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100) + cfg.rebuy.fee + bty)} instead of ${C.peso(price(cfg.rebuy))} · only ${C.peso(Math.round(cfg.rebuy.contrib * (100 - cfg.rebuy.promoPct) / 100))} goes into the prize pool · full chips.</div>` : ''}
       ${S.promo && S.promo !== 'dress' ? `<div class="row" style="margin-top:6px">${S.promo === 'special' ? `<input id="pprice" type="number" placeholder="Price ₱" value="${esc(S.pprice)}" style="width:120px">` : ''}<input id="preason" placeholder="Reason (printed on the receipt)" value="${esc(S.preason)}" style="flex:1;min-width:160px"><select id="pappr" style="width:auto"><option value="">Approved by…</option>${(d.approvers || []).map((a) => `<option ${S.pappr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>` : ''}` : ''}
-      <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.rebuy.enabled && cfg.rebuy.double ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri', true) : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}${cfg.addon.enabled && cfg.addon.double ? btn('addon', 'Add-on', cfg.addon, 'gold', true) : ''}</div>
+      <div class="row" style="margin-top:10px;align-items:stretch">${btn('buyin', 'Buy-in', cfg.buyin, 'go')}${cfg.rebuy.enabled ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri') : ''}${cfg.rebuy.enabled && cfg.rebuy.double ? btn('rebuy', esc(cfg.rebuy.label), cfg.rebuy, 'pri', true) : ''}${cfg.addon.enabled ? btn('addon', 'Add-on', cfg.addon, 'gold') : ''}${cfg.addon.enabled && cfg.addon.double ? btn('addon', 'Add-on', cfg.addon, 'gold', true) : ''}</div>${combos}
     </div></div>` : ''}
     <div class="row" style="margin-top:12px"><input id="guest" placeholder="New guest: name (no member card)" value="${esc(S.guest)}" style="max-width:300px"><button data-act="guest">Use guest</button></div>
     ${guestChips()}
@@ -494,7 +505,7 @@ function cageView() {
 }
 function ticketBox() {
   const t = S.ticket;
-  return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)} · ${esc(t.who)} · ${t.ticket ? `ticket ${esc(t.ticket.serial)} (${C.peso(t.ticket.value)})` : `${C.peso(t.amount)} ${esc(t.method)}`}</div>
+  return `<div class="ticket" style="margin-bottom:12px"><div class="sub">${esc(t.label)}${t.addon ? ' + ' + esc(t.addon.label) : ''} · ${esc(t.who)} · ${t.ticket ? `ticket ${esc(t.ticket.serial)} (${C.peso(t.ticket.value)})` : `${C.peso(t.amount)} ${esc(t.method)}`}${t.addon ? ` + ${C.peso(t.addon.amount)} ${esc(t.addon.method)}${t.ticket ? '' : ` = <b>${C.peso(t.amount + t.addon.amount)}</b>`} · <b>${C.fmt(t.addon.total_chips)} chips</b>` : ''}</div>
     ${t.seat ? `<div class="big">${esc(t.seat.table)} · SEAT ${t.seat.seat}</div><div class="sub">Show the player to this seat.</div>` : t.waiting ? `<div class="big" style="color:var(--gold)">WAITING LIST #${t.waiting}</div><div class="sub">All seats are taken. The player waits near the tables; the Floor calls them when a seat opens.</div>` : `<div class="cond" style="font-size:30px;color:var(--gold)">${esc(t.label)} recorded</div>`}
     ${t.cash_split && t.cash_split.fee ? `<div class="note" style="margin-top:8px">Cash: <b>${C.peso(t.cash_split.pool)}</b> into the tournament cash · <b>${C.peso(t.cash_split.fee)}</b> fee into the cash float (operation money). 獎池放錦標賽現金，報名費放現金流。</div>` : ''}
     <div class="row" style="justify-content:center;margin-top:8px">${printMode() === 'off' ? '' : '<button data-act="print">Print again</button>'}<button data-act="ticket-close">OK</button></div></div>`;
@@ -1344,7 +1355,8 @@ const H = {
     if (S.method === 'ticket' && b.dataset.double === '1' && S.trest === 'ticket' && !S.tserial2.trim()) { toast('Type the serial of the 2nd ticket (or choose Cash / Chips for the second half).', true); return; }
     if (S.method === 'ticket' && !S.tserial.trim()) { toast('Type the serial number written on the ticket.', true); const i = $('tserial'); if (i) i.focus(); return; }
     if (S.method === 'ticket' && b.dataset.double === '1' && S.trest !== 'ticket') { const p0 = b.dataset.k === 'addon' ? S.data.config.addon : S.data.config.rebuy, half = (p0.doubleContrib ?? p0.contrib * 2) + (p0.doubleFee ?? p0.fee) - (p0.contrib + p0.fee); if (!confirm(`Double ${b.dataset.k === 'addon' ? 'Add-on' : S.data.config.rebuy.label}: the ticket pays ${C.peso(p0.contrib + p0.fee)}.\nTake the other ${C.peso(half)} in ${S.trest}.`)) return; }
-    const r = await act('register', { action: b.dataset.k, ticket_serial: S.method === 'ticket' ? S.tserial.trim() : undefined, ticket_serial2: S.method === 'ticket' && b.dataset.double === '1' && S.trest === 'ticket' ? S.tserial2.trim() || undefined : undefined, rest_method: S.method === 'ticket' && b.dataset.double === '1' && S.trest !== 'ticket' ? S.trest : undefined, record_only: outOnly || undefined, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
+    if (S.method === 'ticket' && b.dataset.with && !confirm(`The ticket pays the ${S.data.config.rebuy.label}.\nTake the ${b.dataset.with === 'double' ? 'Double ' : ''}Add-on in ${S.trest === 'chips' ? 'chips' : 'cash'}.`)) return;
+    const r = await act('register', { with_addon: b.dataset.with || undefined, action: b.dataset.k, ticket_serial: S.method === 'ticket' ? S.tserial.trim() : undefined, ticket_serial2: S.method === 'ticket' && b.dataset.double === '1' && S.trest === 'ticket' ? S.tserial2.trim() || undefined : undefined, rest_method: S.method === 'ticket' && (b.dataset.double === '1' || b.dataset.with) && S.trest !== 'ticket' ? S.trest : undefined, record_only: outOnly || undefined, double: b.dataset.double === '1' || undefined, late_approved_by: S.lateBy || undefined, member_no: m.member_no || undefined, guest_name: m.guest && !m.entry_id ? m.name : undefined, entry_id: m.guest ? m.entry_id : undefined, method: S.method,
       card_uid: m.card_uid || undefined, promo, price: promo === 'special' ? Number(S.pprice) : undefined, reason: promo && promo !== 'dress' ? S.preason : undefined, approved_by: promo && promo !== 'dress' ? S.pappr : undefined });
     if (r) { S.promo = ''; S.pprice = ''; S.preason = ''; S.pappr = ''; S.tserial = ''; S.tserial2 = ''; S.trest = 'cash'; S.tcheck = null; S.mtk = { k: '', list: [] }; if (S.method === 'ticket') S.method = 'cash'; }
     if (r) { S.ticket = r; if (m.guest && r.seat) { const e = S.data.entries.filter((x) => !x.member_no && x.name === m.name).pop(); if (e) S.sel.entry_id = e.id; } render(); const mode = printMode(); if (mode !== 'off') printSlips(slipsFor(r, mode)); }
@@ -1547,13 +1559,13 @@ function seatBoxes(e, x, big) {
     + (wait ? `<div class="pf"><b>TBA = TO BE ASSIGNED</b>${e && e.status === 'waiting' ? ' · Waiting list #' + waitNo(e) : ''} · Ask the Floor or Staff</div>` : '');
 }
 // The Dealer's copy: the player hands it to the Dealer for the chips; the Dealer returns it to the Cage.
-function dealerSlip(e, x, again) {
+function dealerSlip(e, x, again, y) {
   const L = S.data.config.levels, at = clockNow();
   x = x || { id: 0, kind: 'buyin', chips: S.data.config.buyin.stack, at: Math.floor(now() / 1000) };
-  return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">DEALER'S COPY</div><div class="pk">${esc(entryLabel(x).toUpperCase())}</div>
+  return `<div class="slip">${head()}${reprintMark(again)}<div class="pt">DEALER'S COPY</div><div class="pk">${esc(entryLabel(x).toUpperCase())}${y ? ' + ' + esc(entryLabel(y).toUpperCase()) : ''}</div>
     <div class="pn">${esc(nick(e))}</div><div class="pf">${e.member_no ? '#' + esc(e.member_no) : e.id ? 'Guest ' + gcode(e) : 'Guest'}</div>${seatBoxes(e, x, true)}
     <div class="pw" style="margin-top:1.5mm">Please hand this to the Dealer to get your chips</div><div class="hr"></div>
-    <div class="pl b"><span>No. T${S.tid}-${x.id}</span><span>${countText(x)}</span></div>
+    <div class="pl b"><span>No. T${S.tid}-${x.id}${y ? ' + ' + y.id : ''}</span><span>${countText(x)}</span></div>
     <div class="pf">${at.started ? esc(C.itemLabel(L, at.idx)) + ' · ' + esc(C.blindsText(L[at.idx])) + ' · ' : ''}${when(x.at)}</div><div class="pf"><b>Dealer: return this copy to the Cage</b></div></div>`;
 }
 function printSlips(html) {
@@ -1574,6 +1586,13 @@ function slipsFor(r, mode, again) {
   const d = S.data, e = r.seat ? d.entries.find((y) => y.status === 'active' && y.tbl === r.seat.table && y.seat === r.seat.seat) : r.waiting ? waitList()[r.waiting - 1] : d.entries.find((y) => y.id === r.entry_id);
   const x = e && d.tx.filter((t) => t.entry_id === e.id && t.kind === r.action && !t.voided).pop();
   let html = '';
+  // Re-Entry + Add-on in one press: one Player's copy each, and one Dealer's copy with all the chips.
+  const y = r.addon && x ? d.tx.filter((t) => t.entry_id === e.id && t.kind === 'addon' && !t.voided).pop() : null;
+  if (y) {
+    if (mode === 'both' || mode === 'receipt') html += receiptSlip(x, e, again) + receiptSlip(y, e, again);
+    if (mode === 'both' || mode === 'seat') html += dealerSlip(e, { ...x, reno: reEntryNo(x), pcount: playerCount(x), chips: x.chips + y.chips }, again, y);
+    return html;
+  }
   if (x && (mode === 'both' || mode === 'receipt')) html += receiptSlip(x, e, again);
   if (e && (r.seat || r.waiting || (r.action === 'addon' && e.status === 'active')) && (mode === 'both' || mode === 'seat')) html += dealerSlip(e, x, again);
   return html;
