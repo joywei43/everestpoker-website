@@ -592,7 +592,7 @@ function tablesView() {
     return `<div class="oval-wrap"><div class="oval"><div class="felt"><div class="cond" style="font-size:34px;font-weight:700">${esc(t.name)}</div><div class="sub">${map.get(t.name).size} / ${N} players</div><div class="dealer">DEALER</div></div>
       ${Array.from({ length: N }, (_, i) => { const ang = (-90 + (i + 1) * 360 / (N + 1)) * Math.PI / 180; return `<div class="opos" style="left:${50 + 47 * Math.cos(ang)}%;top:${50 + 44 * Math.sin(ang)}%">${seat(t, i + 1, true)}</div>`; }).join('')}</div></div>`;
   };
-  return `${adviceBox()}${nineNotes()}${infoAlerts()}${waitBox()}
+  return `${championBox()}${adviceBox()}${nineNotes()}${infoAlerts()}${waitBox()}
     <div class="row" style="margin-bottom:12px"><label class="chk" style="margin:0"><input type="checkbox" data-act="multi" ${S.multi ? 'checked' : ''}> Several out in the same hand</label>
       ${S.multi ? `<span class="sub">Click each player who is out (${S.picked.length} chosen)</span><button class="bad" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places (same hand)</button><button class="bad" data-act="bust-multi" data-tie="0" ${S.picked.length ? '' : 'disabled'}>Out in the order clicked</button>` : '<span class="sub">Click a player to bust or move. Drag a player onto a seat or a table name to move (onto a taken seat = swap).</span>'}
       ${cfg.h4h ? `<span class="pill out">HAND-FOR-HAND</span><button class="gold" data-act="hand">Hand finished · −${cfg.h4hMinutes} min</button>` : ''}<span class="sub" style="margin-left:auto">${act.length} playing${waitList().length ? ` · <b style="color:var(--gold)">${waitList().length} waiting</b>` : ''} · ${open.length} tables open</span></div>
@@ -645,6 +645,13 @@ function koSheet() {
     ${other.length ? `<div class="row" style="margin-top:8px"><select id="koother" style="width:auto"><option value="">Other table…</option>${other.map((e) => `<option value="${e.id}">${esc(nick(e))} · ${esc(e.tbl)} #${e.seat}</option>`).join('')}</select><button data-act="ko-other">OK</button></div>` : ''}
     <div class="row" style="margin-top:10px"><button data-act="ko" data-by="">Not recorded</button><button data-act="ko-x">Cancel</button></div></div>`;
 }
+// One player left: Champion (finish the tournament) in place of Out.
+const champion = () => C.championOf(S.data.entries, S.data.config, clockNow(), S.data.tourney.status);
+const championBtn = (e) => (readOnly() ? '' : `<button class="gold big" data-act="champion" data-id="${e.id}">🏆 Champion · Finish tournament</button>`);
+function championBox() {
+  const e = champion(); if (!e) return '';
+  return `<div class="note ok" style="display:flex;gap:14px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px"><b style="font-size:18px">🏆 ${esc(nick(e))} is the last player left</b><br><span class="sub">Finish the tournament to make them the Champion. Then pay the prizes at Payouts / Cage.</span></span>${championBtn(e)}</div>`;
+}
 function tileSheet() {
   if (S.ko) return koSheet();
   if (!S.tile || S.multi) return '';
@@ -656,7 +663,7 @@ function tileSheet() {
     ${mv.map((m) => `<div style="padding:3px 0"><b>${esc(nick(ents.get(m.id)))}</b> <span class="sub">${esc(mt.from)} #${m.from}</span> → <b style="color:var(--gold)">${esc(m.table)} seat ${m.seat}</b></div>`).join('')}
     <div class="row" style="margin-top:10px"><button class="gold" data-act="balance-go" data-id="${e.id}">Move ${mv.length > 1 ? mv.length + ' players' : ''}</button><button data-act="tile-close">Cancel</button></div></div>`; }
   return `<div class="sheet"><div class="row" style="justify-content:space-between"><span><b style="font-size:18px">${esc(nick(e))}</b> <span class="sub">${esc(e.name)} ${esc(e.member_no)} · ${esc(e.tbl)} seat ${e.seat}${e.rebuys ? ` · ${e.rebuys} ${esc(S.data.config.rebuy.label.toLowerCase())}` : ''}</span></span><button class="link" data-act="tile-close">✕</button></div>
-    <div class="row" style="margin-top:10px"><button class="bad big" data-act="bust" data-id="${e.id}">Out (busted)</button><span class="sub">or tap a free seat above to move ${esc(nick(e))} there.</span></div></div>`;
+    ${S.data.tourney.status === 'finished' ? `<div class="sub" style="margin-top:10px">${e.place === 1 ? '🏆 Champion · ' : ''}The tournament is finished.</div></div>` : champion() ? `<div class="row" style="margin-top:10px">${championBtn(e)}<span class="sub">The last player left wins.</span></div></div>` : `<div class="row" style="margin-top:10px"><button class="bad big" data-act="bust" data-id="${e.id}">Out (busted)</button><span class="sub">or tap a free seat above to move ${esc(nick(e))} there.</span></div></div>`}`;
 }
 
 /* ---------------- players ---------------- */
@@ -1268,6 +1275,11 @@ const H = {
     const act2 = S.data.entries.filter((e) => e.status === 'active' || e.status === 'waiting');
     if (act2.length > 1) { S.deal = act2.map((e) => e.id); render(); return; }
     if (confirm('Finish the tournament? Places are final and the overlay (if any) goes to the cage books.')) await act('finish', {}, 'Tournament finished');
+  },
+  async champion(b) {
+    const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return;
+    if (!confirm(`${nick(e)} is the Champion. Finish the tournament?\nPlaces are final and the overlay (if any) goes to the cage books.`)) return;
+    S.tile = null; await act('finish', { champion: e.id }, `🏆 ${nick(e)} is the Champion · tournament finished — pay the prizes at Payouts / Cage`);
   },
   'deal-up'(b) { const i = Number(b.dataset.i); [S.deal[i - 1], S.deal[i]] = [S.deal[i], S.deal[i - 1]]; render(); },
   'deal-down'(b) { const i = Number(b.dataset.i); [S.deal[i + 1], S.deal[i]] = [S.deal[i], S.deal[i + 1]]; render(); },

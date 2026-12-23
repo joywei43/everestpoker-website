@@ -699,6 +699,8 @@ async function finish(env, id, now, user, b) {
     if (active.length > 1) {
       if (order.length !== active.length || !active.every((e) => order.includes(e.id))) throw err(`${active.length} players are still in. Put them in finishing order (deal) or keep playing.`);
     } else order = active.map((e) => e.id);
+    // "Champion" pressed on a screen that is out of date (an elimination was undone, or another player won): refuse.
+    if (b.champion && (active.length !== 1 || active[0].id !== Number(b.champion))) throw err('This player is not the last one left. Reload.', 409);
     const stmts = order.map((eid, i) => env.DB.prepare("UPDATE tourney_entries SET place=?,place_to=NULL,status=CASE WHEN ?=0 THEN 'active' ELSE 'busted' END,busted_at=COALESCE(busted_at,?) WHERE id=?").bind(i + 1, i, now, eid));
     // Bounties: the winner keeps their own; in a deal, each remaining player keeps their own.
     if (s.cfg.bounty.amount) for (const eid of order) { const e = active.find((x) => x.id === eid); if (!e.elim_by) stmts.push(env.DB.prepare('UPDATE tourney_entries SET elim_by=?,bounty=? WHERE id=?').bind(eid, s.cfg.bounty.amount, eid)); }

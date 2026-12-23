@@ -165,13 +165,20 @@ function waitView() {
   const nc = nextClosed();
   return W.length ? `<div class="alert info" style="border-color:var(--gold)"><b>Waiting list · ${W.length}</b><p>All seats are taken. The next free seat goes to #1 automatically.</p>${W.map((e, i) => `<div style="padding:3px 0"><b>${i + 1}.</b> ${esc(nick(e))} <small class="sub">${esc(e.member_no || 'guest')}</small></div>`).join('')}${nc ? `<button class="btn gold wide" data-act="opentable" data-t="${esc(nc.name)}" style="margin-top:8px">Open ${esc(nc.name)} · seat the waiting list</button>` : ''}</div>` : '';
 }
+// One player left: Champion (finish the tournament) in place of OUT.
+const champion = () => C.championOf(S.data.entries, S.data.config, C.clockAt(S.data.config.levels, S.data.clock, now()), S.data.tourney.status);
+const championBtn = (e) => (readOnly() ? '' : `<button class="btn gold wide" data-act="champion" data-id="${e.id}" style="font-size:19px;min-height:58px">🏆 Champion · Finish</button>`);
+function championCard() {
+  const e = champion(); if (!e) return '';
+  return `<div class="alert act"><b>🏆 ${esc(nick(e))} is the last player left</b><p>Finish the tournament to make them the Champion. The prizes are paid at the Cage.</p>${championBtn(e)}</div>`;
+}
 function tablesView(act, live) {
   const d = S.data, cfg = d.config, open = cfg.tables.filter((t) => t.open);
   const map = new Map(open.map((t) => [t.name, new Map()]));
   for (const e of act) if (map.has(e.tbl)) map.get(e.tbl).set(e.seat, e);
   const top = live.filter((a) => a.level === 'act').slice(0, 1).map(alertCard).join('');
   const bal = S.balance;
-  return `${S.plan ? planView() : top}${nineNotes()}${waitView()}
+  return `${championCard()}${S.plan ? planView() : top}${nineNotes()}${waitView()}
     ${bal ? `<div class="alert act"><b>Tap the player on ${esc(bal.from)} who is big blind next</b><p>${bal.count > 1 ? `They and the next ${bal.count - 1} players to their left move to ${esc(bal.to)} (seats ${bal.seats.join(', ')}).` : `They move to ${esc(bal.to)} seat ${bal.seat}.`}</p><button class="btn wide" data-act="balance-x">Cancel</button></div>` : ''}
     <div style="display:flex;gap:8px;margin-bottom:10px"><button class="btn ${S.multi ? 'red' : ''}" data-act="multi" style="flex:1">${S.multi ? `Same hand: ${S.picked.length} chosen` : 'Several out (same hand)'}</button>${S.multi ? '<button class="btn" data-act="multi-x">Cancel</button>' : ''}</div>
     ${S.multi && S.picked.length ? `<div class="grid2" style="margin-bottom:10px"><button class="btn red" data-act="bust-multi" data-tie="1" ${S.picked.length > 1 ? '' : 'disabled'}>Out · share places</button><button class="btn red" data-act="bust-multi" data-tie="0">Out in tap order</button></div>` : ''}
@@ -211,6 +218,8 @@ function sheetView() {
   }
   else if (sh.step === 'table') body = `<p class="sub">Move to which table?</p><div class="grid3">${cfg.tables.filter((t) => t.open).map((t) => { const n = act.filter((x) => x.tbl === t.name).length; return `<button class="btn" data-act="move-table" data-t="${esc(t.name)}" ${n >= t.seats ? 'disabled' : ''}>${esc(t.name)}<br><small class="sub">${n}/${t.seats}</small></button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   else if (sh.step === 'seat') { const t = cfg.tables.find((x) => x.name === sh.table); body = `<p class="sub">${esc(sh.table)}: which seat?</p><div class="grid5">${Array.from({ length: t.seats }, (_, i) => i + 1).map((n) => { const o = act.find((x) => x.tbl === sh.table && x.seat === n); return `<button class="btn ${o ? '' : 'green'}" data-act="move" data-t="${esc(sh.table)}" data-s="${n}" data-why="manual" ${o ? 'disabled' : ''}>${n}</button>`; }).join('')}</div><div class="stack"><button class="btn wide" data-act="sheet-back">Back</button></div>`; }
+  else if (S.data.tourney.status === 'finished') body = `<p class="sub">${e.place === 1 ? '🏆 Champion · ' : ''}The tournament is finished.</p><div class="stack"><button class="btn wide" data-act="sheet-x">Close</button></div>`;
+  else if (champion()) body = `<div class="stack">${championBtn(e)}<button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   else body = `<div class="stack"><button class="btn red wide" data-act="bust" style="font-size:20px;min-height:58px">OUT (busted)</button><button class="btn blue wide" data-act="move-start">Move to another seat</button><button class="btn wide" data-act="sheet-x">Cancel</button></div>`;
   return `<div class="sheet-bg" data-act="sheet-bg"><div class="sheet" data-stop="1"><h4>${esc(nick(e))}</h4><div class="sub">${esc(e.name)} · ${esc(e.member_no || 'guest')} · <b>${esc(e.tbl)} seat ${e.seat}</b>${e.rebuys ? ` · ${e.rebuys} ${esc(cfg.rebuy.label.toLowerCase())}` : ''}</div>${body}</div></div>`;
 }
@@ -244,6 +253,11 @@ const H = {
     if (S.multi) { S.picked = S.picked.includes(id) ? S.picked.filter((x) => x !== id) : [...S.picked, id]; render(); return; }
     if (S.balance) { if (e.tbl !== S.balance.from) { toast(`Tap a player on ${S.balance.from}.`, true); return; } S.sheet = { id, step: 'balance' }; render(); return; }
     S.sheet = { id, step: '' }; render();
+  },
+  async champion(b) {
+    const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); if (!e) return;
+    if (!confirm(`${nick(e)} is the Champion. Finish the tournament?\nPlaces are final and the overlay (if any) goes to the cage books.`)) return;
+    S.sheet = null; await act('finish', { champion: e.id }, `🏆 ${nick(e)} is the Champion · tournament finished`);
   },
   'sheet-x'() { S.sheet = null; render(); },
   'sheet-bg'(b, ev) { if (ev.target.closest('[data-stop]')) return; S.sheet = null; render(); },

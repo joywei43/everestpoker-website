@@ -530,6 +530,24 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
     x = await cr({ action: 'buyin', guest_name: 'Walk In', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.addon.amount, 500);
     cv = await get(); const gw = cv.entries.find((e) => e.name === 'Walk In'); assert.equal(cv.tx.filter((t) => t.entry_id === gw.id).length, 2);
   }
+  // Last player left → Champion finishes the tournament; refused for anyone else or while two are still in.
+  {
+    const wt = (await call('/tournament/create', 'POST', { name: 'Champion test', day: C.manilaDay(Date.now()), config: { ...base } }, maria)).body.id;
+    const get = async () => (await call(`/tournament/${wt}`, 'GET', null, maria)).body, champ = (v, now = Date.now()) => C.championOf(v.entries, v.config, C.clockAt(v.config.levels, v.clock, now), v.tourney.status);
+    for (const no of ['1', '2', '3']) await call(`/tournament/${wt}/register`, 'POST', { action: 'buyin', method: 'cash', member_no: no }, maria);
+    let wv = await get(); const [a, b2, c2] = wv.entries;
+    await call(`/tournament/${wt}/clock`, 'POST', { action: 'start' }, maria);
+    await call(`/tournament/${wt}/bust`, 'POST', { entry_ids: [a.id] }, maria);
+    await call(`/tournament/${wt}/clock`, 'POST', { action: 'goto', arg: base.lateRegIdx + 1 }, maria);
+    wv = await get(); assert.equal(champ(wv), null, 'two left');
+    assert.match((await call(`/tournament/${wt}/finish`, 'POST', { champion: b2.id }, maria)).body.error, /not the last one|still in/);
+    await call(`/tournament/${wt}/bust`, 'POST', { entry_ids: [b2.id] }, maria);
+    wv = await get(); assert.equal(champ(wv).id, c2.id);
+    assert.equal(C.championOf(wv.entries, wv.config, { ...C.clockAt(wv.config.levels, wv.clock, Date.now()), idx: 0 }, 'running'), null, 'late registration open: others can still come back');
+    assert.equal((await call(`/tournament/${wt}/finish`, 'POST', { champion: b2.id }, maria)).status, 409);
+    x = await call(`/tournament/${wt}/finish`, 'POST', { champion: c2.id }, maria); assert.equal(x.status, 200, JSON.stringify(x.body));
+    wv = await get(); assert.equal(wv.tourney.status, 'finished'); assert.equal(wv.entries.find((e) => e.id === c2.id).place, 1); assert.equal(champ(wv), null);
+  }
   // Re-Entry tournaments refuse a double unless it is on; a Re-Entry is a new entry with the fee again.
   const et = (await call('/tournament/create', 'POST', { name: 'Reentry test', day: C.manilaDay(Date.now()), config: { ...base, rebuy: { ...base.rebuy, enabled: true, contrib: 300, fee: 50, stack: 10000 } } }, maria)).body.id;
   const er = (b) => call(`/tournament/${et}/register`, 'POST', { method: 'cash', ...b }, maria);
