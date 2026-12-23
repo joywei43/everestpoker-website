@@ -545,6 +545,24 @@ function guestChips() {
 }
 
 // Paying a prize: the winner taps their own member card first (a guest: a supervisor checks the ID).
+// Ticket prize: a new serial, or the serial already handed out before the payout (entered at the Cage as a presale).
+const ticketPrizes = (e) => (((S.data.summary.payouts.rows || [])[e.place - 1] || {}).prizes || []).filter((p) => p.kind === 'ticket' && p.value > 0);
+function adoptOf(e) {
+  if (S.adopt && S.adopt.entry === e.id) return S.adopt;
+  const a = S.adopt = { entry: e.id, mode: '', serial: '', found: [], loaded: false }, ps = ticketPrizes(e), tid = (ps.find((p) => p.tourney_id) || {}).tourney_id;
+  if (!ps.length || !tid || !e.member_no) { a.loaded = true; return a; }
+  api(`/tickets/for?tourney=${tid}&member_no=${encodeURIComponent(e.member_no)}`).then((r) => { a.found = (r.tickets || []).filter((t) => t.reason === 'presale' && ps.some((p) => p.value === t.value)); if (a.found.length === 1) a.serial = a.found[0].serial; }).catch(() => {}).finally(() => { a.loaded = true; if (S.adopt === a) safeRender(); });
+  return a;
+}
+// A member who already holds a presale ticket: the Cage must say whether it is this prize or one they really bought.
+const adoptReady = (e) => { if (!ticketPrizes(e).length || S.data.config.test) return true; const a = adoptOf(e); return a.loaded && (a.mode === 'old' ? !!serialOf(a.serial) : a.mode === 'new' || !a.found.length); };
+function adoptBox(e) {
+  if (!ticketPrizes(e).length || S.data.config.test) return '';
+  const a = adoptOf(e), mode = a.mode || (a.found.length ? '' : 'new');
+  return `<div class="note ${a.found.length && !a.mode ? 'warn' : ''}" style="margin-bottom:8px">🎟 <b>Prize ticket</b>${a.found.length ? ` · ${esc(nick(e))} already holds presale ticket ${a.found.map((t) => `<b>${esc(t.serial)}</b>`).join(', ')}. Is it this prize?` : ''}
+    <div class="row" style="margin-top:6px"><div class="seg"><button data-act="adopt" data-k="new" class="${mode === 'new' ? 'on' : ''}">New serial${a.found.length ? ' (they bought the other one)' : ''}</button><button data-act="adopt" data-k="old" class="${mode === 'old' ? 'on' : ''}">Already handed out</button></div>
+    ${mode === 'old' ? `<input id="adoptser" placeholder="26-12-019-U" value="${esc(a.serial)}" autocomplete="off" style="width:170px;text-transform:uppercase;font-weight:600"><span class="sub">This serial becomes the prize ticket and its presale cash (nobody paid it) is cancelled.</span>` : ''}</div></div>`;
+}
 function payForm(e, bountyAmount) {
   const isB = bountyAmount != null;
   const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
@@ -552,7 +570,8 @@ function payForm(e, bountyAmount) {
   const rq = !isB && e.member_no && !S.payAppr ? (S.data.requests || []).find((r) => r.entry_id === e.id && r.kind === 'pay') : null;
   const rqOk = rq && rq.status === 'approved';
   const owner = S.role === 'master'; // the owner's own account needs no card, request or ID check
-  const ready = owner || !!(pc && pc.ok) || rqOk || !!S.payAppr;
+  const tkBox = isB ? '' : adoptBox(e), okId = owner || !!(pc && pc.ok) || rqOk || !!S.payAppr;
+  const ready = okId && (isB || adoptReady(e));
   const reqBox = owner && !(pc && pc.ok) ? `<div class="note ok">✓ Owner account: pays without the member card · approved by you (${esc(S.user)})</div>`
     : e.member_no && !(pc && pc.ok)
     ? (rqOk ? `<div class="note ok">✓ Approved by <b>${esc(rq.decided_by)}</b>: pay ${C.peso(rq.amount)} in ${esc(rq.method)} without the card (${esc(rq.reason)})</div>`
@@ -563,9 +582,9 @@ function payForm(e, bountyAmount) {
     ? (pc && pc.ok ? `<div class="note ok">✓ Member card checked: ${esc(pc.name)} · #${esc(e.member_no)}</div>`
       : `<div class="tap" style="padding:12px;margin-bottom:8px"><div><b>Tap ${esc(nick(e))}'s member card now</b> to confirm it is ${isB ? 'them' : 'the winner'}. ${isB ? 'Bounties' : 'Prizes'} are paid only to the member.</div>${pc && !pc.ok ? `<div class="note bad" style="width:100%">${esc(pc.err)}</div>` : ''}</div>`)
     : `<div class="row" style="margin-bottom:8px"><span class="sub">Guest (no card) · ID checked by</span><select id="payappr" style="width:auto"><option value="">choose…</option>${(S.data.approvers || []).map((a) => `<option ${S.payAppr === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select></div>`;
-  return `${idBox}${reqBox}<div class="row"><span class="sub">Pay</span><div class="seg"><button data-act="paym" data-k="cash" class="${S.method !== 'chips' ? 'on' : ''}">Cash</button><button data-act="paym" data-k="chips" class="${S.method === 'chips' ? 'on' : ''}">Chips</button></div>
+  return `${idBox}${reqBox}${tkBox}<div class="row"><span class="sub">Pay</span><div class="seg"><button data-act="paym" data-k="cash" class="${S.method !== 'chips' ? 'on' : ''}">Cash</button><button data-act="paym" data-k="chips" class="${S.method === 'chips' ? 'on' : ''}">Chips</button></div>
     ${isB ? `<b class="num" style="font-size:18px">${C.peso(bountyAmount)}</b>` : `<input id="payamt" type="number" value="${S.payAmt ?? e.due}" style="width:130px"><input id="paynote" placeholder="Reason if the amount is different (deal)" value="${esc(S.payNote)}" style="flex:1;min-width:200px">`}
-    <button class="go" data-act="${isB ? 'paybounty-go' : 'pay-go'}" data-id="${e.id}" ${ready ? '' : 'disabled'}>Pay ${esc(nick(e))}${printMode() !== 'off' ? ' &amp; print receipt' : ''}</button><button data-act="payfor" data-id="">Cancel</button></div>`;
+    <button class="go" data-act="${isB ? 'paybounty-go' : 'pay-go'}" data-id="${e.id}" data-okid="${okId ? 1 : ''}" ${ready ? '' : 'disabled'}>Pay ${esc(nick(e))}${printMode() !== 'off' ? ' &amp; print receipt' : ''}</button><button data-act="payfor" data-id="">Cancel</button></div>`;
 }
 
 /* ---------------- tables ---------------- */
@@ -1173,6 +1192,7 @@ document.addEventListener('input', (e) => {
   if (el.id === 'lateby') { S.lateBy = el.value; render(); return; }
   if (el.id === 'pprice') { S.pprice = el.value; return; }
   if (el.id === 'tserial') { S.tserial = el.value; checkTicket(); return; }
+  if (el.id === 'adoptser') { if (!S.adopt) return; S.adopt.serial = el.value; const g = document.querySelector('[data-act=pay-go]'), e = S.data.entries.find((x) => x.id === S.adopt.entry); if (g && e) g.disabled = !(g.dataset.okid && adoptReady(e)); return; }
   if (el.id === 'tserial2') { S.tserial2 = el.value; return; }
   if (el.id === 'preason') { S.preason = el.value; return; }
   if (el.id === 'payamt') { S.payAmt = el.value; return; }
@@ -1388,7 +1408,8 @@ const H = {
   'ticket-close'() { S.ticket = null; S.sel = null; render(); const q = $('mq'); if (q) q.focus(); },
   void(b) { S.voidId = Number(b.dataset.id); render(); const i = $('vreason'); if (i) i.focus(); },
   async 'void-go'(b) { const reason = ($('vreason') || {}).value || ''; if (!reason.trim()) { toast('Write why.', true); return; } S.voidId = null; await act('void', { tx_id: Number(b.dataset.id), reason }, 'Cancelled — the cage record is cancelled too'); },
-  payfor(b) { S.payFor = Number(b.dataset.id) || null; S.payKind = b.dataset.k || 'prize'; S.payCard = null; S.payAmt = null; S.payNote = ''; S.payAppr = ''; render(); },
+  adopt(b) { if (S.adopt) S.adopt.mode = b.dataset.k; render(); },
+  payfor(b) { S.adopt = null; S.payFor = Number(b.dataset.id) || null; S.payKind = b.dataset.k || 'prize'; S.payCard = null; S.payAmt = null; S.payNote = ''; S.payAppr = ''; render(); },
   async 'paybounty-go'(b) {
     const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)), w = bountyList().find((x) => x.entry.id === e.id);
     if (!w || !confirm(`Pay ${nick(e)} ${C.peso(w.amount)} bounty (${w.victims.length}) in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
@@ -1414,11 +1435,13 @@ const H = {
   async 'pay-go'(b) { const e = S.data.entries.find((x) => x.id === Number(b.dataset.id)); const amount = Number($('payamt').value), note = $('paynote').value.trim();
     if (!confirm(`Pay ${nick(e)} ${C.peso(amount)} in ${S.method === 'chips' ? 'chips' : 'cash'}?`)) return;
     if (!noCardOk(e)) return;
+    const ad = S.adopt && S.adopt.entry === e.id && S.adopt.mode === 'old' ? S.adopt.serial : '', other = !!ad && !S.adopt.found.some((t) => t.serial === serialOf(ad));
+    if (other && !confirm(`Ticket ${serialOf(ad)} is not recorded for ${nick(e)}.\nDoes ${nick(e)} hold this paper ticket? It will be recorded for them.`)) return;
     const pc = S.payCard; S.payFor = null; S.payCard = null;
     const rq = !(pc && pc.ok) && e.member_no && !S.payAppr ? (S.data.requests || []).find((x) => x.entry_id === e.id && x.status === 'approved') : null;
-    const r = await act('pay', { entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, request_id: rq ? rq.id : undefined, approved_by: pc && pc.ok ? undefined : S.payAppr || undefined }, `Paid ${nick(e)} ${C.peso(amount)}`); S.payAppr = '';
+    const r = await act('pay', { adopt: ad ? [ad] : undefined, adopt_other: other || undefined, entry_id: e.id, method: S.method === 'chips' ? 'chips' : 'cash', amount, note, card_uid: pc && pc.ok ? pc.uid : undefined, request_id: rq ? rq.id : undefined, approved_by: pc && pc.ok ? undefined : S.payAppr || undefined }, `Paid ${nick(e)} ${C.peso(amount)}`); S.payAppr = ''; S.adopt = null;
     const won = (r && (r.tickets || (r.ticket ? [r.ticket] : []))) || [];
-    if (won.length) alert(`Ticket prize for ${nick(e)}:\n\n${won.map((t) => `SERIAL NUMBER  ${t.serial}\n${t.note ? t.note + '\n' : ''}Value ${C.peso(t.value)} · valid until ${t.valid_to}${t.for_tourney ? '\nOnly for ' + t.for_tourney : ''}`).join('\n\n')}\n\nWrite the serial and the valid date on the tournament ticket and give it to the player.\n請把序號和有效日期寫在門票上交給玩家。`);
+    if (won.length) alert(`Ticket prize for ${nick(e)}:\n\n${won.map((t) => `SERIAL NUMBER  ${t.serial}\n${t.note ? t.note + '\n' : ''}Value ${C.peso(t.value)} · valid until ${t.valid_to}${t.for_tourney ? '\nOnly for ' + t.for_tourney : ''}`).join('\n\n')}\n\n${won.every((t) => t.adopted) ? 'Already handed out: now recorded as the prize, presale cash cancelled. Nothing more to give.\n門票已發出，已改成獎品票，不用再給。' : 'Write the serial and the valid date on the tournament ticket and give it to the player.\n請把序號和有效日期寫在門票上交給玩家。'}`);
     const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'payout' && !t.voided);
     if (x && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
   filter(b) { S.filter = b.dataset.k; render(); },

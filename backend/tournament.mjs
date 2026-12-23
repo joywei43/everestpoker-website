@@ -633,13 +633,40 @@ async function pay(env, id, now, user, b, role) {
     // Prize items (gadgets …) get no ticket: they are on the prize receipt only.
     const row = sum.payouts.rows[e.place - 1], won = ((row && row.prizes) || []).filter((p) => p.kind === 'ticket' && p.value > 0);
     const prizeTickets = [];
+    // The ticket was already handed out before the payout, entered as a presale (owner, 23 Dec 2026): that serial becomes the
+    // prize ticket and its presale cash record is cancelled (nobody paid for it). Same day only: an earlier day is closed.
+    const adopt = [...new Set((Array.isArray(b.adopt) ? b.adopt : []).map((x) => normSerial(x) || 'bad'))];
+    if (adopt.includes('bad')) throw err('The ticket serial is not complete (like 26-12-019-U).');
+    if (adopt.length > won.length || (adopt.length && s.cfg.test)) throw err(`This place wins ${won.length} ticket${won.length === 1 ? '' : 's'}.`);
+    const taken = [];
+    for (const serial of adopt) {
+      const t = await ticketBySerial(env, serial);
+      if (!t) throw err(`No ticket ${serial}. Check the number on the ticket.`, 404);
+      if (t.status !== 'issued') throw err(`Ticket ${serial} is ${t.status}: it cannot be the prize ticket.`, 409);
+      if (t.reason !== 'presale') throw err(`Ticket ${serial} is "${TICKET_REASONS[t.reason] || t.reason}", not a presale: it cannot become the prize ticket.`, 409);
+      if (t.issued_day !== cageDay(now)) throw err(`Ticket ${serial} was sold on ${t.issued_day}. That cage day is closed, so its cash record cannot be cancelled here.`, 409);
+      const pi = won.findIndex((p, i) => !taken[i] && p.value === t.value && (!t.for_tourney_id || t.for_tourney_id === (p.tourney_id || null)));
+      if (pi < 0) throw err(`Ticket ${serial} (${C.peso(t.value)}${t.for_tourney ? ', for ' + t.for_tourney : ''}) is not the prize of this place.`, 409);
+      if ((t.member_id || null) !== (e.member_id || null) && !b.adopt_other) throw err(`Ticket ${serial} is recorded for another person. Confirm that ${who} holds it.`, 409);
+      taken[pi] = t;
+    }
     if (won.length && !s.cfg.test) {
-      const sns = await newSerials(env, now, won.length), today = cageDay(now);
+      const sns = await newSerials(env, now, won.length - adopt.length), today = cageDay(now);
+      let next = 0;
       for (const [i, p] of won.entries()) {
         const forT = p.tourney_id ? await env.DB.prepare("SELECT id,name,day FROM tourneys WHERE id=? AND status NOT IN ('finished','cancelled') AND day>=?").bind(p.tourney_id, today).first() : null;
-        const t = { serial: sns[i].serial, value: p.value, valid_to: forT ? forT.day : addDays(today, DEFAULT_DAYS), note: p.note || '', for_tourney: forT ? `${forT.name} (${forT.day})` : '' };
+        const old = taken[i], sn = old ? null : sns[next++];
+        const t = { serial: old ? old.serial : sn.serial, adopted: !!old, value: p.value, valid_to: forT ? forT.day : addDays(today, DEFAULT_DAYS), note: p.note || '', for_tourney: forT ? `${forT.name} (${forT.day})` : '' };
         prizeTickets.push(t);
-        stmts.push(insertTicket(env, now, sns[i], { value: p.value, valid_to: t.valid_to, for_tourney_id: forT ? forT.id : null, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: p.note || '',
+        if (old) {
+          stmts.unshift(env.DB.prepare("SELECT CASE WHEN (SELECT status||reason FROM tickets WHERE id=?)='issuedpresale' THEN 1 ELSE json('conflict') END").bind(old.id));
+          stmts.push(env.DB.prepare("UPDATE tickets SET reason='prize',source=?,member_id=?,holder=?,note=?,valid_to=?,for_tourney_id=?,approved_by=?,paid_amount=0,cage_id='',tourney_id=?,entry_id=?,prize_tx_id=(SELECT MAX(id) FROM tourney_tx WHERE entry_id=? AND kind='payout') WHERE id=?")
+            .bind(`${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, e.member_id || null, str(e.name, 80), str(p.note || '', 200), t.valid_to, forT ? forT.id : null, approvedBy, id, e.id, e.id, old.id));
+          stmts.push(...cageVoidStmts(env, now, user, old.cage_id, `Ticket ${old.serial} is a tournament prize (${s.t.name}, ${C.ordinal(e.place)} place), not a sale: no cash was paid`));
+          stmts.push(auditStmt(env, now, user || 'staff', 'ticket.prize', `${old.serial} · ${C.peso(p.value)} · Presale → Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place · presale cash ${C.peso(old.paid_amount)} cancelled${(old.member_id || null) !== (e.member_id || null) ? ' · was recorded for another person' : ''}`, e.member_id));
+          continue;
+        }
+        stmts.push(insertTicket(env, now, sn, { value: p.value, valid_to: t.valid_to, for_tourney_id: forT ? forT.id : null, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: p.note || '',
           issued_by: user, approved_by: approvedBy, tourney_id: id, entry_id: e.id, prizeFromLast: true }));
         stmts.push(auditStmt(env, now, user || 'staff', 'ticket.issue', `${t.serial} · ${C.peso(p.value)} each · Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place${forT ? ' · for ' + t.for_tourney : ''}`, e.member_id));
       }
