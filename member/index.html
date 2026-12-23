@@ -150,7 +150,7 @@ async function renderHome() {
     ${wait ? `<section class="card waitcard" style="display:flex;flex-direction:column;gap:10px">
       <div class="row between"><h2 style="color:#5E410C">${t('myWait')}</h2></div>
       <div class="row between" style="align-items:flex-end"><div><div style="font-size:20px;font-weight:700">${esc(wait.game)}</div>
-        <div class="small muted">#${String(wait.num).padStart(3, '0')} · ${wait.called ? '' : t('ahead', wait.position)}</div></div>
+        <div class="small muted">${wait.called ? '' : t('ahead', wait.position)}</div></div>
         ${wait.called ? '' : `<div style="text-align:right"><div class="small muted">${t('place')}</div><div class="big">${wait.position}</div></div>`}</div>
       ${wait.called ? `<div class="msg ok" style="font-weight:600">${t('called')}</div>` : ''}
       <button class="btn sm" id="leave">${t('leave')}</button></section>` : ''}

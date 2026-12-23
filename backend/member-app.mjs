@@ -47,7 +47,8 @@ function myQueue(state, memberNo) {
   const out = [];
   for (const p of state.queue || []) {
     if (p.member_no !== memberNo) continue;
-    const ahead = (state.queue || []).filter((q) => q.game === p.game && q.num < p.num).length;
+    // Place in line for this game; a player being called keeps place 1 until he sits down.
+    const ahead = ((state.calls || {})[p.game] ? 1 : 0) + (state.queue || []).filter((q) => q.game === p.game && q.num < p.num).length;
     out.push({ game: p.game, num: p.num, position: ahead + 1 });
   }
   for (const [game, p] of Object.entries(state.calls || {})) {
