@@ -14,6 +14,7 @@
 import { ingestPpm, matchRefs, normNo, str, displayName } from './members.mjs';
 import { auditStmt } from './audit.mjs';
 import { recordTableRuns } from './operation.mjs';
+import { seatedPlayers, dropSeated } from './waitguard.mjs';
 
 const pad = (n) => String(n).padStart(2, '0');
 // PPM stores local wall-clock times (Manila, UTC+8) as "YYYY-MM-DD HH:MM:SS".
@@ -65,6 +66,8 @@ async function changePpm(env, now, user, mutate) {
     const state = JSON.parse(room.data);
     state.occupied = ts.map((t) => t.seats.map((s) => t.isRunning && s.status !== 'idle' ? 1 : 0));
     state.games = ts.map((t) => t.blinds); state.tableTypes = ts.map((t) => t.gameType); state.tableOpen = ts.map((t) => t.isRunning); state.count = '4';
+    // Seated from the cage buy-in pop-up: off every waiting list and their call cleared, same as a PPM save.
+    const offList = dropSeated(state, seatedPlayers(ts));
     const res = await env.DB.batch([
       env.DB.prepare('UPDATE ppm SET version=version+1,data=? WHERE id=1 AND version=? AND (SELECT version FROM room WHERE id=1)=?').bind(JSON.stringify(ts), row.version, room.version),
       env.DB.prepare('UPDATE room SET version=version+1,data=? WHERE id=1 AND changes()=1').bind(JSON.stringify(state)),
@@ -73,6 +76,7 @@ async function changePpm(env, now, user, mutate) {
     let sync = null;
     try { sync = await ingestPpm(env, ts, Math.floor(now)); } catch (e) { try { await auditStmt(env, Math.floor(now), user || 'cage', 'ppm.sync_error', 'Could not copy finished PPM sessions: ' + String(e && e.message || e).slice(0, 200)).run(); } catch {} }
     try { await recordTableRuns(env, ts, Math.floor(now)); } catch {}
+    try { if (offList.length) await auditStmt(env, Math.floor(now), user || 'staff', 'wait.seated', 'Seated, taken off the waiting list: ' + offList.join(', ').slice(0, 300)).run(); } catch {}
     return { ...out, version: row.version + 1, tables: ts, sync };
   }
   throw Object.assign(new Error('PPM is busy. Try again.'), { status: 409 });

@@ -63,7 +63,13 @@ assert.equal(w.length, 1); assert.equal(w[0].amount, 7000); assert.equal(w[0].me
 // Seat: taken seat / closed table refused, free seat works.
 assert.equal((await call('/ppm/seat', 'POST', { id: w[0].id, table_id: 1, seat_id: 7 }, mary)).status, 409, 'seat taken');
 assert.equal((await call('/ppm/seat', 'POST', { id: w[0].id, table_id: 2, seat_id: 1 }, mary)).status, 409, 'table not running');
+// He is on the 50/100 waiting list too: seating him from the cage buy-in takes him off it (others stay).
+{ const row = sql.prepare('SELECT data FROM room WHERE id=1').get(), st = JSON.parse(row.data), g = '50 / 100 NLH';
+  st.queue = [{ num: 180, name: `X (${w[0].member_no.replace(/^EV-/, '')})`, member_no: w[0].member_no.replace(/^EV-/, ''), game: g }, { num: 181, name: 'Next One (999998)', member_no: '999998', game: g }]; st.counters[g] = 182;
+  sql.prepare('UPDATE room SET data=? WHERE id=1').run(JSON.stringify(st)); }
 r = await call('/ppm/seat', 'POST', { id: w[0].id, table_id: 1, seat_id: 4 }, mary);
+assert.deepEqual(JSON.parse(sql.prepare('SELECT data FROM room WHERE id=1').get().data).queue.map((p) => p.num), [181], 'seated from the cage: off the waiting list');
+assert.ok(sql.prepare("SELECT 1 FROM audit_log WHERE action='wait.seated'").get());
 assert.equal(r.status, 200); const s4 = r.body.tables[0].seats[3];
 assert.equal(s4.status, 'seated'); assert.equal(s4.memberId, B); assert.equal(s4.buyInAmount, 7000); assert.ok(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(s4.sessionStart));
 assert.equal((await call('/ppm/waiting', 'GET', null, mary)).body.waiting.length, 0, 'off the list once seated');
