@@ -17,6 +17,7 @@
 //   POST /tournament/<id>/unbust            {entry_id}
 //   POST /tournament/<id>/move              {moves:[{id, table, seat}], why}
 //   POST /tournament/<id>/pay               {entry_id, method, amount?, note?}
+//   POST /tournament/<id>/places            {order:[entry ids, winner first], approved_by}  (finished: correct the places from the paper sheet)
 //   POST /tournament/<id>/finish            {order?:[entry ids, winner first]}
 //   POST /tournament/<id>/reopen | /cancel | /delete
 //   GET  /tournament/series                 · POST /tournament/series {id?, name, from_day, to_day, points}
@@ -718,6 +719,38 @@ async function payBounty(env, id, now, user, b, role) {
   });
 }
 
+// The places on the screen were wrong (owner, 23 Dec 2026: the paper sheet is right): the first places are set in the order
+// given; everybody else who had a place follows in the same order as before. Only once finished and before any prize is paid.
+async function places(env, id, now, user, b, role) {
+  const order = Array.isArray(b.order) ? b.order.map(Number) : [];
+  const by = isManager(role) ? str(b.approved_by || user || 'manager', 60) : okApprover(await approversOf(env), b.approved_by);
+  if (!by) throw err('Choose the supervisor who approved the change.', 403);
+  return mutate(env, id, now, user, async (s) => {
+    if (s.t.status !== 'finished') throw err('Finish the tournament first, then correct the places.', 409);
+    if (s.cfg.bounty.amount) throw err('Not for bounty tournaments: reopen it and use Undo.', 409);
+    if (s.tx.some((x) => x.kind === 'payout' && !x.voided)) throw err('A prize was paid already. Cancel that payment first, then correct the places.', 409);
+    const who = (e) => `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`, key = (e) => (e.member_id ? 'm' + e.member_id : 'e' + e.id);
+    const top = order.map((x) => s.entries.find((e) => e.id === x && e.status !== 'void'));
+    if (!top.length || top.some((e) => !e)) throw err('Choose a player for every place.');
+    if (new Set(top.map(key)).size !== top.length) throw err('A player is chosen twice.');
+    const rest = s.entries.filter((e) => e.place && e.status !== 'void' && !top.some((t) => key(t) === key(e))).sort((a, b2) => a.place - b2.place || a.id - b2.id);
+    const stmts = [env.DB.prepare('UPDATE tourney_entries SET place=NULL,place_to=NULL WHERE tourney_id=?').bind(id)];
+    top.forEach((e, i) => stmts.push(i ? env.DB.prepare("UPDATE tourney_entries SET place=?,status='busted',busted_at=COALESCE(busted_at,?) WHERE id=?").bind(i + 1, now, e.id)
+      : env.DB.prepare("UPDATE tourney_entries SET place=1,status='active',busted_at=NULL,busted_level='' WHERE id=?").bind(e.id)));
+    // Same-hand ties below keep sharing their places.
+    let at = top.length;
+    for (let i = 0; i < rest.length;) {
+      let j = i; while (j < rest.length && rest[j].place === rest[i].place) j++;
+      for (let k = i; k < j; k++) stmts.push(env.DB.prepare("UPDATE tourney_entries SET place=?,place_to=?,status='busted',busted_at=COALESCE(busted_at,?) WHERE id=?").bind(at + 1, j - i > 1 ? at + j - i : null, now, rest[k].id));
+      at += j - i; i = j;
+    }
+    const before = s.entries.filter((e) => e.place && e.place <= top.length).sort((a, b2) => a.place - b2.place).map((e) => `${C.ordinal(e.place)} ${who(e)}`).join(', ');
+    const text = `Places corrected: ${top.map((e, i) => `${C.ordinal(i + 1)} ${who(e)}`).join(', ')} · approved by ${by}`;
+    stmts.push(event(env, id, now, user, 'places', text), auditStmt(env, now, user || 'staff', 'tournament.places', `${s.t.name} (${s.t.day}): ${text} · before: ${before}`));
+    return { stmts, result: { ok: true, places: top.length + rest.length } };
+  });
+}
+
 async function finish(env, id, now, user, b) {
   return mutate(env, id, now, user, async (s) => {
     if (s.t.status === 'finished') throw err('Already finished.');
@@ -1350,6 +1383,7 @@ async function route(req, env, path, now, reply, user, role) {
   }
   if (act === 'pay') return reply(await pay(env, id, now, user, b, role));
   if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b, role));
+  if (act === 'places') return reply(await places(env, id, now, user, b, role));
   if (act === 'finish') return reply(await finish(env, id, now, user, b));
   if (act === 'reopen') {
     return reply(await mutate(env, id, now, user, async (s) => {

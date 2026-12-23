@@ -563,6 +563,18 @@ function adoptBox(e) {
     <div class="row" style="margin-top:6px"><div class="seg"><button data-act="adopt" data-k="new" class="${mode === 'new' ? 'on' : ''}">New serial${a.found.length ? ' (they bought the other one)' : ''}</button><button data-act="adopt" data-k="old" class="${mode === 'old' ? 'on' : ''}">Already handed out</button></div>
     ${mode === 'old' ? `<input id="adoptser" placeholder="26-12-019-U" value="${esc(a.serial)}" autocomplete="off" style="width:170px;text-transform:uppercase;font-weight:600"><span class="sub">This serial becomes the prize ticket and its presale cash (nobody paid it) is cancelled.</span>` : ''}</div></div>`;
 }
+// Correct the places from the paper sheet: finished, no prize paid yet.
+const canPlaces = () => S.data.tourney.status === 'finished' && !readOnly() && !(S.data.config.bounty && S.data.config.bounty.amount) && !S.data.tx.some((x) => x.kind === 'payout' && !x.voided);
+function placesForm() {
+  const latest = new Map(); // one line per player: their last entry
+  for (const e of S.data.entries) if (e.status !== 'void') { const k = e.member_no || 'g' + e.id; if (!latest.has(k) || latest.get(k).id < e.id) latest.set(k, e); }
+  const list = [...latest.values()].sort((a, b) => (a.place || 999) - (b.place || 999) || baseNick(a).localeCompare(baseNick(b))), P = S.placeEdit;
+  const dup = P.order.filter(Boolean).length !== new Set(P.order.filter(Boolean)).size, full = P.order.every(Boolean);
+  return `<div class="card" style="margin-top:12px;border-color:var(--gold)"><b>Correct places</b><div class="sub">Choose who finished in each paid place, as on the paper sheet. Everyone else keeps their order below. No prize may be paid yet.</div>
+    <table>${P.order.map((id, i) => `<tr><td style="width:60px"><b>${C.ordinal(i + 1)}</b></td><td><select data-pl="${i}"><option value="">choose…</option>${list.map((e) => `<option value="${e.id}" ${e.id === id ? 'selected' : ''}>${esc(e.nick || e.name)} · ${esc(e.member_no || 'guest')}${e.place ? ` (now ${C.ordinal(e.place)})` : ' (no place now)'}</option>`).join('')}</select></td></tr>`).join('')}</table>
+    ${dup ? '<div class="note bad" style="margin-top:8px">A player is chosen twice.</div>' : ''}
+    <div class="row" style="margin-top:10px"><span class="sub">Approved by</span><select id="plappr" style="width:auto"><option value="">choose a supervisor…</option>${(S.data.approvers || []).map((a) => `<option ${P.by === a ? 'selected' : ''}>${esc(a)}</option>`).join('')}</select><button class="pri" data-act="pl-save" ${dup || !full || !P.by ? 'disabled' : ''}>Save these places</button><button data-act="pl-cancel">Cancel</button></div></div>`;
+}
 function payForm(e, bountyAmount) {
   const isB = bountyAmount != null;
   const pc = S.payCard && S.payCard.entry === e.id ? S.payCard : null;
@@ -722,7 +734,7 @@ function payoutsView() {
     : `<div class="card" style="padding:0"><table><tr><th>Place</th><th class="r">%</th><th class="r">Prize</th><th>Player</th></tr>
       ${rows.map((r, i) => { const h = holders.get(i + 1) || []; return `<tr><td><b>${C.ordinal(i + 1)}</b></td><td class="r sub">${r.pct != null ? r.pct.toFixed(1) + '%' : ''}</td><td class="r num"><b>${esc(C.prizeText(r.amount, r.note))}</b></td>
         <td>${h.map((e) => `${esc(nick(e))}${e.place_to && e.place_to !== e.place ? ` <span class="sub">(${placeText(e)} same hand · ${C.peso(e.due)})</span>` : ''}${e.paid_at ? ` <span class="pill run">paid ${C.peso(e.prize)}</span>` : e.status === 'active' && d.tourney.status !== 'finished' ? ' <span class="sub">(playing)</span>' : ` <button class="link" data-act="payfor-go" data-id="${e.id}">Pay at cage</button>`}`).join(', ')}</td></tr>`; }).join('') || '<tr><td colspan="4" class="sub">No entries yet.</td></tr>'}</table></div>
-      <div class="row" style="margin-top:10px"><button data-act="pe-start" ${readOnly() ? 'disabled' : ''}>Edit amounts by hand</button>${s.payouts.manual ? '<button data-act="pe-reset">Back to the ITM template</button>' : ''}</div>`}
+      <div class="row" style="margin-top:10px"><button data-act="pe-start" ${readOnly() ? 'disabled' : ''}>Edit amounts by hand</button>${canPlaces() ? '<button data-act="pl-start">Correct places…</button>' : ''}${s.payouts.manual ? '<button data-act="pe-reset">Back to the ITM template</button>' : ''}</div>${S.placeEdit && canPlaces() ? placesForm() : ''}`}
   </div><div>
     <h2>Prize pool</h2><div class="card">
       <div class="row" style="justify-content:space-between"><span>Buy-ins (${s.buyins} × ${C.peso(cfg.buyin.contrib)})</span><b class="num">${C.peso(part('buyin'))}</b></div>
@@ -1207,6 +1219,8 @@ document.addEventListener('change', (e) => {
   if (el.id === 'newxlsx') { S.newImport = null; if (el.files[0]) readImport(el.files[0], C.defaultConfig()).then((r) => { S.newImport = r; const f = $('newf'); if (f && r.name && !f.name.value) f.name.value = r.name; if (f && r.day) f.day.value = r.day; toast('Read: ' + r.changed.join(' · ')); }).catch((x) => { el.value = ''; toast(x.message, true); }); return; }
   if (el.dataset.tkev && S.draft) { const t = S.draft.config.prize.tickets[Number(el.dataset.tkev)]; pickEvent(t, ticketEvents().find((x) => x.id === Number(el.value))); render(); return; }
   if ((el.dataset.pp || el.dataset.ppf) && S.paper) { if (el.dataset.ppf) S.paper[el.dataset.ppf] = el.value; render(); return; }
+  if (el.dataset.pl != null && S.placeEdit) { S.placeEdit.order[Number(el.dataset.pl)] = Number(el.value) || null; el.blur(); render(); return; }
+  if (el.id === 'plappr' && S.placeEdit) { S.placeEdit.by = el.value; el.blur(); render(); return; }
   if (el.id === 'pappr') { S.pappr = el.value; render(); return; }
   if (el.id === 'payappr') { S.payAppr = el.value; render(); return; }
   if (el.id === 'embedt') { try { localStorage.setItem('cage-tourney', el.value); } catch {} S.tid = null; embedRoute(); return; }
@@ -1445,6 +1459,9 @@ const H = {
     const x = r && S.data.tx.find((t) => t.entry_id === e.id && t.kind === 'payout' && !t.voided);
     if (x && printMode() !== 'off') printSlips(receiptSlip(x, S.data.entries.find((y) => y.id === e.id))); },
   filter(b) { S.filter = b.dataset.k; render(); },
+  'pl-start'() { const n = Math.max(1, S.data.summary.payouts.places || 1), h = (i) => (S.data.entries.find((e) => e.place === i + 1 && e.status !== 'void') || {}).id || null; S.placeEdit = { order: Array.from({ length: n }, (_, i) => h(i)), by: '' }; render(); },
+  'pl-cancel'() { S.placeEdit = null; render(); },
+  async 'pl-save'() { const P = S.placeEdit; const r = await act('places', { order: P.order, approved_by: P.by }, 'Places corrected'); if (r) { S.placeEdit = null; render(); } },
   'pe-start'() { S.payEdit = S.data.summary.payouts.rows.map((r) => ({ amount: r.amount, note: r.note || '' })); if (!S.payEdit.length) S.payEdit = [{ amount: 0, note: '' }]; render(); },
   'pe-add'() { S.payEdit.push({ amount: 0, note: '' }); render(); },
   'pe-del'(b) { S.payEdit.splice(Number(b.dataset.i), 1); render(); },
