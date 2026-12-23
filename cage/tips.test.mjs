@@ -142,3 +142,18 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   const none = {}; f('2026-12-12', '2026-12-20', '2026-12-20', (n, v) => { none[n] = v; }); assert.deepEqual(none, {}, 'paid days drop out');
   console.log('PASS cage tips 18 Dec: JD 2% from the Incentive fund');
 }
+
+// Tournament day, one TIP BOX (user, 24 Dec 2026): 4,875 on 22 Dec, four dealers on duty, Oliver and Cay off.
+{ const G = '2026-12-22'; T.setSettings({ tipStaff: { pool: [['Senior Dealer', ['Wilmer', 'Lhen', 'Mhaiy']], ['Dealer', ['Naj']]], personal: [['Floor Manager', ['Cey']], ['Administration Manager', ['Phoebe']], ['Cage', ['Jhianna', 'Cay']], ['Receptionist', ['JD']], ['Head of FnB', ['Oliver']], ['Service (FnB)', ['Shout', 'Regene']]] },
+    tipFix: { alias: {}, group: { Cashier: 'Cage', 'FnB Service': 'Service (FnB)+Head of FnB' } },
+    tipSplit: [['Dealers', 55], ['MGM', 10], ['Consultant', 10], ['Floor', 7], ['Supervisor', 4], ['Cage', 4], ['Service', 6], ['Reception', 2], ['Employee incentive', 2]],
+    tipPeople: { Dealers: ['Wilmer', 'Lhen', 'Mhaiy', 'Naj'], MGM: ['Owner'], Consultant: ['Geraldine'], Floor: ['Cey'], Supervisor: ['Phoebe'], Cage: ['Cay', 'Jhianna'], Service: ['Shout', 'Oliver', 'Regene'], Reception: ['JD'], 'Employee incentive': ['Incentive fund'] } });
+  T.S.shifts[G] = { off: ['Oliver', 'Cay'] };
+  const four = ['Wilmer', 'Naj', 'Lhen', 'Mhaiy'].map((n) => ({ n, a: '' })), got = {};
+  for (const [p, v] of Object.entries(T.tipAllocRaw(four, [{ n: 'FnB Service', a: '1350' }], true, '4875'))) for (const [n, x] of T.tipTo(p, v, G)) got[n] = Math.round(((got[n] || 0) + x) * 100) / 100;
+  assert.deepEqual(got, { Wilmer: 670.31, Naj: 670.31, Lhen: 670.31, Mhaiy: 670.31, Owner: 487.5, Geraldine: 487.5, Cey: 341.25, Phoebe: 195, Jhianna: 97.5, JD: 97.5, Shout: 547.5, Regene: 547.5, Oliver: 450, 'Incentive fund': 292.51 });
+  assert.equal(Math.round(Object.values(got).reduce((a, b) => a + b, 0) * 100) / 100, 6225, 'TIP BOX + FnB, every chip');
+  // Amounts left in the dealer lines are ignored once the box is used.
+  assert.equal(T.tipAllocRaw([{ n: 'Wilmer', a: '999' }], [], true, '1000').Wilmer, 550);
+  console.log('PASS cage tips tournament day: one TIP BOX, 55% shared equally by the dealers on duty, day off → Incentive fund');
+}
