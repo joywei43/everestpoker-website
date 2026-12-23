@@ -530,6 +530,27 @@ assert.throws(() => { sql.prepare("SELECT CASE WHEN (SELECT version FROM tourney
     x = await cr({ action: 'buyin', guest_name: 'Walk In', with_addon: 'double' }); assert.equal(x.status, 200, JSON.stringify(x.body)); assert.equal(x.body.addon.amount, 500);
     cv = await get(); const gw = cv.entries.find((e) => e.name === 'Walk In'); assert.equal(cv.tx.filter((t) => t.entry_id === gw.id).length, 2);
   }
+  // Places corrected from the paper sheet: the real winner was busted by mistake during registration.
+  {
+    const pt = (await call('/tournament/create', 'POST', { name: 'Places test', day: C.manilaDay(Date.now()), config: { ...base, prize: { ...base.prize, mode: 'guaranteed', guarantee: 3500, gtdTable: [{ amount: 2000, note: '' }, { amount: 1000, note: '' }, { amount: 500, note: '' }] } } }, maria)).body.id;
+    const get = async () => (await call(`/tournament/${pt}`, 'GET', null, maria)).body, bustIt = (ids, tie) => call(`/tournament/${pt}/bust`, 'POST', { entry_ids: ids, tie }, maria), fix = (o, x = {}) => call(`/tournament/${pt}/places`, 'POST', { order: o, approved_by: 'Joy', ...x }, maria);
+    for (const no of ['1', '2', '3', '4', '5', '6', '7']) await call(`/tournament/${pt}/register`, 'POST', { action: 'buyin', method: 'cash', member_no: no }, maria);
+    await call(`/tournament/${pt}/clock`, 'POST', { action: 'start' }, maria);
+    let q = await get(); const I = Object.fromEntries(q.entries.map((e) => [Number(e.member_no.slice(-1)), e.id]));
+    await bustIt([I[1]]); // the real champion, by mistake
+    await call(`/tournament/${pt}/clock`, 'POST', { action: 'goto', arg: base.lateRegIdx + 1 }, maria);
+    await bustIt([I[7], I[6]], true); await bustIt([I[5]]); await bustIt([I[4]]); await bustIt([I[3]]);
+    assert.match((await fix([I[1], I[2], I[3]])).body.error, /Finish the tournament first/);
+    await call(`/tournament/${pt}/finish`, 'POST', {}, maria);
+    assert.equal((await fix([I[1], I[2], I[3]], { approved_by: '' })).status, 403); assert.match((await fix([I[1], I[1], I[3]])).body.error, /twice/); assert.match((await fix([I[1], 999999])).body.error, /every place/);
+    x = await fix([I[1], I[2], I[4]]); assert.equal(x.status, 200, JSON.stringify(x.body));
+    q = await get(); const at = (n) => { const e = q.entries.find((y) => y.id === I[n]); return [e.place, e.place_to]; };
+    assert.deepEqual([1, 2, 4, 3, 5, 6, 7].map(at), [[1, null], [2, null], [3, null], [4, null], [5, null], [6, 7], [6, 7]]);
+    assert.equal(q.entries.filter((e) => e.status === 'active').length, 1); assert.equal(q.entries.find((e) => e.id === I[1]).due, 2000); assert.equal(q.tourney.status, 'finished');
+    assert.ok(q.events.some((e) => /Places corrected: 1st Nick1/.test(e.detail)));
+    assert.equal((await call(`/tournament/${pt}/pay`, 'POST', { entry_id: I[1], card_uid: 'CARD1' }, maria)).status, 200);
+    assert.match((await fix([I[2], I[1], I[4]])).body.error, /paid already/);
+  }
   // Last player left → Champion finishes the tournament; refused for anyone else or while two are still in.
   {
     const wt = (await call('/tournament/create', 'POST', { name: 'Champion test', day: C.manilaDay(Date.now()), config: { ...base } }, maria)).body.id;

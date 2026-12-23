@@ -17,6 +17,7 @@
 //   POST /tournament/<id>/unbust            {entry_id}
 //   POST /tournament/<id>/move              {moves:[{id, table, seat}], why}
 //   POST /tournament/<id>/pay               {entry_id, method, amount?, note?}
+//   POST /tournament/<id>/places            {order:[entry ids, winner first], approved_by}  (finished: correct the places from the paper sheet)
 //   POST /tournament/<id>/finish            {order?:[entry ids, winner first]}
 //   POST /tournament/<id>/reopen | /cancel | /delete
 //   GET  /tournament/series                 · POST /tournament/series {id?, name, from_day, to_day, points}
@@ -633,13 +634,40 @@ async function pay(env, id, now, user, b, role) {
     // Prize items (gadgets …) get no ticket: they are on the prize receipt only.
     const row = sum.payouts.rows[e.place - 1], won = ((row && row.prizes) || []).filter((p) => p.kind === 'ticket' && p.value > 0);
     const prizeTickets = [];
+    // The ticket was already handed out before the payout, entered as a presale (owner, 23 Dec 2026): that serial becomes the
+    // prize ticket and its presale cash record is cancelled (nobody paid for it). Same day only: an earlier day is closed.
+    const adopt = [...new Set((Array.isArray(b.adopt) ? b.adopt : []).map((x) => normSerial(x) || 'bad'))];
+    if (adopt.includes('bad')) throw err('The ticket serial is not complete (like 26-12-019-U).');
+    if (adopt.length > won.length || (adopt.length && s.cfg.test)) throw err(`This place wins ${won.length} ticket${won.length === 1 ? '' : 's'}.`);
+    const taken = [];
+    for (const serial of adopt) {
+      const t = await ticketBySerial(env, serial);
+      if (!t) throw err(`No ticket ${serial}. Check the number on the ticket.`, 404);
+      if (t.status !== 'issued') throw err(`Ticket ${serial} is ${t.status}: it cannot be the prize ticket.`, 409);
+      if (t.reason !== 'presale') throw err(`Ticket ${serial} is "${TICKET_REASONS[t.reason] || t.reason}", not a presale: it cannot become the prize ticket.`, 409);
+      if (t.issued_day !== cageDay(now)) throw err(`Ticket ${serial} was sold on ${t.issued_day}. That cage day is closed, so its cash record cannot be cancelled here.`, 409);
+      const pi = won.findIndex((p, i) => !taken[i] && p.value === t.value && (!t.for_tourney_id || t.for_tourney_id === (p.tourney_id || null)));
+      if (pi < 0) throw err(`Ticket ${serial} (${C.peso(t.value)}${t.for_tourney ? ', for ' + t.for_tourney : ''}) is not the prize of this place.`, 409);
+      if ((t.member_id || null) !== (e.member_id || null) && !b.adopt_other) throw err(`Ticket ${serial} is recorded for another person. Confirm that ${who} holds it.`, 409);
+      taken[pi] = t;
+    }
     if (won.length && !s.cfg.test) {
-      const sns = await newSerials(env, now, won.length), today = cageDay(now);
+      const sns = await newSerials(env, now, won.length - adopt.length), today = cageDay(now);
+      let next = 0;
       for (const [i, p] of won.entries()) {
         const forT = p.tourney_id ? await env.DB.prepare("SELECT id,name,day FROM tourneys WHERE id=? AND status NOT IN ('finished','cancelled') AND day>=?").bind(p.tourney_id, today).first() : null;
-        const t = { serial: sns[i].serial, value: p.value, valid_to: forT ? forT.day : addDays(today, DEFAULT_DAYS), note: p.note || '', for_tourney: forT ? `${forT.name} (${forT.day})` : '' };
+        const old = taken[i], sn = old ? null : sns[next++];
+        const t = { serial: old ? old.serial : sn.serial, adopted: !!old, value: p.value, valid_to: forT ? forT.day : addDays(today, DEFAULT_DAYS), note: p.note || '', for_tourney: forT ? `${forT.name} (${forT.day})` : '' };
         prizeTickets.push(t);
-        stmts.push(insertTicket(env, now, sns[i], { value: p.value, valid_to: t.valid_to, for_tourney_id: forT ? forT.id : null, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: p.note || '',
+        if (old) {
+          stmts.unshift(env.DB.prepare("SELECT CASE WHEN (SELECT status||reason FROM tickets WHERE id=?)='issuedpresale' THEN 1 ELSE json('conflict') END").bind(old.id));
+          stmts.push(env.DB.prepare("UPDATE tickets SET reason='prize',source=?,member_id=?,holder=?,note=?,valid_to=?,for_tourney_id=?,approved_by=?,paid_amount=0,cage_id='',tourney_id=?,entry_id=?,prize_tx_id=(SELECT MAX(id) FROM tourney_tx WHERE entry_id=? AND kind='payout') WHERE id=?")
+            .bind(`${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, e.member_id || null, str(e.name, 80), str(p.note || '', 200), t.valid_to, forT ? forT.id : null, approvedBy, id, e.id, e.id, old.id));
+          stmts.push(...cageVoidStmts(env, now, user, old.cage_id, `Ticket ${old.serial} is a tournament prize (${s.t.name}, ${C.ordinal(e.place)} place), not a sale: no cash was paid`));
+          stmts.push(auditStmt(env, now, user || 'staff', 'ticket.prize', `${old.serial} · ${C.peso(p.value)} · Presale → Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place · presale cash ${C.peso(old.paid_amount)} cancelled${(old.member_id || null) !== (e.member_id || null) ? ' · was recorded for another person' : ''}`, e.member_id));
+          continue;
+        }
+        stmts.push(insertTicket(env, now, sn, { value: p.value, valid_to: t.valid_to, for_tourney_id: forT ? forT.id : null, reason: 'prize', source: `${s.t.name} (${s.t.day}) · ${C.ordinal(e.place)} place`, member_id: e.member_id, holder: e.name, note: p.note || '',
           issued_by: user, approved_by: approvedBy, tourney_id: id, entry_id: e.id, prizeFromLast: true }));
         stmts.push(auditStmt(env, now, user || 'staff', 'ticket.issue', `${t.serial} · ${C.peso(p.value)} each · Tournament prize · ${who} · ${s.t.name} ${C.ordinal(e.place)} place${forT ? ' · for ' + t.for_tourney : ''}`, e.member_id));
       }
@@ -688,6 +716,38 @@ async function payBounty(env, id, now, user, b, role) {
       event(env, id, now, user, 'pay', `${who} · bounty × ${owed.length} · ${C.peso(amount)}`),
     ];
     return { stmts, result: { ok: true, amount, count: owed.length } };
+  });
+}
+
+// The places on the screen were wrong (owner, 23 Dec 2026: the paper sheet is right): the first places are set in the order
+// given; everybody else who had a place follows in the same order as before. Only once finished and before any prize is paid.
+async function places(env, id, now, user, b, role) {
+  const order = Array.isArray(b.order) ? b.order.map(Number) : [];
+  const by = isManager(role) ? str(b.approved_by || user || 'manager', 60) : okApprover(await approversOf(env), b.approved_by);
+  if (!by) throw err('Choose the supervisor who approved the change.', 403);
+  return mutate(env, id, now, user, async (s) => {
+    if (s.t.status !== 'finished') throw err('Finish the tournament first, then correct the places.', 409);
+    if (s.cfg.bounty.amount) throw err('Not for bounty tournaments: reopen it and use Undo.', 409);
+    if (s.tx.some((x) => x.kind === 'payout' && !x.voided)) throw err('A prize was paid already. Cancel that payment first, then correct the places.', 409);
+    const who = (e) => `${e.nick || e.name}${e.member_no ? ' #' + e.member_no : ''}`, key = (e) => (e.member_id ? 'm' + e.member_id : 'e' + e.id);
+    const top = order.map((x) => s.entries.find((e) => e.id === x && e.status !== 'void'));
+    if (!top.length || top.some((e) => !e)) throw err('Choose a player for every place.');
+    if (new Set(top.map(key)).size !== top.length) throw err('A player is chosen twice.');
+    const rest = s.entries.filter((e) => e.place && e.status !== 'void' && !top.some((t) => key(t) === key(e))).sort((a, b2) => a.place - b2.place || a.id - b2.id);
+    const stmts = [env.DB.prepare('UPDATE tourney_entries SET place=NULL,place_to=NULL WHERE tourney_id=?').bind(id)];
+    top.forEach((e, i) => stmts.push(i ? env.DB.prepare("UPDATE tourney_entries SET place=?,status='busted',busted_at=COALESCE(busted_at,?) WHERE id=?").bind(i + 1, now, e.id)
+      : env.DB.prepare("UPDATE tourney_entries SET place=1,status='active',busted_at=NULL,busted_level='' WHERE id=?").bind(e.id)));
+    // Same-hand ties below keep sharing their places.
+    let at = top.length;
+    for (let i = 0; i < rest.length;) {
+      let j = i; while (j < rest.length && rest[j].place === rest[i].place) j++;
+      for (let k = i; k < j; k++) stmts.push(env.DB.prepare("UPDATE tourney_entries SET place=?,place_to=?,status='busted',busted_at=COALESCE(busted_at,?) WHERE id=?").bind(at + 1, j - i > 1 ? at + j - i : null, now, rest[k].id));
+      at += j - i; i = j;
+    }
+    const before = s.entries.filter((e) => e.place && e.place <= top.length).sort((a, b2) => a.place - b2.place).map((e) => `${C.ordinal(e.place)} ${who(e)}`).join(', ');
+    const text = `Places corrected: ${top.map((e, i) => `${C.ordinal(i + 1)} ${who(e)}`).join(', ')} · approved by ${by}`;
+    stmts.push(event(env, id, now, user, 'places', text), auditStmt(env, now, user || 'staff', 'tournament.places', `${s.t.name} (${s.t.day}): ${text} · before: ${before}`));
+    return { stmts, result: { ok: true, places: top.length + rest.length } };
   });
 }
 
@@ -1323,6 +1383,7 @@ async function route(req, env, path, now, reply, user, role) {
   }
   if (act === 'pay') return reply(await pay(env, id, now, user, b, role));
   if (act === 'paybounty') return reply(await payBounty(env, id, now, user, b, role));
+  if (act === 'places') return reply(await places(env, id, now, user, b, role));
   if (act === 'finish') return reply(await finish(env, id, now, user, b));
   if (act === 'reopen') {
     return reply(await mutate(env, id, now, user, async (s) => {

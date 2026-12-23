@@ -196,6 +196,35 @@ assert.notEqual(prizeT2, prizeT);
   assert.equal((await call(`/tournament/${id}/void`, 'POST', { tx_id: tx, reason: 'wrong player' }, maria)).status, 200);
   assert.equal(row(a.serial).status, 'void'); assert.equal(row(b.serial).status, 'void');
 }
+// Tickets handed out before the payout as presales: the serial becomes the prize ticket, the presale cash is cancelled.
+{
+  const day = new Date(Date.now() + 5 * 86400000).toISOString().slice(0, 10);
+  const target = (await call('/tournament/create', 'POST', { name: 'Xmas', day, config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 } } }, maria)).body.id;
+  const id = (await call('/tournament/create', 'POST', { name: 'Freeroll A', config: { ...C.defaultConfig(), buyin: { contrib: 0, fee: 0, stack: 5000 }, lateRegIdx: -1,
+    prize: { ...C.defaultConfig().prize, mode: 'guaranteed', guarantee: 2400, gtdTable: [{ amount: 0, note: '' }, { amount: 0, note: '' }], tickets: [{ kind: 'ticket', tourney_id: target, from: 1, to: 2, value: 1200, note: 'Xmas Ticket' }] } } }, maria)).body.id;
+  for (const no of ['5', '6', '7']) await call(`/tournament/${id}/register`, 'POST', { action: 'buyin', member_no: no }, maria);
+  await call(`/tournament/${id}/clock`, 'POST', { action: 'start' }, maria);
+  let w = (await call(`/tournament/${id}`, 'GET', null, maria)).body; const en = (n) => w.entries.find((x) => x.member_no === n).id;
+  for (const n of ['EV-000007', 'EV-000006']) await call(`/tournament/${id}/bust`, 'POST', { entry_ids: [en(n)] }, maria);
+  const sell = async (no, o = {}) => (await call('/tickets/issue', 'POST', { reason: 'presale', value: 1200, member_no: no, for_tourney_id: target, ...o }, maria)).body.tickets[0].serial;
+  const s5 = await sell('5'), s7 = await sell('7'), wrong = await sell('5', { value: 900 });
+  const cashOf = (ser) => JSON.parse(sql.prepare('SELECT data FROM cage_docs WHERE id=?').get(ser).data), c5 = row(s5).cage_id, c7 = row(s7).cage_id, count = sql.prepare('SELECT COUNT(*) n FROM tickets').get().n;
+  assert.equal(cashOf(c5).voided, false);
+  const payIt = (n, card, x) => call(`/tournament/${id}/pay`, 'POST', { entry_id: en(n), card_uid: card, ...x }, maria);
+  assert.match((await payIt('EV-000005', 'CARD5', { adopt: [wrong] })).body.error, /not the prize of this place/);
+  assert.match((await payIt('EV-000005', 'CARD5', { adopt: ['12'] })).body.error, /not complete/);
+  assert.match((await payIt('EV-000005', 'CARD5', { adopt: [s7] })).body.error, /another person/);
+  r = await payIt('EV-000005', 'CARD5', { adopt: [s5.toLowerCase()] }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  assert.equal(r.body.tickets.length, 1); assert.equal(r.body.tickets[0].serial, s5); assert.equal(r.body.tickets[0].adopted, true);
+  t = row(s5); assert.equal(t.reason, 'prize'); assert.equal(t.status, 'issued'); assert.equal(t.paid_amount, 0); assert.equal(t.cage_id, ''); assert.equal(t.tourney_id, id); assert.equal(t.valid_to, day); assert.equal(t.for_tourney_id, target);
+  assert.equal(sql.prepare('SELECT kind FROM tourney_tx WHERE id=?').get(t.prize_tx_id).kind, 'payout');
+  assert.equal(cashOf(c5).voided, true); assert.equal(cashOf(c7).voided, false);
+  assert.equal(sql.prepare('SELECT COUNT(*) n FROM tickets').get().n, count, 'no new serial');
+  assert.match((await payIt('EV-000006', 'CARD6', { adopt: [s5], adopt_other: true })).body.error, /not a presale/);
+  // The paper ticket was entered for the wrong player: confirmed, it moves to the winner.
+  r = await payIt('EV-000006', 'CARD6', { adopt: [s7], adopt_other: true }); assert.equal(r.status, 200, JSON.stringify(r.body));
+  t = row(s7); assert.equal(sql.prepare('SELECT member_no FROM members WHERE id=?').get(t.member_id).member_no, 'EV-000006'); assert.equal(cashOf(c7).voided, true);
+}
 // Used somewhere: that payment can no longer be cancelled.
 v = (await call(`/tournament/${pt}`, 'GET', null, maria)).body;
 r = await call('/tournament/create', 'POST', { name: 'Next', config: { ...C.defaultConfig(), buyin: { contrib: 1000, fee: 200, stack: 10000 } } }, maria);
