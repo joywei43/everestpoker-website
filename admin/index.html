@@ -48,7 +48,7 @@ h1{margin:0;font-size:24px}h2{margin:0;font-size:17px}
 input[type=text],input[type=search],input[type=number],input[type=date],input[type=password],input[type=email],select,textarea{height:38px;border:1px solid #CDD5DF;border-radius:8px;padding:0 10px;background:#fff;min-width:0}
 textarea{height:auto;padding:8px 10px;resize:vertical;width:100%}
 label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:500;color:#3A4554}
-.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.form{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}.poster-form{grid-template-columns:repeat(2,minmax(0,1fr))}.poster-form>*{min-width:0}.poster-form input:not([type=checkbox]){width:100%;max-width:100%;min-width:0}
 .tbl{overflow-x:auto}
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;font-weight:600;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
@@ -1816,7 +1816,7 @@ function posterImage(file) {
 const posterLive = (p, today) => p.active && (!p.starts || p.starts <= today) && (!p.ends || p.ends >= today);
 function posterForm(p) {
   const dis = isManager() ? '' : 'disabled';
-  return `<form class="form" data-poster="${p ? p.id : ''}" style="background:#F6F7F9;border-radius:10px;padding:14px">
+  return `<form class="form poster-form" data-poster="${p ? p.id : ''}" style="background:#F6F7F9;border-radius:10px;padding:14px">
     <img alt="" ${p ? `src="${API}/posters/${p.id}.jpg?v=${p.v}"` : 'hidden'} style="grid-column:1/-1;width:100%;max-height:320px;object-fit:contain;background:#fff;border-radius:8px">
     <label class="f wide">Title<input type="text" name="title" maxlength="120" value="${esc(p ? p.title : '')}" placeholder="e.g. Fun Friday 60K GTD" ${dis}></label>
     ${isManager() ? `<label class="f wide">${p ? 'Replace picture' : 'Poster picture'}<input type="file" name="file" accept="image/*" ${p ? '' : 'required'}></label>` : '<input type="hidden" name="file">'}
@@ -1870,7 +1870,7 @@ async function viewPromotions(view) {
     <h2 style="margin-top:10px">Posters on the waiting list</h2>
     <p class="sub" style="margin-top:-12px">Pop up over the public waiting list page (<a href="/waiting-list/" target="_blank">open</a>); players close them with ✕. Several posters show one after another. Leave dates empty to show until you turn it off.${isManager() ? '' : ' Only managers can edit.'}</p>
     <div id="psm"></div>
-    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(260px,1fr))">${ps.posters.map(posterCard).join('') || '<p class="muted">No poster yet.</p>'}</div>
+    <div class="grid" style="grid-template-columns:repeat(auto-fill,minmax(min(100%,340px),1fr))">${ps.posters.map(posterCard).join('') || '<p class="muted">No poster yet.</p>'}</div>
     ${isManager() ? `<details class="card"><summary style="cursor:pointer;font-weight:600">+ New poster</summary><div style="margin-top:10px">${posterForm(null)}</div></details>` : ''}`;
   view.querySelectorAll('form[data-poster]').forEach((f) => {
     f.querySelector('[name=file]').onchange = async () => { const file = f.file.files[0]; if (!file) return; try { f.dataset.img = await posterImage(file); f.querySelector('img').src = f.dataset.img; f.querySelector('img').hidden = false; } catch (err) { flash(view.querySelector('#psm'), err.message, 'err'); } };
