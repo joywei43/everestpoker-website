@@ -83,7 +83,9 @@ async function poll() {
     skew = d.serverNow - Math.round((t0 + Date.now()) / 2); D = d; draw(true);
   } catch (e) { if (!D) $('app').innerHTML = `<div class="wait"><h1>EVEREST</h1><div>Cannot connect · retrying…</div></div>`; }
 }
-setInterval(poll, 3000); poll();
+// Every 3 seconds while a tournament runs; every 15 when none is running, so a TV left on overnight uses little.
+let polledAt = 0;
+setInterval(() => { if (D && D.status !== 'running' && Date.now() - polledAt < 14500) return; polledAt = Date.now(); poll(); }, 3000); poll();
 setInterval(() => draw(false), 250);
 setInterval(() => { page++; draw(true); }, 8000);
 

@@ -1663,7 +1663,15 @@ async function start() {
   try { const me = await api('/me'); S.user = me.user || ''; S.role = me.role || ''; sessionStorage.setItem(KEY, S.token); } catch { return; }
   await route();
 }
-setInterval(() => { if (document.hidden || !S.token) return; if (S.tid) loadT().catch(() => {}); }, 3000);
+// Every 3 seconds during a tournament; every 15 when it is over; not at all while the Cage shows another tab (saves Cloudflare use).
+const shown = () => { if (document.hidden) return false; try { return !EMBED || !window.frameElement || window.frameElement.getClientRects().length > 0; } catch { return true; } };
+let polledAt = 0;
+setInterval(() => {
+  if (!S.token || !S.tid || !shown()) return;
+  const over = S.data && S.data.tourney.id === S.tid && ['finished', 'cancelled'].includes(S.data.tourney.status);
+  if (Date.now() - polledAt < (over ? 14500 : 0)) return;
+  polledAt = Date.now(); loadT().catch(() => {});
+}, 3000);
 setInterval(() => { if (!document.hidden && S.token && S.route.page === 'lobby') loadList().catch(() => {}); }, 20000);
 setInterval(() => { if (!document.hidden && S.token && S.route.page === 'lobby' && !EMBED) loadSum(); }, 120000);
 // The Cage page forwards card taps to this frame when its Tournament tab is open.

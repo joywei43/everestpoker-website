@@ -329,6 +329,13 @@ async function start() {
   try { const me = await api('/me'); S.user = me.user || ''; S.role = me.role || ''; } catch { return; }
   await load().catch((e) => toast(e.message, true));
 }
-setInterval(() => { if (!document.hidden && S.token && !S.sheet) load().catch(() => {}); }, 3000);
+// Every 3 seconds during a tournament, every 15 when it is over (saves Cloudflare use).
+let polledAt = 0;
+setInterval(() => {
+  if (document.hidden || !S.token || S.sheet) return;
+  const over = S.tid && S.data && ['finished', 'cancelled'].includes(S.data.tourney.status);
+  if (Date.now() - polledAt < (over ? 14500 : 0)) return;
+  polledAt = Date.now(); load().catch(() => {});
+}, 3000);
 document.addEventListener('visibilitychange', () => { if (!document.hidden && S.token) load().catch(() => {}); });
 start();
