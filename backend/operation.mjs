@@ -76,7 +76,9 @@ export async function businessDay(env, now, wanted) {
 export async function cageMoney(env, fromDay, toDay) {
   const players = new Map();
   for (const r of await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players'"))) { try { players.set(r.id, JSON.parse(r.data) || {}); } catch {} }
-  const rows = await all(env.DB.prepare("SELECT data FROM cage_docs WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.date')>=? AND json_extract(data,'$.date')<=? AND json_extract(data,'$.type') IN ('buyin','cashout')").bind(fromDay, toDay));
+  // Name the index: without it D1 reads every cage record on each refresh. If the index is missing, read the plain way.
+  const entriesSql = (by) => env.DB.prepare(`SELECT data FROM cage_docs ${by} WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.date')>=? AND json_extract(data,'$.date')<=? AND json_extract(data,'$.type') IN ('buyin','cashout')`).bind(fromDay, toDay);
+  const rows = await (async () => all(entriesSql('INDEXED BY cage_entries_date')))().catch(() => all(entriesSql('')));
   const days = {};
   for (const r of rows) {
     let e; try { e = JSON.parse(r.data); } catch { continue; }

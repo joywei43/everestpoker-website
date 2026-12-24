@@ -50,15 +50,33 @@ const manilaTime = (now) => new Date((now + 8 * 3600) * 1000).toISOString().slic
 const manilaDay = (now) => new Date((now + 8 * 3600) * 1000).toISOString().slice(0, 10);
 
 /* ---------------- loading and summary ---------------- */
-async function load(env, id) {
+// Screens ask every few seconds (TV, Cage, Floor phones) while most of the time nothing changed. For reading only, the lists
+// of a tournament are kept in memory while its version stays the same (every change adds 1 to the version), at most
+// VIEW_KEEP ms, so a member merge, which does not touch the version, shows too. Saving always reads the database (mutate).
+const VIEW_KEEP = 20000, viewCache = new Map();
+function viewLists(t) {
+  const key = t.version + ':' + t.created_at, hit = viewCache.get(t.id);
+  if (hit && hit.key === key && Date.now() - hit.at < VIEW_KEEP) return hit.lists;
+  const lists = new Map();
+  viewCache.delete(t.id); viewCache.set(t.id, { key, at: Date.now(), lists });
+  if (viewCache.size > 20) viewCache.delete(viewCache.keys().next().value);
+  return lists;
+}
+async function kept(lists, name, read) {
+  if (!lists) return read();
+  if (!lists.has(name)) lists.set(name, await read());
+  return lists.get(name);
+}
+async function load(env, id, view = false) {
   const t = await env.DB.prepare('SELECT * FROM tourneys WHERE id=?').bind(id).first();
   if (!t) throw err('Tournament not found.', 404);
-  const entries = await all(env.DB.prepare('SELECT * FROM tourney_entries WHERE tourney_id=? ORDER BY id').bind(id));
-  const tx = await all(env.DB.prepare('SELECT * FROM tourney_tx WHERE tourney_id=? ORDER BY id').bind(id));
+  const lists = view ? viewLists(t) : null;
+  const entries = await kept(lists, 'entries', () => all(env.DB.prepare('SELECT * FROM tourney_entries WHERE tourney_id=? ORDER BY id').bind(id)));
+  const tx = await kept(lists, 'tx', () => all(env.DB.prepare('SELECT * FROM tourney_tx WHERE tourney_id=? ORDER BY id').bind(id)));
   const cfg = C.cleanConfig(JSON.parse(t.config)), clock = JSON.parse(t.clock || '{}');
   // The clock pauses by itself in the last minute of late registration (see C.holdPending).
   clock.holdIdx = !cfg.regClosed && Number.isInteger(cfg.lateRegIdx) && cfg.lateRegIdx >= 0 ? cfg.lateRegIdx : -1;
-  return { t, cfg, clock, entries, tx };
+  return { t, cfg, clock, entries, tx, lists };
 }
 
 export function summarize(s, nowMs) {
@@ -793,8 +811,8 @@ async function publicView(env, idParam, now) {
   else t = await env.DB.prepare("SELECT id FROM tourneys WHERE status IN ('running','setup') AND COALESCE(json_extract(config,'$.test'),0)=0 ORDER BY CASE status WHEN 'running' THEN 0 ELSE 1 END, day DESC, updated_at DESC LIMIT 1").first()
     || await env.DB.prepare("SELECT id FROM tourneys WHERE status='finished' AND COALESCE(json_extract(config,'$.test'),0)=0 ORDER BY finished_at DESC LIMIT 1").first();
   if (!t) return { none: true, serverNow: now * 1000 };
-  const s = await load(env, t.id), sum = summarize(s, now * 1000);
-  const events = await all(env.DB.prepare("SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? AND kind IN ('bust','win','move') ORDER BY id DESC LIMIT 6").bind(t.id));
+  const s = await load(env, t.id, true), sum = summarize(s, now * 1000);
+  const events = await kept(s.lists, 'tvEvents', () => all(env.DB.prepare("SELECT at,kind,detail FROM tourney_events WHERE tourney_id=? AND kind IN ('bust','win','move') ORDER BY id DESC LIMIT 6").bind(t.id)));
   // Seats board: nickname (2nd Entry …) and member number.
   const ext = C.extrasByEntry(s.tx, s.entries);
   const eno = C.entryNumbers(s.entries), tvName = (e) => publicNick(e) + C.entryTag(eno.get(e.id) || 1);
@@ -838,15 +856,15 @@ async function notifyList(env, now) {
   const today = manilaDay(now), yesterday = manilaDay(now - 86400);
   const rows = await all(env.DB.prepare("SELECT id FROM tourneys WHERE status IN ('setup','running') AND day IN (?,?) ORDER BY id").bind(today, yesterday));
   const out = [];
-  for (const r of rows) out.push(notifyInfo(await load(env, r.id), now * 1000));
+  for (const r of rows) out.push(notifyInfo(await load(env, r.id, true), now * 1000));
   return { serverNow: now * 1000, tournaments: out };
 }
 export async function handleTournamentNotify(req, env, now, reply) { return reply(await notifyList(env, now)); }
 
 /* ---------------- full view (staff) ---------------- */
 async function fullView(env, id, now) {
-  const s = await load(env, id), sum = summarize(s, now * 1000);
-  const events = await all(env.DB.prepare('SELECT id,at,actor,kind,detail FROM tourney_events WHERE tourney_id=? ORDER BY id DESC LIMIT 200').bind(id));
+  const s = await load(env, id, true), sum = summarize(s, now * 1000);
+  const events = await kept(s.lists, 'events', () => all(env.DB.prepare('SELECT id,at,actor,kind,detail FROM tourney_events WHERE tourney_id=? ORDER BY id DESC LIMIT 200').bind(id)));
   const counts = (eid, k) => s.tx.filter((x) => x.entry_id === eid && !x.voided && x.kind === k).reduce((a, x) => a + C.units(x), 0);
   return {
     serverNow: now * 1000,
@@ -855,7 +873,7 @@ async function fullView(env, id, now) {
     advice: C.floorAdvice(s.cfg.tables, s.entries.filter((e) => e.status === 'active').map((e) => ({ id: e.id, table: e.tbl, seat: e.seat })), { ...s.cfg.balance, regOpen: sum.regOpen }),
     entries: s.entries.map((e) => ({ ...e, rebuys: counts(e.id, 'rebuy'), addons: counts(e.id, 'addon'), due: prizeOf(e, s.entries, sum.payouts.rows), due_note: noteOf(e, sum.payouts.rows) })),
     tx: s.tx.slice(-3000).reverse(), events, approvers: await approversOf(env),
-    prize_tickets: await all(env.DB.prepare("SELECT prize_tx_id,serial,value,valid_to,note FROM tickets WHERE tourney_id=? AND prize_tx_id IS NOT NULL").bind(id)).catch(() => []),
+    prize_tickets: await kept(s.lists, 'prizeTickets', () => all(env.DB.prepare("SELECT prize_tx_id,serial,value,valid_to,note FROM tickets WHERE tourney_id=? AND prize_tx_id IS NOT NULL").bind(id))).catch(() => []),
     requests: await all(env.DB.prepare("SELECT * FROM tourney_requests WHERE tourney_id=? AND status IN ('pending','approved') ORDER BY id DESC LIMIT 50").bind(id)).catch(() => []),
   };
 }
