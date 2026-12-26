@@ -14,7 +14,7 @@
 //
 // Staff:
 //   GET  /tickets?status=&reason=&from=&to=&q=     list + outstanding totals
-//   GET  /tickets/report?month=2026-12 (or all)      issued / used / not used / expired of a month, what they really cost, what they brought
+//   GET  /tickets/report?month=2026-12 (or all)      issued / used / not used / expired of a month, what they cost, what they brought
 //   GET  /tickets/<serial>                           one ticket
 //   POST /tickets/issue                              {reason, value, qty, only_for, valid_to, member_no?, holder?, note, approved_by}
 //   POST /tickets/<serial>/void                      {reason, approved_by}
@@ -232,27 +232,14 @@ export async function dayReport(env, day) {
     issued_to_date: { count: ever.n, value: ever.value } };
 }
 
-/* ---------------- month report: issued / used / not used, real cost, what the tickets brought ---------------- */
+/* ---------------- month report: issued / used / not used, cost, what the tickets brought ---------------- */
 // Which day counts (business days): issued = issue day; used = the day of the tournament it paid for (so it matches the
 // Tournament Report); expired = its last valid day; cancelled = the day it was cancelled.
-// Real cost = the prize pool part Everest put in when a FREE ticket was used (a ₱1,200 ticket on a 1,000 + 200 buy-in: ₱1,000;
-// the 200 is a fee nobody paid). A prize ticket was already paid by the prize pool / overlay of the tournament that gave it,
-// and a presale ticket by the guest, so neither is a cost here. Expired or cancelled: never a cost.
+// Cost (owner, 26 Dec 2026: same as Rewards) = the full value of a FREE ticket, counted when it is used. A prize ticket was
+// already paid by the prize pool / overlay of the tournament that gave it, and a presale ticket by the guest, so neither is a
+// cost here. Expired or cancelled: never a cost.
 const noon = (day) => Date.parse(day + 'T12:00:00+08:00') / 1000;
 const later = (a, b) => (a > b ? a : b);
-// How much of one ticket went to the fee and to the prize pool (same rule as the buy-in: the first payment covers the fee first).
-function splitUse(tx, tks) {
-  const fee = Math.max(0, tx.list_price - tx.contrib - (tx.bounty || 0)), total = tx.ticket_value;
-  const order = tks.slice().sort((a, b) => String(tx.note).indexOf(a.serial) - String(tx.note).indexOf(b.serial));
-  let unit = total;
-  if (order.length > 1) { // a Double paid with two tickets: the first pays one single unit, the second the rest
-    let one = 0; try { const c = JSON.parse(tx.config)[tx.kind] || {}; one = (Number(c.contrib) || 0) + (Number(c.fee) || 0); } catch { /* old config */ }
-    unit = one > 0 && one < total ? one : Math.ceil(total / 2);
-  }
-  let left = fee; const m = new Map();
-  order.forEach((t, i) => { const counts = order.length === 1 ? total : i === 0 ? unit : i === 1 ? total - unit : 0, f = Math.min(counts, left); left -= f; m.set(t.id, { counts, pool: counts - f, fee: f }); });
-  return m;
-}
 export async function monthTickets(env, month, now) {
   if (month !== 'all' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw err('Month like 2026-12.');
   await expireTickets(env, now);
@@ -273,12 +260,10 @@ export async function monthTickets(env, month, now) {
   // The money records of every tournament where a ticket of this month was used.
   const tids = [...new Set(used.map((t) => t.used_tourney_id))], tx = [];
   for (let i = 0; i < tids.length; i += 50) { const part = tids.slice(i, i + 50);
-    tx.push(...await all(env.DB.prepare(`SELECT x.id,x.tourney_id,x.entry_id,x.member_id,x.kind,x.method,x.amount,x.contrib,x.fee,x.bounty,x.list_price,x.ticket_value,x.note,t.name,t.day,t.config FROM tourney_tx x JOIN tourneys t ON t.id=x.tourney_id
+    tx.push(...await all(env.DB.prepare(`SELECT x.id,x.tourney_id,x.entry_id,x.member_id,x.kind,x.method,x.amount,x.contrib,x.fee,x.bounty,x.ticket_value FROM tourney_tx x
       WHERE x.tourney_id IN (${part.map(() => '?').join(',')}) AND x.voided=0 AND x.kind IN ('buyin','rebuy','addon')`).bind(...part))); }
-  const txById = new Map(tx.map((x) => [x.id, x])), byTx = new Map();
-  for (const t of rows) if (t.status === 'used') { if (!byTx.has(t.used_tx_id)) byTx.set(t.used_tx_id, []); byTx.get(t.used_tx_id).push(t); }
-  for (const t of used) { const x = txById.get(t.used_tx_id), s = x ? splitUse(x, byTx.get(x.id)).get(t.id) : { counts: t.value, pool: t.value, fee: 0 };
-    t.counts = s.counts; t.pool = s.pool; t.cost = t.free ? s.pool : 0; }
+  const txById = new Map(tx.map((x) => [x.id, x]));
+  for (const t of used) t.cost = t.free ? t.value : 0;
 
   const sum = (l, k = 'value') => ({ count: l.length, value: l.reduce((a, t) => a + t[k], 0) });
   const cost = (l) => l.reduce((a, t) => a + (t.cost || 0), 0);
@@ -321,7 +306,7 @@ export async function monthTickets(env, month, now) {
   const live = issued.filter((t) => t.free && ['used', 'issued'].includes(t.status));
   const old = await env.DB.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM rewards WHERE type='tournament_ticket' AND voided=0 AND approved_at IS NOT NULL AND given_at>=? AND given_at<? AND id NOT IN (SELECT reward_id FROM tickets WHERE reward_id IS NOT NULL)`)
     .bind(month === 'all' ? 0 : noon(from), month === 'all' ? 9e12 : noon(addDays(to, 1))).first();
-  const row = (t) => ({ ...out(t), used_day: t.used_day, closed_day: t.closed_day, free: t.free, counts: t.counts ?? null, cost: t.cost ?? null, days_left: t.status === 'issued' ? Math.round((Date.parse(t.valid_to) - Date.parse(today)) / 86400000) : null });
+  const row = (t) => ({ ...out(t), used_day: t.used_day, closed_day: t.closed_day, free: t.free, cost: t.cost ?? null, days_left: t.status === 'issued' ? Math.round((Date.parse(t.valid_to) - Date.parse(today)) / 86400000) : null });
   const newest = (k) => (a, b) => String(b[k]).localeCompare(String(a[k])) || b.id - a.id, soon = open.filter((t) => t.valid_to <= addDays(today, 7));
   return { month, from, to, today, reasons: REASONS,
     totals: { issued: sum(issued), used: sum(used), used_free: sum(used.filter((t) => t.free)), used_prize: sum(used.filter((t) => t.reason === 'prize')), used_presale: sum(used.filter((t) => t.reason === 'presale')),
@@ -408,7 +393,7 @@ async function route(req, env, path, now, reply, user, role) {
     if (!manager) {
       delete r.brought; delete r.by_tournament; delete r.promos; delete r.totals.cost; delete r.totals.booked; delete r.totals.no_serial;
       for (const x of r.by_reason) delete x.cost;
-      for (const l of Object.values(r.lists)) for (const t of l) { delete t.cost; delete t.counts; }
+      for (const l of Object.values(r.lists)) for (const t of l) delete t.cost;
     }
     return reply({ ...r, manager });
   }

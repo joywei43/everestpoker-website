@@ -1100,7 +1100,7 @@ async function monthReport(env, month, now) {
   const ql = qr.to < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', qFrom, qr.to));
   const lb = await env.DB.prepare('SELECT guarantee FROM tourney_lb WHERE quarter=?').bind(q).first().catch(() => null);
   const collected = ql.reduce((a, x) => a + x.sum.leaderboard, 0), guarantee = lb ? lb.guarantee : 0;
-  // Tickets of the month: what the used free tickets really cost (Admin → Tickets shows them one by one). Not in Earnings: their
+  // Tickets of the month: the cost of the free tickets used (their full value, as in Rewards) (Admin → Tickets shows them one by one). Not in Earnings: their
   // value is booked in Rewards when they are issued.
   const tk = await monthTickets(env, month, Math.floor(now)), costOf = new Map(tk.by_tournament.map((x) => [x.id, x.cost]));
   for (const r of list) r.ticketCost = costOf.get(r.id) || 0;
