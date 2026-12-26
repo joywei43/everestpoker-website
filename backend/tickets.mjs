@@ -14,6 +14,7 @@
 //
 // Staff:
 //   GET  /tickets?status=&reason=&from=&to=&q=     list + outstanding totals
+//   GET  /tickets/report?month=2026-12 (or all)      issued / used / not used / expired of a month, what they cost, what they brought
 //   GET  /tickets/<serial>                           one ticket
 //   POST /tickets/issue                              {reason, value, qty, only_for, valid_to, member_no?, holder?, note, approved_by}
 //   POST /tickets/<serial>/void                      {reason, approved_by}
@@ -231,6 +232,92 @@ export async function dayReport(env, day) {
     issued_to_date: { count: ever.n, value: ever.value } };
 }
 
+/* ---------------- month report: issued / used / not used, cost, what the tickets brought ---------------- */
+// Which day counts (business days): issued = issue day; used = the day of the tournament it paid for (so it matches the
+// Tournament Report); expired = its last valid day; cancelled = the day it was cancelled.
+// Cost (owner, 26 Dec 2026: same as Rewards) = the full value of a FREE ticket, counted when it is used. A prize ticket was
+// already paid by the prize pool / overlay of the tournament that gave it, and a presale ticket by the guest, so neither is a
+// cost here. Expired or cancelled: never a cost.
+const noon = (day) => Date.parse(day + 'T12:00:00+08:00') / 1000;
+const later = (a, b) => (a > b ? a : b);
+export async function monthTickets(env, month, now) {
+  if (month !== 'all' && !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw err('Month like 2026-12.');
+  await expireTickets(env, now);
+  const today = cageDay(now), from = month === 'all' ? '0000-01-01' : month + '-01';
+  const to = month === 'all' ? '9999-12-31' : new Date(Date.UTC(Number(month.slice(0, 4)), Number(month.slice(5, 7)), 0)).toISOString().slice(0, 10);
+  const rows = await all(env.DB.prepare(`SELECT x.*, t.day used_tday FROM (${SELECT}) x LEFT JOIN tourneys t ON t.id=x.used_tourney_id ORDER BY x.id`));
+  for (const t of rows) {
+    t.used_day = t.status === 'used' ? later(t.used_tday || cageDay(t.used_at), t.issued_day) : '';
+    t.closed_day = t.status === 'used' ? t.used_day : t.status === 'expired' ? later(t.valid_to, t.issued_day) : t.status === 'void' ? later(cageDay(t.voided_at), t.issued_day) : '';
+    t.free = FREE(t.reason);
+  }
+  const inside = (d) => !!d && d >= from && d <= to;
+  const issued = rows.filter((t) => inside(t.issued_day)), used = rows.filter((t) => t.status === 'used' && inside(t.used_day));
+  const expired = rows.filter((t) => t.status === 'expired' && inside(t.closed_day)), voided = rows.filter((t) => t.status === 'void' && inside(t.closed_day));
+  const openAt = (day) => rows.filter((t) => t.issued_day <= day && (!t.closed_day || t.closed_day > day)); // not used at the end of that day
+  const before = month === 'all' ? [] : openAt(addDays(from, -1)), after = openAt(to), open = rows.filter((t) => t.status === 'issued');
+
+  // The money records of every tournament where a ticket of this month was used.
+  const tids = [...new Set(used.map((t) => t.used_tourney_id))], tx = [];
+  for (let i = 0; i < tids.length; i += 50) { const part = tids.slice(i, i + 50);
+    tx.push(...await all(env.DB.prepare(`SELECT x.id,x.tourney_id,x.entry_id,x.member_id,x.kind,x.method,x.amount,x.contrib,x.fee,x.bounty,x.ticket_value FROM tourney_tx x
+      WHERE x.tourney_id IN (${part.map(() => '?').join(',')}) AND x.voided=0 AND x.kind IN ('buyin','rebuy','addon')`).bind(...part))); }
+  const txById = new Map(tx.map((x) => [x.id, x]));
+  for (const t of used) t.cost = t.free ? t.value : 0;
+
+  const sum = (l, k = 'value') => ({ count: l.length, value: l.reduce((a, t) => a + t[k], 0) });
+  const cost = (l) => l.reduce((a, t) => a + (t.cost || 0), 0);
+  const by_reason = Object.keys(REASONS).map((r) => { const f = (l) => l.filter((t) => t.reason === r);
+    return { reason: r, label: REASONS[r], cost_kind: r === 'presale' ? 'guest' : r === 'prize' ? 'prize' : 'house', issued: sum(f(issued)), used: sum(f(used)), expired: sum(f(expired)), voided: sum(f(voided)), open: sum(f(after)), cost: cost(f(used)) };
+  }).filter((x) => x.issued.count + x.used.count + x.expired.count + x.voided.count + x.open.count);
+
+  // What they brought. In the tournament: what the ticket players also paid themselves (cash / chips) there. Cash games: their
+  // finished cash-game hours on that business day. These players might have come anyway: it shows what came along, not proof.
+  const by_tournament = [], everyone = new Set(), hours = new Map(); // hours: member + day, so two tournaments on one day never count twice
+  for (const id of tids) {
+    const here = used.filter((t) => t.used_tourney_id === id), T = tx.filter((x) => x.tourney_id === id);
+    const who = new Set(here.map((t) => { const x = txById.get(t.used_tx_id); return t.used_member_id ? 'm' + t.used_member_id : 'e' + (x ? x.entry_id : t.id); }));
+    const theirs = T.filter((x) => who.has(x.member_id ? 'm' + x.member_id : 'e' + x.entry_id));
+    const paid = theirs.reduce((a, x) => a + (x.method === 'cash' || x.method === 'chips' || x.method === 'ticket' ? x.amount : 0), 0);
+    const fees = theirs.reduce((a, x) => a + (x.method === 'cash' || x.method === 'chips' ? Math.max(0, x.amount - x.contrib - (x.bounty || 0)) : x.method === 'ticket' ? x.fee || 0 : 0), 0);
+    const members = [...who].filter((k) => k[0] === 'm').map((k) => Number(k.slice(1))), day = here[0].used_tday || here[0].used_day;
+    let secs = 0, hrPlayers = 0;
+    for (let i = 0; i < members.length; i += 80) { const part = members.slice(i, i + 80);
+      for (const r of await all(env.DB.prepare(`SELECT member_id, SUM(active_seconds) s FROM play_sessions WHERE member_id IN (${part.map(() => '?').join(',')}) AND start_at>=? AND start_at<? GROUP BY member_id`).bind(...part, noon(day), noon(day) + 86400))) { secs += r.s || 0; if (r.s) hrPlayers++; hours.set(day + '|' + r.member_id, r.s || 0); } }
+    for (const k of who) everyone.add(k[0] === 'm' ? k : id + k);
+    by_tournament.push({ id, name: here[0].used_tourney || '', day, tickets: here.length, value: sum(here).value, free: here.filter((t) => t.free).length, cost: cost(here), players: who.size, also_paid: paid, fees, cash_seconds: secs, cash_players: hrPlayers });
+  }
+  by_tournament.sort((a, b) => b.day.localeCompare(a.day) || b.id - a.id);
+
+  // Point promotions: the cash-game hours the ticket holders played while the promotion ran (that is how the tickets were earned).
+  const promos = [], led = issued.filter((t) => t.reason === 'promo' && t.promo_ledger_id && t.status !== 'void');
+  if (led.length) {
+    const camp = new Map();
+    for (let i = 0; i < led.length; i += 80) { const part = led.slice(i, i + 80);
+      for (const r of await all(env.DB.prepare(`SELECT l.id, c.id cid, c.name, c.from_day, c.to_day FROM promo_ledger l JOIN promo_campaigns c ON c.id=l.campaign_id WHERE l.id IN (${part.map(() => '?').join(',')})`).bind(...part.map((t) => t.promo_ledger_id)))) {
+        const t = part.find((x) => x.promo_ledger_id === r.id), c = camp.get(r.cid) || { name: r.name, from_day: r.from_day, to_day: r.to_day, list: [] }; c.list.push(t); camp.set(r.cid, c); } }
+    for (const c of camp.values()) { const ids = [...new Set(c.list.map((t) => t.member_id))].filter(Boolean); let secs = 0;
+      for (let i = 0; i < ids.length; i += 80) { const part = ids.slice(i, i + 80);
+        secs += (await env.DB.prepare(`SELECT SUM(active_seconds) s FROM play_sessions WHERE member_id IN (${part.map(() => '?').join(',')}) AND start_at>=? AND start_at<?`).bind(...part, noon(c.from_day), noon(addDays(c.to_day, 1))).first()).s || 0; }
+      promos.push({ name: c.name, from_day: c.from_day, to_day: c.to_day, tickets: c.list.length, value: sum(c.list).value, players: ids.length, seconds: secs }); }
+  }
+
+  // Rewards: what is booked there for this month's free tickets, and Tournament Tickets given without a serial (before 19 Dec 2026).
+  const live = issued.filter((t) => t.free && ['used', 'issued'].includes(t.status));
+  const old = await env.DB.prepare(`SELECT COUNT(*) n, COALESCE(SUM(amount),0) v FROM rewards WHERE type='tournament_ticket' AND voided=0 AND approved_at IS NOT NULL AND given_at>=? AND given_at<? AND id NOT IN (SELECT reward_id FROM tickets WHERE reward_id IS NOT NULL)`)
+    .bind(month === 'all' ? 0 : noon(from), month === 'all' ? 9e12 : noon(addDays(to, 1))).first();
+  const row = (t) => ({ ...out(t), used_day: t.used_day, closed_day: t.closed_day, free: t.free, cost: t.cost ?? null, days_left: t.status === 'issued' ? Math.round((Date.parse(t.valid_to) - Date.parse(today)) / 86400000) : null });
+  const newest = (k) => (a, b) => String(b[k]).localeCompare(String(a[k])) || b.id - a.id, soon = open.filter((t) => t.valid_to <= addDays(today, 7));
+  return { month, from, to, today, reasons: REASONS,
+    totals: { issued: sum(issued), used: sum(used), used_free: sum(used.filter((t) => t.free)), used_prize: sum(used.filter((t) => t.reason === 'prize')), used_presale: sum(used.filter((t) => t.reason === 'presale')),
+      expired: sum(expired), voided: sum(voided), open_start: sum(before), open_end: sum(after), open_now: sum(open), open_now_free: sum(open.filter((t) => t.free)), presale_cash: open.reduce((a, t) => a + t.paid_amount, 0),
+      expiring_7d: sum(soon), next_expiry: open.reduce((a, t) => (!a || t.valid_to < a ? t.valid_to : a), ''),
+      cost: cost(used), booked: sum(live), no_serial: { count: old.n, value: old.v } },
+    brought: { players: everyone.size, also_paid: by_tournament.reduce((a, x) => a + x.also_paid, 0), fees: by_tournament.reduce((a, x) => a + x.fees, 0), cash_seconds: [...hours.values()].reduce((a, x) => a + x, 0) },
+    by_reason, by_tournament, promos,
+    lists: { issued: issued.slice().sort(newest('issued_at')).map(row), used: used.slice().sort(newest('used_at')).map(row), open: open.slice().sort((a, b) => a.valid_to.localeCompare(b.valid_to) || a.id - b.id).map(row), closed: [...expired, ...voided].sort(newest('closed_day')).map(row) } };
+}
+
 /* ---------------- API ---------------- */
 const isManager = (role) => role === 'admin' || role === 'master';
 const out = (t) => ({
@@ -299,6 +386,16 @@ async function route(req, env, path, now, reply, user, role) {
     const day = str(new URL(req.url).searchParams.get('day') || today, 10);
     if (!DAY_RE.test(day)) throw err('Day like 2026-12-19.');
     return reply(await dayReport(env, day));
+  }
+  // Money of the tournaments (what players paid, fees, cost) is for managers, like the Tournament Report; the lists are for everyone.
+  if (parts[1] === 'report' && method === 'GET') {
+    const r = await monthTickets(env, str(new URL(req.url).searchParams.get('month') || today.slice(0, 7), 7), now), manager = isManager(role);
+    if (!manager) {
+      delete r.brought; delete r.by_tournament; delete r.promos; delete r.totals.cost; delete r.totals.booked; delete r.totals.no_serial;
+      for (const x of r.by_reason) delete x.cost;
+      for (const l of Object.values(r.lists)) for (const t of l) delete t.cost;
+    }
+    return reply({ ...r, manager });
   }
   // A member's tickets that can pay in this tournament (the cage picks one at the buy-in instead of typing the serial).
   if (parts[1] === 'for' && method === 'GET') {

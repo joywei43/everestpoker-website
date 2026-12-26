@@ -344,6 +344,41 @@ assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', typ
   assert.equal((await call('/tickets/day?day=2026-01-01', 'GET', null, maria)).body.owed.count, 0, 'nothing owed before any ticket');
 }
 
+// Month report: issued / used / not used, the cost and what the tickets brought.
+{
+  const get = async (m, t = mgr) => (await call('/tickets/report?month=' + m, 'GET', null, t));
+  const month = today.slice(0, 7), all = sql.prepare('SELECT k.*, t.day tday FROM tickets k LEFT JOIN tourneys t ON t.id=k.used_tourney_id').all(), d = (await get('all')).body;
+  assert.equal(d.totals.issued.count, all.length); assert.equal(d.lists.used.length, all.filter((t) => t.status === 'used').length);
+  assert.equal(d.totals.open_now.count, all.filter((t) => t.status === 'issued').length);
+  assert.deepEqual(d.lists.open.map((t) => t.valid_to), d.lists.open.map((t) => t.valid_to).sort(), 'the first to expire on top');
+  const T = d.totals; assert.equal(T.issued.count - T.used.count - T.expired.count - T.voided.count, T.open_now.count, 'every ticket is in exactly one place');
+  assert.equal(T.issued.value - T.used.value - T.expired.value - T.voided.value, T.open_now.value);
+  for (const k of ['issued', 'used', 'expired', 'voided']) assert.equal(d.by_reason.reduce((a, r) => a + r[k].count, 0), T[k].count, k);
+  const one = (s) => d.lists.used.find((t) => t.serial === s);
+  assert.equal(one(comp).cost, 1200, 'the full value, as in Rewards');
+  assert.equal(one(pre).cost, 0, 'presale: the guest paid'); assert.equal(one(prizeT2).cost, 0, 'prize: in the prize pool already');
+  assert.equal(T.cost, d.lists.used.reduce((a, t) => a + t.cost, 0)); assert.equal(T.cost, d.by_reason.reduce((a, r) => a + r.cost, 0)); assert.equal(T.cost, d.by_tournament.reduce((a, x) => a + x.cost, 0));
+  // Same as Rewards: the cost of the used tickets is what their Rewards records say.
+  assert.equal(T.cost, sql.prepare("SELECT SUM(r.amount) v FROM rewards r JOIN tickets k ON k.reward_id=r.id WHERE k.status='used' AND r.voided=0").get().v);
+  // Months: start + issued − used − expired − cancelled = end; an empty month is empty.
+  const m = (await get(month)).body.totals;
+  assert.equal(m.open_start.count + m.issued.count - m.used.count - m.expired.count - m.voided.count, m.open_end.count);
+  assert.equal((await get('2026-01')).body.lists.used.length, 0); assert.equal((await get('2026-13')).status, 400);
+  // What they brought: members 5 and 6 also paid their buy-ins and the cash / chip halves themselves; cash-game hours that day, once per player.
+  const xm = d.by_tournament.find((x) => x.id === xmas), dbl = d.by_tournament.find((x) => x.name === 'Double test');
+  assert.equal(dbl.players, 2); assert.equal(dbl.also_paid, 2 * 1200 + 1000 + 1000); assert.equal(dbl.fees, 400); assert.equal(xm.also_paid, 0);
+  const m7 = sql.prepare("SELECT id FROM members WHERE member_no='EV-000007'").get().id, at = Date.parse(xday + 'T20:00:00+08:00') / 1000;
+  sql.prepare("INSERT INTO play_sessions(session_key,member_id,member_ref,play_date,start_at,end_at,active_seconds,created_at) VALUES('tkr',?,'x',?,?,?,7200,0)").run(m7, xday, at, at + 7200);
+  assert.equal((await get('all')).body.by_tournament.find((x) => x.id === xmas).cash_seconds, 7200);
+  // Money is for managers; the lists are for everyone who sees the page.
+  const s = (await get('all', maria)).body;
+  assert.equal(s.manager, false); assert.equal(s.lists.issued.length, all.length); assert.ok(!('cost' in s.totals) && !s.by_tournament && !('cost' in s.lists.used[0]) && !('cost' in s.by_reason[0]));
+  // Tournament Report: the same cost, and Earnings are unchanged by it.
+  const tm = v.tourney.day.slice(0, 7), rep = (await call('/tournament/month?m=' + tm, 'GET', null, boss)).body;
+  assert.equal(rep.totals.ticketCost, (await get(tm)).body.totals.cost); assert.equal(rep.tournaments.reduce((a, x) => a + x.ticketCost, 0) + (rep.tournaments.some((x) => x.id === xmas) ? 0 : xm.cost), rep.totals.ticketCost, 'one not started yet is only in the total');
+  assert.equal(rep.totals.earnings, Math.round(rep.tournaments.reduce((a, x) => a + x.regNet + x.service - x.overlay - x.discount, 0) * 100) / 100);
+}
+
 // A new month starts again at 001 (business month: 1 Jan 2027 10:00 Manila is still 31 Dec).
 assert.match((await newSerials(env, Date.UTC(2027, 0, 5, 6) / 1000, 1))[0].serial, /^27-01-001-[A-Z]$/);
 assert.match((await newSerials(env, Date.UTC(2027, 0, 1, 2) / 1000, 1))[0].serial, /^26-12-\d{3}-[A-Z]$/);
