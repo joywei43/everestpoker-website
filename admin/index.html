@@ -1318,6 +1318,19 @@ async function viewTourneyReport(view, arg) {
   const ln = (label, v, o = {}) => `<tr${o.total ? ' style="font-weight:700;border-top:2px solid var(--line)"' : ''}><td${o.sub ? ' style="padding-left:22px;color:var(--muted)"' : ''}>${label}</td><td class="num">${o.raw != null ? o.raw : (v < 0 ? '−' : o.plus && v > 0 ? '+' : '') + peso2(Math.abs(v))}</td></tr>`;
   const wd = (s) => new Intl.DateTimeFormat('en-GB', { timeZone: 'UTC', weekday: 'short', day: 'numeric', month: 'short' }).format(new Date(s + 'T00:00:00Z'));
   const st = (x) => x === 'finished' ? '' : ` <span class="small" style="color:var(--amber)">${esc(x)}</span>`;
+  // Tickets: the real cost of the free tickets used this month. Shown apart from Earnings: Rewards already books their value.
+  const ticketCard = () => {
+    const k = d.tickets && d.tickets.totals; if (!k) return '';
+    const free = d.tickets.by_reason.filter((r) => r.cost_kind === 'house' && r.used.count), n = (x) => `${x.count} · ${peso(x.value)}`;
+    return `<section class="card"><div class="row between"><h2>Tickets</h2><a class="small" href="#/tickets?m=${esc(m)}&tab=used">See every ticket ›</a></div><div class="tbl"><table><tbody>
+      ${ln('Issued this month', 0, { raw: n(k.issued) })}
+      ${ln('Used this month', 0, { raw: n(k.used) })}
+      ${ln('Not used at the end of the month' + (m === today().slice(0, 7) ? ' (so far)' : ''), 0, { raw: n(k.open_end) })}
+      ${free.map((r) => ln(`${esc(r.label)} · ${r.used.count} used`, r.cost, { sub: 1 })).join('')}
+      ${ln('Real ticket cost', k.cost, { total: 1 })}
+      ${ln('Earnings after ticket cost', T.earnings - k.cost, { total: 1 })}
+      <tr><td colspan="2" class="small muted">Real cost = what Everest put into prize pools for free tickets. Prize tickets (${k.used_prize.count} used) are already in the prize pool / overlay; presale tickets (${k.used_presale.count} used) were paid by the guest. Rewards books ${peso(k.booked.value)} for the free tickets issued this month: do not take off both.</td></tr>
+    </tbody></table></div></section>`; };
   view.innerHTML = `<div class="row between" style="align-items:flex-end;gap:12px"><div><h1>Tournament Report · ${esc(monthName(m))}</h1>
       <p class="sub">${T.tournaments} tournament${T.tournaments === 1 ? '' : 's'} · ${T.uniquePlayers || 0} different players · counted from 8 Dec 2026 · test tournaments left out. A tournament still running shows its numbers so far.</p></div>
     <div class="row" style="gap:6px"><a class="btn sm" href="#/tournamentreport?m=${mAdd(-1)}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="trM" value="${esc(m)}" style="width:auto"><a class="btn sm" href="#/tournamentreport?m=${mAdd(1)}">${esc(monthName(mAdd(1)))} ›</a><button class="btn sm" id="trCsv">Export CSV</button></div></div>
@@ -1327,7 +1340,7 @@ async function viewTourneyReport(view, arg) {
       ${tile('Registration fees', peso(T.regFee), `Everest 70% ${peso2(T.regNet)} · PAGCOR + CDC ${peso2(T.pagcor + T.cdc)}`)}
       ${tile('Players', String(T.uniquePlayers || 0), `different players this month · ${T.repeatPlayers || 0} played more than one tournament`)}
     </div>
-    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(300px,1fr));align-items:start">
+    <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(260px,1fr));align-items:start">
     <section class="card"><h2>Prize pool</h2><div class="tbl"><table><tbody>
       ${ln('Players put in (prize pool part)', T.contributions)}
       ${ln('Service fee (each tournament\'s setting)', -T.service, { sub: 1 })}
@@ -1351,6 +1364,7 @@ async function viewTourneyReport(view, arg) {
       ${ln('Discounts (special price)', -T.discount)}
       ${ln('Earnings', T.earnings, { total: 1 })}
     </tbody></table></div></section>
+    ${ticketCard()}
     </div>
     <section class="card" id="pbCard"></section>
     <section class="card"><h2>Tournaments <span class="small muted" style="font-weight:400">· click one for its details</span></h2><div class="tbl"><table><thead><tr>
@@ -1385,7 +1399,7 @@ async function viewTourneyReport(view, arg) {
   view.querySelector('#trM').onchange = (e) => { if (e.target.value) location.hash = '#/tournamentreport?m=' + e.target.value; };
   view.querySelectorAll('tr[data-t]').forEach((tr) => { tr.onclick = (e) => { if (e.target.closest('a')) return; location.hash = '#/tournamentreport/' + tr.dataset.t; }; });
   view.querySelector('#trCsv').onclick = () => {
-    const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings']];
+    const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings'], ['ticketCost', 'Real ticket cost (not in Earnings)']];
     const q = (v) => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
     const csv = [cols.map((c) => c[1]).join(','), ...d.tournaments.map((r) => cols.map((c) => q(r[c[0]] ?? '')).join(',')), ['', 'Total', '', '', '', ...cols.slice(5).map((c) => T[c[0]] ?? '')].map(q).join(',')].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `everest-tournaments-${m}.csv`; a.click(); };
@@ -1707,9 +1721,8 @@ async function viewRewards(view) {
 const TK_STATUS = { issued: ['green', 'Not used'], used: ['', 'Used'], expired: ['amber', 'Expired'], void: ['red', 'Cancelled'] };
 async function viewTickets(view, arg) {
   const q = new URLSearchParams(location.hash.split('?')[1] || '');
-  const f = { status: q.get('status') ?? 'open', reason: q.get('reason') || '', from: q.get('from') || '', to: q.get('to') || '', q: q.get('q') || '' };
-  const qs = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
-  const d = await api('/tickets?' + qs), o = d.outstanding;
+  const f = { m: /^(\d{4}-\d{2}|all)$/.test(q.get('m') || '') ? q.get('m') : today().slice(0, 7), tab: ['issued', 'used', 'open', 'closed'].includes(q.get('tab')) ? q.get('tab') : 'issued', reason: q.get('reason') || '', q: q.get('q') || '' };
+  const d = await api('/tickets/report?month=' + f.m), T = d.totals, mgr = d.manager;
   const one = arg ? await api('/tickets/' + encodeURIComponent(arg)).catch((e) => ({ error: e.message })) : null;
   const tkPromo = one && one.ticket ? ((await api('/promo-points').catch(() => ({ campaigns: [] }))).campaigns || []).filter((c) => c.from_day <= today()).sort((a, b) => (b.to_day >= today()) - (a.to_day >= today()) || b.to_day.localeCompare(a.to_day)).flatMap((c) => c.options.filter((o) => o.kind !== 'item' && o.reward_type === 'tournament_ticket').map((o) => ({ cid: c.id, key: o.key, label: `${c.name}: ${o.name} · ${o.points} pts` }))) : [];
   const st = (s) => `<span class="chip ${TK_STATUS[s] ? TK_STATUS[s][0] : ''}">${TK_STATUS[s] ? TK_STATUS[s][1] : esc(s)}</span>`;
@@ -1730,28 +1743,68 @@ async function viewTickets(view, arg) {
       ${t.status === 'issued' && isManager() ? `<div class="row" style="margin-top:10px">${['promo', 'prize'].includes(t.reason) ? `<span class="small muted">${t.reason === 'promo' ? 'Cancel it in Cage → Redeem → Ledger (gives the points back).' : 'Cancel the prize payment in the tournament to cancel it.'}</span>` : '<button class="btn sm" id="tkVoid">Cancel ticket</button>'}<button class="btn sm" id="tkEdit">Change valid date / only for</button></div>` : ''}
       ${one.log.length ? `<h2 style="margin-top:12px">History</h2><div class="tbl"><table><tbody>${one.log.map((l) => `<tr><td class="small">${day(l.at)}</td><td class="small">${esc(l.actor)}</td><td>${esc(l.detail)}</td></tr>`).join('')}</tbody></table></div>` : ''}</section>`;
   }
-  view.innerHTML = `<div><h1>Tickets</h1><p class="sub">Every tournament ticket with its serial number. Issue free tickets in <a href="#/rewards">Rewards</a> (type Tournament Tickets); presale tickets are sold in the Cage (Tickets tab); promotion and prize tickets are made by Redeem and the tournament. The cage types the serial at the buy-in.</p></div>
+  const all_ = f.m === 'all', per = all_ ? 'all months' : monthName(f.m), mAdd = (k) => { const [y, mo] = (all_ ? today().slice(0, 7) : f.m).split('-').map(Number); return new Date(Date.UTC(y, mo - 1 + k, 1)).toISOString().slice(0, 7); };
+  const href = (p) => '#/tickets?' + new URLSearchParams(Object.fromEntries(Object.entries({ ...f, ...p }).filter(([, v]) => v)));
+  const cv = (x) => (x.count ? `<b>${x.count}</b><div class="small muted">${peso(x.value)}</div>` : '<span class="muted">—</span>');
+  const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+  const costNote = { house: '', prize: 'paid by the prize pool / overlay of the tournament that gave it', guest: 'paid by the guest' };
+  const left = (t) => t.days_left < 0 ? '<span class="chip red">past date</span>' : `<span class="chip ${t.days_left <= 7 ? 'red' : t.days_left <= 30 ? 'amber' : 'green'}">${t.days_left === 0 ? 'last day today' : plural(t.days_left, 'day') + ' left'}</span>`;
+  const TABS = [['issued', 'Issued', T.issued.count], ['used', 'Used', T.used.count], ['open', 'Not used', T.open_now.count], ['closed', 'Expired / cancelled', T.expired.count + T.voided.count]];
+  const words = f.q.trim().toLowerCase(), rows = d.lists[f.tab].filter((t) => (!f.reason || t.reason === f.reason) && (!words || [t.serial, t.member_no, t.member_name, t.source, t.note, t.for_tourney, t.used_tourney, t.used_member_no, t.used_member_name].join(' ').toLowerCase().includes(words)));
+  const serial = (t) => `<td><a class="mono" href="#/tickets/${encodeURIComponent(t.serial)}" style="font-weight:700">${esc(t.serial)}</a></td>`;
+  const person = (no, name) => no ? `<a href="#/member/${encodeURIComponent(no)}"><b>${esc(name)}</b></a><div class="small muted mono" style="white-space:nowrap">${esc(no)}</div>` : esc(name || '—');
+  const nw = (x) => `<span style="white-space:nowrap">${esc(x)}</span>`;
+  const why = (t) => `<td>${esc(t.reason_label)}<div class="small muted">${esc([t.source, t.note].filter((x, i, l) => x && l.indexOf(x) === i).join(' · '))}</div></td>`;
+  const valid = (t) => `${nw(t.valid_to)}${t.for_tourney ? `<div class="small muted">for ${esc(t.for_tourney.replace(` (${t.valid_to})`, ''))}</div>` : t.only_for ? `<div class="small muted">only ${esc(t.only_for)}</div>` : ''}`;
+  const issuedBy = (t) => `${nw(t.issued_day)}<div class="small muted">${esc(t.issued_by)}${t.approved_by ? ' · approved ' + esc(t.approved_by) : ''}</div>`;
+  const realCost = (t) => t.free ? `<b>${peso(t.cost)}</b>` : `<span class="muted">—</span><div class="small muted">${t.reason === 'prize' ? 'prize' : 'guest paid'}</div>`;
+  const COLS = {
+    issued: [['Serial number', serial], ['Why issued', why], ['Given to', (t) => `<td>${person(t.member_no, t.member_name)}</td>`], ['Value', (t) => `<td class="num">${peso(t.value)}</td>`, 1], ['Issued', (t) => `<td>${issuedBy(t)}</td>`], ['Valid until', (t) => `<td>${valid(t)}</td>`], ['Status', (t) => `<td>${st(t.status)}</td>`]],
+    used: [['Serial number', serial], ['Used on', (t) => `<td>${nw(t.used_day)}</td>`], ['Used for', (t) => `<td>${esc(t.used_kind.split(' · ')[0])}<div class="small muted">${esc(t.used_tourney)}</div></td>`], ['Used by', (t) => `<td>${person(t.used_member_no, t.used_member_name || 'Guest')}</td>`], ['Why issued', why], ['Value', (t) => `<td class="num">${peso(t.value)}</td>`, 1], ...(mgr ? [['Real cost', (t) => `<td class="num">${realCost(t)}</td>`, 1]] : [])],
+    open: [['Serial number', serial], ['Valid until', (t) => `<td>${valid(t)}</td>`], ['Time left', (t) => `<td>${left(t)}</td>`], ['Given to', (t) => `<td>${person(t.member_no, t.member_name)}</td>`], ['Why issued', why], ['Value', (t) => `<td class="num">${peso(t.value)}</td>`, 1], ['Issued', (t) => `<td>${issuedBy(t)}</td>`]],
+    closed: [['Serial number', serial], ['Status', (t) => `<td>${st(t.status)}<div class="small muted">${esc(t.closed_day)}</div></td>`], ['Given to', (t) => `<td>${person(t.member_no, t.member_name)}</td>`], ['Why issued', why], ['Value', (t) => `<td class="num">${peso(t.value)}</td>`, 1], ['What happened', (t) => `<td class="small">${t.status === 'void' ? esc(t.void_reason) + (t.voided_by ? ' · ' + esc(t.voided_by) : '') : t.free ? 'Never used: the cost was taken back from Rewards' : 'Never used: the house keeps the money'}</td>`]],
+  }[f.tab];
+  const HINT = { issued: `Every ticket issued in ${per}, newest first.`, used: `Tickets used in ${per}, by the day of the tournament.`, open: 'Every ticket still not used today, whatever month it was issued. The first to expire is on top.', closed: `Tickets that expired unused or were cancelled in ${per}: never a cost.` }[f.tab];
+  const b = d.brought;
+  view.innerHTML = `<div class="row between" style="align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Tickets · ${esc(all_ ? 'All months' : per)}</h1><p class="sub">Issue free tickets in <a href="#/rewards">Rewards</a> (type Tournament Tickets); presale tickets are sold in the Cage; prize tickets come from the tournament, promotion tickets from Redeem.</p></div>
+      <div class="row" style="gap:6px"><a class="btn sm" href="${href({ m: mAdd(-1) })}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="tkM" value="${all_ ? '' : f.m}" style="width:auto"><a class="btn sm" href="${href({ m: mAdd(1) })}">${esc(monthName(mAdd(1)))} ›</a><a class="btn sm${all_ ? ' primary' : ''}" href="${href({ m: all_ ? today().slice(0, 7) : 'all' })}">All months</a></div></div>
     ${detail}
-    <div class="grid">${tile('Not used (owed)', o.count, peso(o.value))}${tile('Presale cash held', peso(o.presale_cash), 'cash float, owed')}${tile('Expire within 7 days', o.expiring_7d, '')}${o.by_reason.map((r) => tile(esc(r.label), r.count, peso(r.value))).join('')}</div>
-    <section class="card"><div class="row between" style="flex-wrap:wrap;gap:8px"><h2>Serial numbers</h2><div class="row" style="flex-wrap:wrap;gap:6px">
-      <select id="tkS">${[['open', 'Not used'], ['', 'All'], ['used', 'Used'], ['expired', 'Expired'], ['void', 'Cancelled']].map(([k, l]) => `<option value="${k}" ${f.status === k ? 'selected' : ''}>${l}</option>`).join('')}</select>
-      <select id="tkR"><option value="">Any reason</option>${Object.entries(d.reasons).map(([k, l]) => `<option value="${k}" ${f.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
-      <input type="date" id="tkF" value="${f.from}" title="Issued from"> – <input type="date" id="tkT" value="${f.to}" title="Issued to">
-      <input type="text" id="tkQ" value="${esc(f.q)}" placeholder="Serial, member, note"><button class="btn sm" id="tkGo">Show</button><button class="btn sm" id="tkCsv">Export CSV</button></div></div>
-    <div class="tbl"><table><thead><tr><th>Serial number</th><th>Given to</th><th class="num">Value</th><th>Issue date</th><th>Valid date</th><th>Why</th><th>Status</th><th>Used</th></tr></thead><tbody>
-    ${d.tickets.map((t) => `<tr style="${t.status === 'void' ? 'opacity:.5' : ''}"><td><a class="mono" href="#/tickets/${encodeURIComponent(t.serial)}" style="font-weight:700">${esc(t.serial)}</a></td>
-      <td>${t.member_no ? `<a href="#/member/${encodeURIComponent(t.member_no)}"><b>${esc(t.member_name)}</b></a><div class="small muted mono">${esc(t.member_no)}</div>` : esc(t.member_name || '—')}</td><td class="num">${peso(t.value)}</td>
-      <td>${esc(t.issued_day)}<div class="small muted">${esc(t.issued_by)}${t.approved_by ? ' · ' + esc(t.approved_by) : ''}</div></td><td>${esc(t.valid_to)}${t.for_tourney ? `<div class="small"><b>for ${esc(t.for_tourney)}</b></div>` : t.only_for ? `<div class="small muted">only ${esc(t.only_for)}</div>` : ''}</td>
-      <td>${esc(t.reason_label)}<div class="small muted">${esc(t.source || t.note || '')}</div></td><td>${st(t.status)}</td><td class="small">${used(t)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No tickets.</td></tr>'}
-    </tbody></table></div>${d.tickets.length >= 1000 ? '<div class="small muted">First 1,000 shown. Narrow the dates.</div>' : ''}</section>`;
+    <div class="grid">
+      ${tile('Issued', T.issued.count, peso(T.issued.value) + ' face value')}
+      ${tile('Used', T.used.count, peso(T.used.value) + ' face value')}
+      ${mgr ? tile('Real cost', peso(T.cost), `put into prize pools for ${plural(T.used_free.count, 'free ticket')} used`) : ''}
+      ${tile('Not used today', T.open_now.count, `${peso(T.open_now.value)}${T.next_expiry ? ' · next expires ' + nw(T.next_expiry) : ''}${T.expiring_7d.count ? ` · <b style="color:var(--red)">${T.expiring_7d.count} within 7 days</b>` : ''}`)}
+      ${tile('Expired / cancelled', T.expired.count + T.voided.count, `${peso(T.expired.value + T.voided.value)} · not a cost`)}
+    </div>
+    <section class="card"><h2 style="margin-bottom:10px">By reason</h2><div class="tbl"><table><thead><tr><th>Why issued</th><th class="num">Issued</th><th class="num">Used</th><th class="num">Expired / cancelled</th><th class="num">Not used ${all_ ? 'now' : f.m === today().slice(0, 7) ? 'so far' : 'at month end'}</th>${mgr ? '<th class="num">Real cost</th>' : ''}</tr></thead><tbody>
+      ${d.by_reason.map((r) => `<tr><td><b>${esc(r.label)}</b>${costNote[r.cost_kind] ? `<div class="small muted">${costNote[r.cost_kind]}</div>` : ''}</td><td class="num">${cv(r.issued)}</td><td class="num">${cv(r.used)}</td><td class="num">${cv({ count: r.expired.count + r.voided.count, value: r.expired.value + r.voided.value })}</td><td class="num">${cv(r.open)}</td>${mgr ? `<td class="num">${r.cost_kind === 'house' ? `<b>${peso(r.cost)}</b>` : '<span class="muted">—</span>'}</td>` : ''}</tr>`).join('') || `<tr><td colspan="6" class="muted">No tickets in ${esc(per)}.</td></tr>`}
+      ${d.by_reason.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td>Total</td><td class="num">${cv(T.issued)}</td><td class="num">${cv(T.used)}</td><td class="num">${cv({ count: T.expired.count + T.voided.count, value: T.expired.value + T.voided.value })}</td><td class="num">${cv(T.open_end)}</td>${mgr ? `<td class="num">${peso(T.cost)}</td>` : ''}</tr>` : ''}
+    </tbody></table></div>
+    ${mgr ? `<p class="small muted" style="margin:10px 0 0"><b>Real cost</b> = what Everest put into the prize pool when a free ticket was used. A ₱1,200 ticket on a 1,000 + 200 buy-in costs ₱1,000: nobody paid the 200 fee. <b>Rewards</b> books the full value when a ticket is issued: ${peso(T.booked.value)} for the ${plural(T.booked.count, 'free ticket')} issued in ${esc(per)} that ${T.booked.count === 1 ? 'is' : 'are'} used or still open.${T.no_serial.count ? ` Rewards also has ${plural(T.no_serial.count, 'Tournament Ticket record')} without a serial number (${peso(T.no_serial.value)}), not counted on this page.` : ''}</p>` : ''}</section>
+    ${mgr && (d.by_tournament.length || d.promos.length) ? `<section class="card"><h2>What the tickets brought</h2><p class="small muted" style="margin:4px 0 10px">What the ticket players also paid themselves in the same tournament, and their cash-game hours that day. Some of them might have come without a ticket.</p>
+      ${d.by_tournament.length ? `<div class="tbl"><table><thead><tr><th>Tournament</th><th class="num">Tickets used</th><th class="num">Real cost</th><th class="num">Players</th><th class="num">They also paid</th><th class="num">Fees in that</th><th class="num">Cash-game hours that day</th></tr></thead><tbody>
+      ${d.by_tournament.map((x) => `<tr><td><a href="#/tournamentreport/${x.id}"><b>${esc(x.name)}</b></a><div class="small muted">${esc(x.day)}</div></td><td class="num">${x.tickets}<div class="small muted">${peso(x.value)}</div></td><td class="num">${x.free ? `<b>${peso(x.cost)}</b>` : '—'}</td><td class="num">${x.players}</td><td class="num">${peso(x.also_paid)}</td><td class="num">${peso(x.fees)}</td><td class="num">${x.cash_seconds ? hm(x.cash_seconds) + `<div class="small muted">${plural(x.cash_players, 'player')}</div>` : '—'}</td></tr>`).join('')}
+      ${d.by_tournament.length > 1 ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td>Total</td><td class="num">${T.used.count}<div class="small muted">${peso(T.used.value)}</div></td><td class="num">${peso(T.cost)}</td><td class="num">${b.players}<div class="small muted" style="font-weight:400">different</div></td><td class="num">${peso(b.also_paid)}</td><td class="num">${peso(b.fees)}</td><td class="num">${hm(b.cash_seconds)}</td></tr>` : ''}</tbody></table></div>` : ''}
+      ${d.promos.length ? `<div class="tbl" style="margin-top:14px"><table><thead><tr><th>Point promotion</th><th class="num">Tickets issued</th><th class="num">Players</th><th class="num">Their cash-game hours in the promotion</th><th class="num">Ticket value per hour</th></tr></thead><tbody>
+      ${d.promos.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.from_day)} – ${esc(c.to_day)}</div></td><td class="num">${c.tickets}<div class="small muted">${peso(c.value)}</div></td><td class="num">${c.players}</td><td class="num">${hm(c.seconds)}</td><td class="num"><b>${perHour(c.value, c.seconds)}</b></td></tr>`).join('')}</tbody></table></div>` : ''}</section>` : ''}
+    <section class="card"><div class="row between" style="flex-wrap:wrap;gap:10px;margin-bottom:4px"><div class="seg" role="group" aria-label="Which tickets">${TABS.map(([k, l, n]) => `<button type="button" data-tktab="${k}" aria-pressed="${f.tab === k}">${l} ${n}</button>`).join('')}</div>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><select id="tkR" aria-label="Why issued"><option value="">Any reason</option>${Object.entries(d.reasons).map(([k, l]) => `<option value="${k}" ${f.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <input type="text" id="tkQ" value="${esc(f.q)}" placeholder="Serial, member, tournament"><button class="btn sm" id="tkGo">Show</button><button class="btn sm" id="tkCsv">Export CSV</button></div></div>
+    <p class="small muted" style="margin:6px 0 8px">${esc(HINT)}</p>
+    <div class="tbl"><table><thead><tr>${COLS.map(([h, , n]) => `<th${n ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>
+    ${rows.map((t) => `<tr style="${t.status === 'void' && f.tab === 'issued' ? 'opacity:.55' : ''}">${COLS.map(([, c]) => c(t)).join('')}</tr>`).join('') || `<tr><td colspan="${COLS.length}" class="muted">No tickets.</td></tr>`}
+    ${rows.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)">${COLS.map(([h], i) => i === 0 ? `<td>${plural(rows.length, 'ticket')}</td>` : h === 'Value' ? `<td class="num">${peso(rows.reduce((a, t) => a + t.value, 0))}</td>` : h === 'Real cost' ? `<td class="num">${peso(rows.reduce((a, t) => a + (t.cost || 0), 0))}</td>` : '<td></td>').join('')}</tr>` : ''}
+    </tbody></table></div></section>`;
   const $ = (id) => view.querySelector('#' + id);
-  const go = () => { location.hash = '#/tickets?' + new URLSearchParams({ status: $('tkS').value, reason: $('tkR').value, from: $('tkF').value, to: $('tkT').value, q: $('tkQ').value.trim() }); };
-  $('tkGo').onclick = go; $('tkS').onchange = go; $('tkR').onchange = go; $('tkQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
+  const go = (p = {}) => { const next = href({ reason: $('tkR').value, q: $('tkQ').value.trim(), ...p }); if (location.hash === next) viewTickets(view, ''); else location.hash = next; };
+  view.querySelectorAll('[data-tktab]').forEach((x) => { x.onclick = () => go({ tab: x.dataset.tktab }); });
+  $('tkM').onchange = (e) => { if (e.target.value) go({ m: e.target.value }); };
+  $('tkGo').onclick = () => go(); $('tkR').onchange = () => go(); $('tkQ').onkeydown = (e) => { if (e.key === 'Enter') go(); };
   $('tkCsv').onclick = () => {
-    const lines = [['Serial number', 'Given to', 'Member no', 'Value', 'Issue date', 'Valid date', 'For tournament / only for', 'Why', 'Source / note', 'Issued by', 'Approved by', 'Paid cash', 'Status', 'Used', 'Used by']];
-    for (const t of d.tickets) lines.push([t.serial, t.member_name, t.member_no, t.value, t.issued_day, t.valid_to, t.for_tourney || t.only_for, t.reason_label, t.source || t.note, t.issued_by, t.approved_by, t.paid_amount || '', (TK_STATUS[t.status] || [, t.status])[1], t.used_at ? t.used_kind + ' ' + day(t.used_at) : t.void_reason, t.used_member_no ? t.used_member_name + ' ' + t.used_member_no : '']);
+    const lines = [['Serial number', 'Why issued', 'Source', 'Note', 'Given to', 'Member no', 'Value', 'Issue date', 'Valid until', 'For tournament / only for', 'Issued by', 'Approved by', 'Paid cash', 'Status', 'Used on', 'Used for', 'Used by', 'Used by member no', ...(mgr ? ['Real cost'] : []), 'Expired / cancelled on', 'Cancel reason']];
+    for (const t of rows) lines.push([t.serial, t.reason_label, t.source, t.note, t.member_name, t.member_no, t.value, t.issued_day, t.valid_to, t.for_tourney || t.only_for, t.issued_by, t.approved_by, t.paid_amount || '', (TK_STATUS[t.status] || [, t.status])[1], t.used_day, t.used_kind, t.used_member_name, t.used_member_no, ...(mgr ? [t.status === 'used' && t.cost != null ? t.cost : ''] : []), t.status === 'used' ? '' : t.closed_day, t.void_reason]);
     const csv = lines.map((r) => r.map((c) => '"' + String(c ?? '').replace(/"/g, '""') + '"').join(',')).join('\r\n');
-    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-tickets-${today()}.csv`; a.click();
+    const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' })); a.download = `everest-tickets-${f.m}-${f.tab}.csv`; a.click();
   };
   if ($('tkPromoGo')) $('tkPromoGo').onclick = async () => { const o = tkPromo[$('tkPromoOpt').value], t = one.ticket;
     if (!confirm(`Take ${o.label} from ${t.member_name} (${t.member_no}) for ticket ${t.serial}?\nNo new ticket or reward is made.`)) return;

@@ -30,7 +30,7 @@
 import * as C from '../tournament/core.js';
 import { auditStmt } from './audit.mjs';
 import { str, normNo, displayName } from './members.mjs';
-import { normSerial, ticketBySerial, useProblem, useStmts, unuseStmts, newSerials, insertTicket, isSerialClash, addDays, DEFAULT_DAYS, REASONS as TICKET_REASONS } from './tickets.mjs';
+import { normSerial, ticketBySerial, useProblem, useStmts, unuseStmts, newSerials, insertTicket, isSerialClash, addDays, DEFAULT_DAYS, monthTickets, REASONS as TICKET_REASONS } from './tickets.mjs';
 
 const all = async (s) => (await s.all()).results || [];
 const isManager = (role) => role === 'admin' || role === 'master';
@@ -1100,7 +1100,12 @@ async function monthReport(env, month, now) {
   const ql = qr.to < REPORT_FROM ? [] : (await results(env, 'AND day>=? AND day<=?', qFrom, qr.to));
   const lb = await env.DB.prepare('SELECT guarantee FROM tourney_lb WHERE quarter=?').bind(q).first().catch(() => null);
   const collected = ql.reduce((a, x) => a + x.sum.leaderboard, 0), guarantee = lb ? lb.guarantee : 0;
-  return { month, from, to, tournaments: list, totals, players,
+  // Tickets of the month: what the used free tickets really cost (Admin → Tickets shows them one by one). Not in Earnings: their
+  // value is booked in Rewards when they are issued.
+  const tk = await monthTickets(env, month, Math.floor(now)), costOf = new Map(tk.by_tournament.map((x) => [x.id, x.cost]));
+  for (const r of list) r.ticketCost = costOf.get(r.id) || 0;
+  totals.ticketCost = tk.totals.cost;
+  return { month, from, to, tournaments: list, totals, players, tickets: { totals: tk.totals, brought: tk.brought, by_reason: tk.by_reason },
     quarter: { quarter: q, from: qFrom, to: qr.to, tournaments: ql.length, collected, guarantee, short: Math.max(0, guarantee - collected) }, today: manilaDay(now) };
 }
 
