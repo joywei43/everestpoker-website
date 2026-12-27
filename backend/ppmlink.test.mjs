@@ -41,6 +41,10 @@ assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buy
 await call('/ppm/cage-event', 'POST', { key: 'e1y', kind: 'adjust', member_no: A, amount: -1000 }, mary);
 assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buyInAmount, 15000);
 // Cash Out Request (clock stopped), then an add-on: the request is cancelled and the clock runs again.
+{ // A Cash Out Request left on an empty seat is dropped on save.
+  const cur = (await call('/ppm', 'GET', null, mary)).body; cur.tables[0].seats[8].cashoutAsked = { at: 1, by: 'x' }; assert.equal(cur.tables[0].seats[8].status, 'idle');
+  assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);
+  assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[8].cashoutAsked, null); }
 { const cur = (await call('/ppm', 'GET', null, mary)).body; const st = cur.tables[0].seats[6];
   Object.assign(st, { status: 'rest', lastActiveStart: null, lastRestStart: Date.now() - 60000, activeSeconds: 3600, cashoutAsked: { at: Date.now(), by: 'Phoebe' } });
   assert.equal((await call('/ppm', 'PUT', { version: cur.version, tables: cur.tables }, mary)).status, 200);

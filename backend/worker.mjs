@@ -6,7 +6,7 @@ import { handleReport } from './report.mjs';
 import { handleInsurance } from './insurance.mjs';
 import { handleCage } from './cage.mjs';
 import { handleStaffing } from './staffing.mjs';
-import { handlePpmLink, isPpmLinkPath, vanishedSessions } from './ppmlink.mjs';
+import { handlePpmLink, isPpmLinkPath, vanishedSessions, cleanSeats } from './ppmlink.mjs';
 import { auditStmt, ppmChanges, handleAudit } from './audit.mjs';
 import { handleTournament, handleTournamentPublic, handleTournamentNotify, isTournamentPath } from './tournament.mjs';
 import { handlePromo, isPromoPath } from './promo.mjs';
@@ -119,10 +119,11 @@ export default {async scheduled(event,env,ctx){ctx.waitUntil(scheduledSync(env))
   if(isMemberApi(path)){const res=await handleMembersApi(req,env,path,now,reply,user,role);return res||reply({error:'Not found'},404);}
   if(path==='/ppm'){
    const row=await env.DB.prepare('SELECT version,data FROM ppm WHERE id=1').first();
-   if(req.method==='GET')return reply({version:row.version,tables:JSON.parse(row.data)});
+   if(req.method==='GET')return reply({version:row.version,tables:cleanSeats(JSON.parse(row.data))});
    const raw=await req.text();if(raw.length>2000000)return reply({error:'Too large'},413);
    const body=JSON.parse(raw),ts=body.tables;
    if(!Number.isSafeInteger(body.version)||!Array.isArray(ts)||ts.length!==4||!ts.every((t,i)=>t.id===i+1&&typeof t.isRunning==='boolean'&&blinds.includes(t.blinds)&&types.includes(t.gameType)&&Array.isArray(t.seats)&&t.seats.length===9&&t.seats.every((s,j)=>s.id===j+1&&['idle','seated','rest'].includes(s.status)&&typeof s.memberId==='string'&&s.memberId.length<=60)&&Array.isArray(t.sessions)))return reply({error:'Invalid PPM data'},400);
+   cleanSeats(ts);
    const members=ts.flatMap(t=>t.seats.filter(s=>s.status!=='idle').map(s=>s.memberId));
    if(members.some(m=>!m.trim())||new Set(members).size!==members.length)return reply({error:'Member already seated or missing ID'},400);
    const room=await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();const state=JSON.parse(room.data);

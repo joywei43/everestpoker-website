@@ -1,6 +1,6 @@
 # Builds PPM (joywei43/everwin-ppm-system, main branch) and publishes it to /ppm/ on this site.
 # Runs when this file changes, or by hand: Actions → Build PPM → Run workflow.
-# Last requested: 2026-12-20T01:40+08 Undo a Leave / Busted (recent leaves)
+# Last requested: 2026-12-27T13:25+08 Left (no cage) clears the Cash Out Request
 name: Build PPM
 
 on:
