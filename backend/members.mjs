@@ -10,6 +10,16 @@ const TZ_OFFSET = 8 * 3600; // Philippines, UTC+8. PPM writes local wall-clock t
 const DAY = 86400;
 // Types that can be given now. free_chip and transportation are old types kept only for past records.
 const REWARD_TYPES = ['promo_cash', 'promo_chip', 'rakeback', 'hotel', 'fnb', 'transport_air', 'transport_grab', 'tournament_ticket', 'merchandise', 'other'];
+// The cage's own record of a reward it paid: cash = Operation out from the cash float, chips = from the chip float.
+function cagePay(env, now, { id, type, sub = '', amount, detail, pay, approver, m, cageDay, user }) {
+  const label = REWARD_LABEL[type] + (sub ? ' · ' + sub : ''), nick = m.nickname || displayName(m), cash = pay === 'cash';
+  const data = { type: cash ? 'op_out' : 'comp_chips', date: cageDay, time: new Date((now + 8 * 3600) * 1000).toISOString().slice(11, 16), createdAt: new Date(now * 1000).toISOString(), voided: false,
+    player: null, medium: cash ? 'cash' : 'chips', method: null, amount, cat: 'Player comps · ' + label, note: detail, approver: approver || null, rewardId: id, compPaid: pay, memberNo: m.member_no,
+    legs: cash ? [{ a: 'cf', m: 'cash', v: -amount }] : [{ a: 'chip', m: 'chips', v: -amount }], pl: { cat: 'Player comps · ' + label, v: -amount },
+    summary: `Comp · ${label} · ${nick} #${m.member_no} · ${detail} (from Rewards${cash ? ', cash from the cash float' : ', chips from the chip float'})`, by: user };
+  return [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
+    env.DB.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind('rw-' + id, JSON.stringify(data), now, user)];
+}
 const CAGE_ONLY = 'Record this reward at the Cage (Rewards), with the supervisor who approved it.';
 const REWARD_LABEL = { free_chip: 'Free Chip', promo_cash: 'Promotion-Cash', promo_chip: 'Promotion-Chip', rakeback: 'Rakeback', hotel: 'Hotel Stay', fnb: 'Food and Beverage', transportation: 'Transportation', transport_air: 'Transportation-Air', transport_grab: 'Transportation-Grab', tournament_ticket: 'Tournament Tickets', merchandise: 'Merchandise', other: 'Other' };
 const STATUSES = ['active', 'suspended', 'banned'];
@@ -1089,17 +1099,28 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (pay) {
       // The cage business day turns at noon (Manila).
       const cageDay = date && date !== localDate(now) ? date : localDate(now - 12 * 3600);
-      const label = REWARD_LABEL[type] + (sub ? ' · ' + sub : '');
-      const nick = m.nickname || displayName(m);
-      const data = { type: pay === 'cash' ? 'op_out' : 'comp_chips', date: cageDay, time: new Date((now + 8 * 3600) * 1000).toISOString().slice(11, 16), createdAt: new Date(now * 1000).toISOString(), voided: false,
-        player: null, medium: pay === 'cash' ? 'cash' : 'chips', method: null, amount, cat: 'Player comps · ' + label, note: detail, approver: approver || null, rewardId: row.id, compPaid: pay, memberNo: m.member_no,
-        legs: pay === 'cash' ? [{ a: 'cf', m: 'cash', v: -amount }] : [{ a: 'chip', m: 'chips', v: -amount }], pl: { cat: 'Player comps · ' + label, v: -amount },
-        summary: `Comp · ${label} · ${nick} #${m.member_no} · ${detail} (from Rewards${pay === 'chips' ? ', chips from the chip float' : ', cash from the cash float'})`, by: who(b) || 'staff' };
-      stmts.push(env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
-        env.DB.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind('rw-' + row.id, JSON.stringify(data), now, who(b) || 'staff'));
+      stmts.push(...cagePay(env, now, { id: row.id, type, sub, amount, detail, pay, approver, m, cageDay, user: who(b) || 'staff' }));
     }
     await env.DB.batch(stmts);
     return reply({ ok: true, id: row.id, approved, approved_by: approver || null, cage: pay || null });
+  }
+  // A reward saved without a payment, but the cage did pay it: add the cage record now (same business day only).
+  if (parts[0] === 'rewards' && parts[1] && parts[2] === 'cage' && method === 'POST') {
+    const b = await readJson(req, 2000), pay = str(b.pay, 10), id = Number(parts[1]);
+    if (!['cash', 'chips'].includes(pay)) return bad(reply, 'Choose cash or chips.');
+    const r = await env.DB.prepare('SELECT id,member_id,type,detail,amount,given_at,approved_by,approved_at,voided FROM rewards WHERE id=?').bind(id).first();
+    if (!r) return bad(reply, 'Reward not found.', 404);
+    if (r.voided) return bad(reply, 'This reward was voided.', 409);
+    if (r.type === 'tournament_ticket') return bad(reply, 'A tournament ticket is not paid in cash or chips.');
+    if (!r.approved_at) return bad(reply, 'A manager must approve this reward first.', 409);
+    if (/ · paid at the cage, approved by /.test(r.detail || '')) return bad(reply, 'The cage already has its own record of this.', 409);
+    const cageDay = localDate(now - 12 * 3600);
+    if (localDate(r.given_at - 12 * 3600) !== cageDay) return bad(reply, 'This reward is from another business day. Ask Joy to correct it.', 409);
+    if (await env.DB.prepare("SELECT 1 x FROM cage_docs WHERE coll='entries' AND id=?").bind('rw-' + id).first()) return bad(reply, 'The cage already has a record of this reward.', 409);
+    const m = await env.DB.prepare('SELECT * FROM members WHERE id=?').bind(r.member_id).first();
+    await env.DB.batch([audit(env, now, who(b) || 'staff', 'reward.cage', r.member_id, `${r.type} ₱${r.amount} ${r.detail} · paid by the cage in ${pay}, added later`),
+      ...cagePay(env, now, { id, type: r.type, amount: r.amount, detail: r.detail, pay, approver: r.approved_by, m, cageDay, user: who(b) || 'staff' })]);
+    return reply({ ok: true });
   }
   if (parts[0] === 'rewards' && parts[1] === 'pending' && method === 'GET') {
     const rows = await all(env.DB.prepare(`SELECT rw.id,rw.type,rw.detail,rw.amount,rw.given_at,rw.recorded_by,rw.group_id,m.member_no,m.surname,m.middle_name,m.family_name,m.nickname,m.member_no

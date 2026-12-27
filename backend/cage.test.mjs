@@ -164,6 +164,12 @@ console.log('cage insurance ok');
     const d = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), rl = (await call(`/rewards/list?from=${d}&to=${d}`, 'GET', null, maria)).body.rewards;
     assert.equal(rl.find((x) => x.id === rw.body.id).cage, null, 'not paid by the cage: a reward record only');
     assert.equal(rl.find((x) => x.type === 'promo_chip').cage.how, 'chips', 'paid by the cage: known as such');
+    // Saved without a payment but the cage paid it: added once as Operation out.
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'x' }, maria)).status, 400);
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'cash' }, maria)).status, 200);
+    const op = (await call('/cage', 'GET', null, maria)).body.docs.find((x) => x.id === 'rw-' + rw.body.id).data;
+    assert.equal(op.type, 'op_out'); assert.deepEqual(op.legs, [{ a: 'cf', m: 'cash', v: -363 }]); assert.equal(op.approver, 'Joy');
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'cash' }, maria)).status, 409, 'never twice');
   }
   // Or the cashier picks the supervisor from the cage list (no password).
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'wilmer' }, maria);
