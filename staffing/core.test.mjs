@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { extraRuns, extraHours, lateOf, overtimeOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
+import { extraRuns, extraHours, lateOf, overtimeOf, overtimeMissing, workedHours, actualOf, usage, runsToMinutes, coverage, hourGaps, setPersonShift, personCode, timeline, parseSheet, shiftInfo, newPlan, checkDay, autoFill, personTotals, hoursOf, availability, DEFAULT_TEMPLATES as T, mondayOf, suggestTables, dayHours, workMap } from './core.js';
 
 assert.equal(hoursOf('18:00', '02:00'), 8); assert.equal(hoursOf('13:00', '21:00'), 8); assert.equal(hoursOf('10:00', '10:00'), 24);
 assert.equal(mondayOf('2026-12-06'), '2026-11-30'); assert.equal(mondayOf('2026-12-07'), '2026-12-07');
@@ -123,6 +123,23 @@ assert.equal(overtimeOf(up, uctx, 'Cey', '03:00'), null);
 // Late: E starts 17:00 → arrived 17:25 = 25 min; early arrival = 0.
 assert.deepEqual(lateOf(up, uctx, 'Wilmer', '17:25'), { start: '17:00', minutes: 25 });
 assert.equal(lateOf(up, uctx, 'Wilmer', '16:50').minutes, 0);
+
+// Actual hours typed in Today. Naj N 20:00–04:00.
+const code = personCode(up, 'Naj'), wk = (start, end, more = {}) => ({ ...uctx, marks: { Naj: { work: { [code]: { start, end } }, ...more } } });
+const najBar = (c) => timeline(up, c).find((b) => b.name === 'Naj');
+assert.deepEqual([najBar(wk('21:30', '03:00')).from, najBar(wk('21:30', '03:00')).to], [690, 1020]);
+assert.equal(najBar(uctx).from, 600, 'no marks: the plan');
+assert.equal(actualOf({ Naj: { work: { XX: { start: '21:00', end: '03:00' } } } }, 'Naj', code), null, 'hours of another code are not used');
+assert.equal(usage(up, wk('20:00', '02:30'), [{ table: 'T1', from: 600, to: 960 }]).person.find((x) => x.name === 'Naj').idleMin, 0, 'left early: idle time gone');
+assert.equal(overtimeOf(up, wk('21:00', '05:00'), 'Naj', '05:00').minutes, 0, 'moved shift, same length: no overtime');
+assert.equal(overtimeMissing(up, wk('21:00', '05:00'), 'Naj'), 0);
+assert.equal(overtimeMissing(up, wk('20:00', '05:30'), 'Naj'), 90, 'longer than planned, not recorded');
+assert.equal(overtimeMissing(up, wk('20:00', '05:30', { ot: { until: '05:30' } }), 'Naj'), 0);
+assert.equal(workedHours(up, wk('20:00', '05:30', { ot: { until: '05:30' } }), 'Naj'), 9.5, 'overtime not counted twice');
+assert.equal(workedHours(up, wk('21:30', '03:00'), 'Naj'), 5.5); assert.equal(workedHours(up, uctx, 'Naj'), 8);
+assert.equal(workedHours(up, wk('21:30', '03:00', { status: 'absent' }), 'Naj'), 0);
+assert.equal(actualOf(wk('22:00', '10:00').marks, 'Naj', code).to, 1440, 'to the end of the business day');
+assert.equal(lateOf(up, wk('21:00', '04:00'), 'Naj', '20:40').minutes, 40, 'late is measured against the plan');
 
 // Tournament tables typed in: TT1 13:00–19:00, TT2 14:30–19:00 → counted like PPM tables.
 const tp = { ...up, extraTables: [{ name: 'Tournament 1', start: '13:00', end: '19:00' }, { name: 'Tournament 2', start: '14:30', end: '19:00' }] };
