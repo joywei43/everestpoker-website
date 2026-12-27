@@ -13,27 +13,37 @@ export function readTables(state) {
   });
 }
 
+// When a table is posted (user, 27 Dec 2026): first post at 5 players, then it stays posted while 3 or more are seated.
+// 05:00-11:59 Manila ("late"): any open table with a player is posted, as a short notice without player counts.
+export const START_PLAYERS = 5, KEEP_PLAYERS = 3;
+export const lateHours = (now) => { const h = new Date((now + 8 * 3600) * 1000).getUTCHours(); return h >= 5 && h < 12; };
+export function liveIds(tables, ready, now) {
+  const late = lateHours(now);
+  return tables.filter((t) => t.open && (late ? t.players >= 1 : t.players >= START_PLAYERS || (ready.includes(t.id) && t.players >= KEEP_PLAYERS))).map((t) => t.id);
+}
+
 // Commit the returned state only after the corresponding notification is accepted.
 // A caller must serialize transitions and persist state across restarts.
 export function transition(previous = {}, tables, now) {
   const before = previous.tables || [];
   const pending = new Set(previous.pending || []);
   const ready = new Set(previous.ready || []);
-  const newlyReady = [], increases = [], full = [];
+  const newlyReady = [], increases = [], full = [], late = lateHours(now);
   for (const t of tables) {
     const old = before.find(x => x.id === t.id);
     if (!t.open) { pending.delete(t.id); ready.delete(t.id); continue; }
     if (!old?.open) { pending.add(t.id); ready.delete(t.id); }
-    if (pending.has(t.id) && t.players >= 5) {
+    if (pending.has(t.id) && t.players >= (late ? 1 : START_PLAYERS)) {
       pending.delete(t.id); ready.add(t.id); newlyReady.push(t.id);
       if (t.players === t.capacity) full.push(t.id);
-    } else if (ready.has(t.id) && old?.open && t.players > old.players && t.players >= 5) {
+    } else if (!late && ready.has(t.id) && old?.open && t.players > old.players && t.players >= START_PLAYERS) {
       increases.push(t.id);
       if (t.players === t.capacity) full.push(t.id);
     }
   }
   const active = tables.some(t => t.open);
-  const publishable = tables.some(t => t.open && t.players >= 5);
+  const live = liveIds(tables, [...ready], now);
+  const publishable = live.length > 0;
   const local = new Date((now + 8 * 3600) * 1000);
   const closingDay = local.toISOString().slice(0, 10);
   const lastTableClosed = before.some(t => t.open) && !active;
@@ -50,7 +60,7 @@ export function transition(previous = {}, tables, now) {
     common: thankYou ? { reason: 'last-table-closed', key: `thanks:${closingDay}`, text: THANK_YOU } : null,
     group: groupDue ? { reason: newlyReady.length ? 'new-table' : 'periodic', tables: newlyReady } : null,
     channel: channelDue ? { reason: full.length ? 'full' : newlyReady.length ? 'new-table' : increases.length ? 'increase' : 'periodic', tables: [...newlyReady, ...increases], full } : null,
-    state: { tables, pendingThanksDay, pending: [...pending], ready: [...ready], groupAt: groupDue ? now : previous.groupAt ?? null, channelAt: channelDue ? now : previous.channelAt ?? null, thankedDay: thankYou ? closingDay : previous.thankedDay ?? null }
+    state: { tables, live, pendingThanksDay, pending: [...pending], ready: [...ready], groupAt: groupDue ? now : previous.groupAt ?? null, channelAt: channelDue ? now : previous.channelAt ?? null, thankedDay: thankYou ? closingDay : previous.thankedDay ?? null }
   };
 }
 
@@ -84,11 +94,27 @@ export function lineupMessage(selected, lineupTables, tables) {
   return L.join('\n');
 }
 
-export function message(tables, now, { filter = 'all', full = [], minPlayers = 0, periodic = false, lineup = null } = {}) {
+// The 05:00-11:59 notice: games and number of tables only, never how many players are seated.
+export const ACTION_TITLE = '🔥 TABLE WITH ACTION 🔥';
+export function actionMessage(selected, lineupTables) {
+  const games = new Map();
+  for (const t of selected) {
+    const l = (lineupTables || []).find((x) => x.name === t.id), use = l && l.blinds && l.game_type;
+    const game = `${String(use ? l.blinds : t.stakes).replace(/\s/g, '').replace(/\//g, '-')} ${use ? l.game_type : t.game}`;
+    games.set(game, (games.get(game) ?? 0) + 1);
+  }
+  const seat = selected.some((t) => t.players < t.capacity);
+  return [ACTION_TITLE, '', ...Array.from(games, ([game, n]) => `♠️ ${game} – ${n} ${n === 1 ? 'TABLE' : 'TABLES'}`), '',
+    `Come and join our ${selected.length === 1 ? 'table' : 'tables'}! 🃏`, seat ? '💺 SEAT OPEN NOW!' : '📝 TABLE FULL – JOIN THE WAITING LIST!', '',
+    'www.everestpokerroom.com/waiting-list', '📍 Midori Casino 2F, Clark', '📞 Contact: @midoripokerroom'].join('\n');
+}
+
+export function message(tables, now, { filter = 'all', full = [], minPlayers = 0, periodic = false, lineup = null, live = null } = {}) {
   const date = new Date(now * 1000);
   const parts = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Manila', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).formatToParts(date).map(p => [p.type,p.value]));
   const lines = ['EVEREST POKER LIVE TABLES', `TIME: ${parts.month}/${parts.day} ${parts.hour}:${parts.minute}`, ''];
-  const selected = tables.filter(t => t.open && t.players >= minPlayers && (filter === 'all' || t.game === filter));
+  const selected = tables.filter(t => t.open && t.players >= minPlayers && (!live || live.includes(t.id)) && (filter === 'all' || t.game === filter));
+  if (live && selected.length && lateHours(now)) return actionMessage(selected, lineup);
   if (selected.length) return lineupMessage(selected, lineup, tables);
   if (periodic) {
     const games = new Map();
@@ -325,6 +351,7 @@ export async function poll(env) {
       const lineup=await lineupSource(env);
       const previous=JSON.parse((await db.prepare('SELECT data FROM bot_runtime WHERE id=1').first()).data);
       const event=transition(previous,tables,time);
+      const live=event.state.live;
       const sequence=(previous.sequence||0)+1;
       event.state.sequence=sequence;
       const active=tables.some(t=>t.open);
@@ -345,13 +372,13 @@ export async function poll(env) {
       const eligible=(e,stream)=>e && (e.reason!=='periodic'||!pending.includes(stream));
       if(eligible(event.group,'group')) {
         for(const r of subscribers) {
-          if(!tables.some(t=>t.open&&t.players>=5&&(r.filter==='all'||r.filter===t.game)))continue;
+          if(!tables.some(t=>live.includes(t.id)&&(r.filter==='all'||r.filter===t.game)))continue;
           if(event.group.reason==='new-table'&&!tables.some(t=>event.group.tables.includes(t.id)&&(r.filter==='all'||r.filter===t.game)))continue;
-          statements.push(job(db,`group:${sequence}:${r.id}`,r.id,'group',message(tables,time,{filter:r.filter,minPlayers:5,periodic:event.group.reason==='periodic',lineup}),time));
+          statements.push(job(db,`group:${sequence}:${r.id}`,r.id,'group',message(tables,time,{filter:r.filter,live,periodic:event.group.reason==='periodic',lineup}),time));
         }
-        for(const r of destinations.filter(r=>r.kind==='group'))statements.push(job(db,`group:${sequence}:${r.id}`,r.id,'group',message(tables,time,{minPlayers:5,periodic:event.group.reason==='periodic',lineup}),time));
+        for(const r of destinations.filter(r=>r.kind==='group'))statements.push(job(db,`group:${sequence}:${r.id}`,r.id,'group',message(tables,time,{live,periodic:event.group.reason==='periodic',lineup}),time));
       }
-      if(eligible(event.channel,'channel'))for(const r of destinations.filter(r=>r.kind==='channel'))statements.push(job(db,`channel:${sequence}:${r.id}`,r.id,'channel',message(tables,time,{...event.channel,minPlayers:5,periodic:event.channel.reason==='periodic',lineup}),time));
+      if(eligible(event.channel,'channel'))for(const r of destinations.filter(r=>r.kind==='channel'))statements.push(job(db,`channel:${sequence}:${r.id}`,r.id,'channel',message(tables,time,{...event.channel,live,periodic:event.channel.reason==='periodic',lineup}),time));
       statements.push(db.prepare('UPDATE bot_runtime SET data=? WHERE id=1').bind(JSON.stringify(event.state)));
       await db.batch(statements);
     }catch{console.error('Table update failed; will retry next minute.');}
@@ -376,8 +403,9 @@ async function flush(env) {
     if(['group','channel'].includes(r.stream)) {
       const snapshot=JSON.parse((await db.prepare('SELECT data FROM bot_runtime WHERE id=1').first()).data);
       const listed=[...payload.text.matchAll(/^\s*(?:T([1235]) ·|TABLE ([1235]) )/gm)].map(match=>`T${match[1] ?? match[2]}`);
-      // Cancel stale queued snapshots when a listed table drops below the threshold.
-      if(!listed.length || listed.some(id=>!snapshot.tables?.some(t=>t.id===id&&t.open&&t.players>=5))) {
+      // Cancel stale queued snapshots when a listed table is no longer posted (the 05:00 notice names no table: any posted table will do).
+      const live=snapshot.live||[],action=payload.text.startsWith(ACTION_TITLE);
+      if(action ? !live.length : !listed.length || listed.some(id=>!live.includes(id))) {
         await db.prepare("UPDATE bot_jobs SET status='cancelled' WHERE id=?").bind(r.id).run();continue;
       }
     }
