@@ -869,8 +869,11 @@ function cleanPoints(p) {
 async function results(env, where, ...args) {
   const ts = await all(env.DB.prepare(`SELECT * FROM tourneys WHERE status IN ('running','finished') AND COALESCE(json_extract(config,'$.test'),0)=0 ${where} ORDER BY day,id`).bind(...args));
   const out = [];
+  // Prize tickets that expired unused (owner, 28 Dec 2026): never paid out, so their value comes off that tournament's overlay.
+  const exp = new Map((ts.length ? await all(env.DB.prepare("SELECT tourney_id id, SUM(value) v FROM tickets WHERE reason='prize' AND tourney_id IS NOT NULL AND (status='expired' OR (status='issued' AND valid_to<?)) GROUP BY tourney_id").bind(cageDay(Math.floor(Date.now() / 1000)))) : []).map((r) => [r.id, r.v]));
   for (const t of ts) {
     const s = await load(env, t.id), sum = summarize(s, Date.now());
+    sum.prizeExpired = exp.get(t.id) || 0; sum.overlayCost = sum.overlay - sum.prizeExpired;
     out.push({ t, s, sum });
   }
   return out;
@@ -1052,7 +1055,8 @@ export function tourneyMoney(s, sum) {
   return { regFee, pagcor, cdc, regNet, discount, tickets, ticketValue, waived, free,
     servicePct: Number(g.servicePct) || 0, leaderboardPct: Number(g.leaderboardPct) || 0, guarantee: g.mode === 'guaranteed' ? Math.floor(Number(g.guarantee) || 0) : 0,
     buyinPrice: (s.cfg.buyin.contrib || 0) + (s.cfg.buyin.fee || 0),
-    earnings: Math.round((regNet + sum.service - sum.overlay - discount) * 100) / 100 };
+    prizeExpired: sum.prizeExpired || 0, overlayCost: sum.overlay - (sum.prizeExpired || 0),
+    earnings: Math.round((regNet + sum.service - sum.overlay + (sum.prizeExpired || 0) - discount) * 100) / 100 };
 }
 const quarterOf = (day) => `${day.slice(0, 4)}-Q${Math.floor((Number(day.slice(5, 7)) - 1) / 3) + 1}`;
 function quarterRange(q) { const y = q.slice(0, 4), n = Number(q.slice(-1)), m1 = (n - 1) * 3 + 1, m3 = m1 + 2; const last = new Date(Date.UTC(Number(y), m3, 0)).getUTCDate();
@@ -1069,7 +1073,7 @@ async function monthReport(env, month, now) {
   // Different players over the month: a member once, a guest by name.
   const who = new Set(), visits = new Map();
   for (const { s } of raw) { const here = new Set(); for (const e of s.entries) { if (e.status === 'void') continue; here.add(e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase()); } for (const k of here) { who.add(k); visits.set(k, (visits.get(k) || 0) + 1); } }
-  const keys = ['players', 'buyins', 'rebuys', 'addons', 'entries', 'contributions', 'service', 'leaderboard', 'net', 'overlay', 'pool', 'paidOut', 'bountyIn', 'bountyPaid', 'regFee', 'pagcor', 'cdc', 'regNet', 'discount', 'tickets', 'ticketValue', 'waived', 'free', 'earnings'];
+  const keys = ['players', 'buyins', 'rebuys', 'addons', 'entries', 'contributions', 'service', 'leaderboard', 'net', 'overlay', 'prizeExpired', 'overlayCost', 'pool', 'paidOut', 'bountyIn', 'bountyPaid', 'regFee', 'pagcor', 'cdc', 'regNet', 'discount', 'tickets', 'ticketValue', 'waived', 'free', 'earnings'];
   const totals = Object.fromEntries(keys.map((k) => [k, Math.round(list.reduce((a, r) => a + (Number(r[k]) || 0), 0) * 100) / 100]));
   // Player board: what each player put in (buy-ins, re-entries, add-ons) and won (prizes + bounties) over the month.
   const P = new Map();
@@ -1122,7 +1126,7 @@ async function lobbySummary(env, now, manager) {
   const today = manilaDay(now), R = summaryRanges(today);
   const first = [R.week.from, R.month.from].sort()[0], from = first < REPORT_FROM ? REPORT_FROM : first, to = [R.week.to, R.month.to].sort()[1];
   const played = (await results(env, 'AND day>=? AND day<=?', from, to)).map(({ t, s, sum }) => {
-    const m = tourneyMoney(s, sum), done = t.status === 'finished', gap = Math.max(0, sum.overlay);
+    const m = tourneyMoney(s, sum), done = t.status === 'finished', gap = Math.max(0, done ? sum.overlayCost : sum.overlay);
     const who = [...new Set(s.entries.filter((e) => e.status !== 'void').map((e) => (e.member_id ? 'm' + e.member_id : 'g' + String(e.name || '').trim().toLowerCase())))];
     return { who, row: { id: t.id, name: t.name, day: t.day, status: t.status, guarantee: m.guarantee, players: sum.players, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons,
       pool: sum.pool, overlay: done ? gap : 0, short: done ? 0 : gap, ...(manager ? { earnings: done ? m.earnings : 0 } : {}) } };
