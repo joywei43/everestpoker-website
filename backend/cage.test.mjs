@@ -170,3 +170,17 @@ assert.equal((await call('/cage/schedule?from=x&to=y', 'GET', null, maria)).stat
 assert.equal((await call('/cage/schedule?from=2026-11-24&to=2026-11-30')).status, 401);
 
 console.log('cage cards ok');
+// MIDORI split: the whole business day goes to the Operation Report; a manager's own number stays; ordinary days are not touched.
+{
+  const rev = (d) => sql.prepare('SELECT table_name,revenue FROM table_revenue WHERE day=?').all(d).map((x) => ({ ...x })), put = (id, data) => call('/cage/doc', 'POST', { coll: 'midori', id, op: 'set', data }, maria);
+  const d1 = '2026-12-01', cut = { at: '05:00', rake: { PO2: 20000 }, bbj: { PO2: 4000 } };
+  assert.equal((await put(d1, { rake: { PO2: 93975 }, bbj: { PO2: 20300 }, cut })).status, 200);
+  assert.deepEqual(rev(d1), [{ table_name: 'T2', revenue: 93975 }]);
+  assert.equal(sql.prepare('SELECT amount_cents a FROM bbj_collect WHERE day=?').get(d1).a, 2030000);
+  await put(d1, { rake: { PO2: 94975 }, bbj: { PO2: 20300 }, cut: { ...cut, rake: { PO2: 21000 } } }); assert.equal(rev(d1)[0].revenue, 94975, 'corrected later');
+  sql.exec(`UPDATE daily_reports SET revenue=90000,updated_by='Boss' WHERE day='${d1}'; UPDATE table_revenue SET revenue=90000 WHERE day='${d1}'`);
+  await put(d1, { rake: { PO2: 93975 }, bbj: { PO2: 20300 }, cut }); assert.equal(rev(d1)[0].revenue, 90000, "manager's number stays");
+  sql.exec(`UPDATE daily_reports SET revenue=73975 WHERE day='${d1}'`); await put(d1, { rake: { PO2: 93975 }, bbj: { PO2: 20300 }, cut }); assert.equal(rev(d1)[0].revenue, 93975, 'the slip alone is completed');
+  await put('2026-12-02', { rake: { PO2: 5 }, bbj: {} }); await put('2026-12-03', { rake: { PO2: 5 }, bbj: {}, cut: { at: '05:00' } }); assert.equal(rev('2026-12-02').length + rev('2026-12-03').length, 0);
+  console.log('cage midori split ok');
+}

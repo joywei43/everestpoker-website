@@ -2,7 +2,7 @@
 // GET  /cage?since=<rev>  → documents changed after that rev (deleted ones come back with deleted:true)
 // POST /cage/doc          → {coll, id, op:'set'|'update'|'delete', data?, ifVersion?}
 import { auditStmt } from './audit.mjs';
-import { handleOperation } from './operation.mjs';
+import { handleOperation, businessDay } from './operation.mjs';
 import { managerApproval, cageSupervisor } from './cardauth.mjs';
 import { str, normNo, displayName } from './members.mjs';
 
@@ -11,6 +11,37 @@ const SETTINGS = ['config', 'manpower']; // starting balances, rates and staff c
 const ID = /^[A-Za-z0-9_-]{1,64}$/;
 const MAX = { photos: 400000 };
 
+
+// MIDORI collected the box before the tables closed: the slip covers only part of a business day. The cage works out the whole day
+// (doc.rake / doc.bbj); it goes to the Operation Report too, because BB per hour divides that revenue by the whole day's table hours.
+// Only for days with such a split. A number a manager typed stays, unless it is just the slip.
+const CAGE_BY = 'Cage · MIDORI split';
+async function midoriToReport(env, day, d, now, user) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day) || !(d.carry || (d.cut && d.cut.rake)) || (d.cut && !d.cut.rake)) return;
+  const n = (v) => Number(v) || 0;
+  const sum = (o) => { const t = Object.entries(o || {}).filter(([k]) => k !== 'ALL').reduce((a, [, v]) => a + n(v), 0); return t || n((o || {}).ALL); };
+  const slip = (k) => sum(d[k]) - sum((d.cut || {})[k]) + sum((d.carry || {})[k]);
+  const stmts = [], notes = [];
+  let tables = Object.entries(d.rake || {}).filter(([k, v]) => k !== 'ALL' && n(v) > 0).map(([k, v]) => [k.replace(/^PO/, 'T'), Math.round(n(v))]);
+  if (!tables.length && sum(d.rake) > 0) { // only a total: it can still go to a table when just one was open that day
+    const bd = await businessDay(env, now, day);
+    const ran = (await env.DB.prepare('SELECT DISTINCT table_name FROM table_runs WHERE opened_at<? AND ifnull(closed_at,9223372036854775807)>?').bind(bd.end, bd.start).all()).results || [];
+    if (ran.length === 1) tables = [[ran[0].table_name, Math.round(sum(d.rake))]];
+  }
+  const rev = await env.DB.prepare('SELECT revenue,updated_by FROM daily_reports WHERE day=?').bind(day).first();
+  if (tables.length && (!rev || rev.revenue == null || rev.updated_by === CAGE_BY || Math.abs(rev.revenue - slip('rake')) < 1)) {
+    stmts.push(env.DB.prepare('DELETE FROM table_revenue WHERE day=?').bind(day));
+    for (const [k, v] of tables) stmts.push(env.DB.prepare('INSERT INTO table_revenue(day,table_name,revenue,updated_by,updated_at) VALUES(?,?,?,?,?)').bind(day, k, v, CAGE_BY, now));
+    stmts.push(env.DB.prepare("INSERT INTO daily_reports(day,revenue,bbj_in,bbj_out,note,updated_by,updated_at) VALUES(?,?,NULL,NULL,'',?,?) ON CONFLICT(day) DO UPDATE SET revenue=excluded.revenue,updated_by=excluded.updated_by,updated_at=excluded.updated_at").bind(day, tables.reduce((a, [, v]) => a + v, 0), CAGE_BY, now));
+    notes.push(tables.map(([k, v]) => `${k} ${v}`).join(', '));
+  }
+  const bbj = Math.round(sum(d.bbj) * 100), cur = await env.DB.prepare('SELECT amount_cents,updated_by FROM bbj_collect WHERE day=?').bind(day).first();
+  if (!cur || cur.updated_by === CAGE_BY || Math.abs(cur.amount_cents - slip('bbj') * 100) < 1) {
+    stmts.push(env.DB.prepare('INSERT INTO bbj_collect(day,amount_cents,updated_by,updated_at) VALUES(?,?,?,?) ON CONFLICT(day) DO UPDATE SET amount_cents=excluded.amount_cents,updated_by=excluded.updated_by,updated_at=excluded.updated_at').bind(day, bbj, CAGE_BY, now));
+    notes.push(`BBJ collected ${(bbj / 100).toFixed(2)}`);
+  }
+  if (stmts.length) await env.DB.batch([...stmts, auditStmt(env, now, user || 'staff', 'report.day', `${day}: ${notes.join(' · ')} (whole business day, from the cage's MIDORI split)`)]);
+}
 
 // ----- Member cards: a card's own number (UID) points to one member. The card stores nothing else. -----
 const cardUid = (v) => { const u = String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return u.length >= 4 && u.length <= 32 ? u : ''; };
@@ -196,6 +227,7 @@ export async function handleCage(req, env, path, now, reply, user, role) {
     }
     const res = await env.DB.batch(stmts);
     if (!res[1].meta.changes) return reply({ error: 'Someone else changed this. Reload and try again.' }, 409);
+    if (coll === 'midori' && data) { try { await midoriToReport(env, id, data, now, user); } catch (e) { try { await auditStmt(env, now, user || 'staff', 'report.day', `${id}: could not copy MIDORI's numbers to the report: ${String(e && e.message || e).slice(0, 150)}`).run(); } catch {} } }
     const meta = await env.DB.prepare('SELECT rev FROM cage_meta WHERE id=1').first();
     return reply({ ok: true, version, rev: meta.rev });
   }
