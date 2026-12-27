@@ -936,16 +936,22 @@ function bbjDialog(view, d) {
 }
 // Today's visitors, optionally for one table only: that table's sessions, buy-in, cash-out and W/L.
 let visitorTable = '';
+// Order: at a table now, then waiting / on hold / not seated yet, then everyone who left, the latest to leave on top.
+function byLeaveTime(list) {
+  const group = (p) => p.playing_now ? 0 : p.waiting_seat || p.not_seated ? 1 : 2;
+  return [...list].sort((a, b) => group(a) - group(b) || (group(a) === 2 ? (b.last_at || 0) - (a.last_at || 0) : 0));
+}
 function visitorsHtml(d) {
   const tablesSeen = [...new Set(d.visitor_list.flatMap((p) => p.segments.map((g) => g.table)))].sort();
   const vt = tablesSeen.includes(visitorTable) ? visitorTable : '';
-  const rows = !vt ? d.visitor_list : d.visitor_list.map((p) => {
+  let rows = !vt ? d.visitor_list : d.visitor_list.map((p) => {
     const segs = p.segments.filter((g) => g.table === vt); if (!segs.length) return null;
     const done = segs.filter((g) => g.cash_out != null), add = (list, k) => list.reduce((a, g) => a + (g[k] || 0), 0);
     return { ...p, segments: segs, sessions: segs.length, play_seconds: add(segs, 'active_seconds'), rest_seconds: add(segs, 'rest_seconds'), buy_in: add(segs, 'buy_in'),
       cash_out: add(done, 'cash_out'), with_cash_out: done.length, busted: done.filter((g) => g.busted).length, missing_cash_out: segs.filter((g) => !g.live && g.cash_out == null && g.buy_in != null).length,
       win_loss: done.length ? add(done, 'cash_out') - add(done, 'buy_in') : null, tables: [vt], playing_now: p.playing_now && p.playing_now.table === vt ? p.playing_now : null };
   }).filter(Boolean);
+  rows = byLeaveTime(rows);
   const sum = (k) => rows.reduce((a, p) => a + (p[k] || 0), 0);
   const anyWl = rows.some((p) => p.win_loss != null), wl = rows.reduce((a, p) => a + (p.win_loss || 0), 0);
   const liveSegs = rows.flatMap((p) => p.segments.filter((g) => g.live)), live = liveSegs.length, liveBuy = liveSegs.reduce((a, g) => a + (g.buy_in || 0), 0);
