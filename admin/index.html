@@ -1747,7 +1747,7 @@ async function viewTickets(view, arg) {
   const href = (p) => '#/tickets?' + new URLSearchParams(Object.fromEntries(Object.entries({ ...f, ...p }).filter(([, v]) => v)));
   const cv = (x) => (x.count ? `<b>${x.count}</b><div class="small muted">${peso(x.value)}</div>` : '<span class="muted">—</span>');
   const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
-  const costNote = { house: '', prize: 'paid by the prize pool / overlay of the tournament that gave it', guest: 'paid by the guest' };
+  const costNote = { house: '', prize: 'Freeroll / tournament prize, already in that tournament\'s cost', guest: 'paid by the guest' };
   const left = (t) => t.days_left < 0 ? '<span class="chip red">past date</span>' : `<span class="chip ${t.days_left <= 7 ? 'red' : t.days_left <= 30 ? 'amber' : 'green'}">${t.days_left === 0 ? 'last day today' : plural(t.days_left, 'day') + ' left'}</span>`;
   const TABS = [['issued', 'Issued', T.issued.count], ['used', 'Used', T.used.count], ['open', 'Not used', T.open_now.count], ['closed', 'Expired / cancelled', T.expired.count + T.voided.count]];
   const words = f.q.trim().toLowerCase(), rows = d.lists[f.tab].filter((t) => (!f.reason || t.reason === f.reason) && (!words || [t.serial, t.member_no, t.member_name, t.source, t.note, t.for_tourney, t.used_tourney, t.used_member_no, t.used_member_name].join(' ').toLowerCase().includes(words)));
@@ -1788,7 +1788,7 @@ async function viewTickets(view, arg) {
       ${d.promos.length ? `<div class="tbl" style="margin-top:14px"><table><thead><tr><th>Point promotion</th><th class="num">Tickets issued</th><th class="num">Players</th><th class="num">Their cash-game hours in the promotion</th><th class="num">Ticket value per hour</th></tr></thead><tbody>
       ${d.promos.map((c) => `<tr><td><b>${esc(c.name)}</b><div class="small muted">${esc(c.from_day)} – ${esc(c.to_day)}</div></td><td class="num">${c.tickets}<div class="small muted">${peso(c.value)}</div></td><td class="num">${c.players}</td><td class="num">${hm(c.seconds)}</td><td class="num"><b>${perHour(c.value, c.seconds)}</b></td></tr>`).join('')}</tbody></table></div>` : ''}</section>` : ''}
     <section class="card"><div class="row between" style="flex-wrap:wrap;gap:10px;margin-bottom:4px"><div class="seg" role="group" aria-label="Which tickets">${TABS.map(([k, l, n]) => `<button type="button" data-tktab="${k}" aria-pressed="${f.tab === k}">${l} ${n}</button>`).join('')}</div>
-      <div class="row" style="flex-wrap:wrap;gap:6px"><select id="tkR" aria-label="Why issued"><option value="">Any reason</option>${Object.entries(d.reasons).map(([k, l]) => `<option value="${k}" ${f.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
+      <div class="row" style="flex-wrap:wrap;gap:6px"><select id="tkR" aria-label="Why issued"><option value="">Any reason</option>${Object.entries(d.reasons).filter(([k]) => k !== 'presale' || f.reason === k || Object.values(d.lists).some((l) => l.some((t) => t.reason === k))).map(([k, l]) => `<option value="${k}" ${f.reason === k ? 'selected' : ''}>${esc(l)}</option>`).join('')}</select>
       <input type="text" id="tkQ" value="${esc(f.q)}" placeholder="Serial, member, tournament"><button class="btn sm" id="tkGo">Show</button><button class="btn sm" id="tkCsv">Export CSV</button></div></div>
     <p class="small muted" style="margin:6px 0 8px">${esc(HINT)}</p>
     <div class="tbl"><table><thead><tr>${COLS.map(([h, , n]) => `<th${n ? ' class="num"' : ''}>${h}</th>`).join('')}</tr></thead><tbody>

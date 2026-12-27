@@ -506,3 +506,11 @@ UPDATE cage_docs SET data='null',deleted=1,version=version+1,rev=(SELECT rev FRO
 INSERT INTO audit_log(at,actor,action,member_id,detail)
  SELECT unixepoch(),'setup','cage.jin-merge-2026-12-23',(SELECT id FROM members WHERE member_no='EV-000044'),'Cage records of JIN EV-000238 moved to EV-000044 (after the member merge); amounts unchanged' WHERE EXISTS (SELECT 1 FROM cage_move_jin);
 DROP TABLE cage_move_jin;
+
+-- 27 Dec 2026 (owner): two Christmas Gift Special Tickets were given without choosing the tournament, so they got the default 90 days.
+-- They ended with the Christmas Gift Tournament (25 Dec). The normal expiry then marks them expired and takes their Rewards cost back.
+-- Runs once: only while the ticket is unused and still has the wrong date.
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT unixepoch(),'setup','ticket.edit',member_id,serial||': valid until 2027-03-24 → 2026-12-25 (ended with the Christmas Gift Tournament; owner, 27 Dec 2026)'
+ FROM tickets WHERE serial IN ('26-12-021-A','26-12-022-N') AND status='issued' AND valid_to='2027-03-24';
+UPDATE tickets SET valid_to='2026-12-25' WHERE serial IN ('26-12-021-A','26-12-022-N') AND status='issued' AND valid_to='2027-03-24';
