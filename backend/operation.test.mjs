@@ -228,7 +228,7 @@ assert.equal((await call('/audit?category=login&q=Maria', 'GET', null, boss)).bo
   await call('/announce', 'POST', { target: 'group' }, maria2);
   assert.equal((await call('/announce', 'GET', null, maria2)).body.last.group.actor, 'Maria'); }
 
-// Bought in at the cage and waiting for a seat: counted on the waiting list in the Telegram post (never twice; not chips on hold).
+// Bought in at the cage and waiting for a seat: counted on the waiting list in the Telegram post (never twice; chips on hold too).
 { const { waitCounts, lineupText } = await import('./operation.mjs');
   const now = Math.floor(clock / 1000), G = '50/100 NLH', G2 = '25/50 NLH';
   const mk = (id, blinds, full, open = true) => ({ id, name: 'T' + id, isRunning: open, blinds, gameType: 'NLH', seats: Array.from({ length: 9 }, (_, i) => ({ id: i + 1, status: full || i < 5 ? 'seated' : 'idle', memberId: full || i < 5 ? `P${id}-${i}` : '' })), sessions: [] });
@@ -247,7 +247,7 @@ assert.equal((await call('/audit?category=login&q=Maria', 'GET', null, boss)).bo
   const last = sql.prepare("SELECT 1 FROM play_sessions WHERE member_id=? AND end_at>=?").get(jid, now - 12 * 3600);
   if (!last) assert.deepEqual(await c([mk(1, '50/100', true), mk(2, '25/50', false)]), [[0, 0], [1, 0]], 'two games: the table with an open seat');
   sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(950,?,'EV-000002','pj',5000,'h',?,'t')").run(jid, now);
-  assert.deepEqual(await c(one), [[0, 0], [0, 0]], 'chips on hold do not count');
+  assert.deepEqual(await c(one), [[1, 0], [0, 0]], 'chips on hold count too');
   sql.prepare('DELETE FROM ppm_holds').run(); sql.prepare('DELETE FROM ppm_waiting').run();
   add(951, now - 13 * 3600); assert.deepEqual(await c(one), [[0, 0], [0, 0]], 'an old buy-in does not count'); sql.prepare('DELETE FROM ppm_waiting').run();
   // Through the API the bot reads.
