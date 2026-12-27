@@ -10,7 +10,7 @@ const DB = { prepare: prep, batch: async (l) => { for (const s of l) await s.run
 let players = 0, open = false, sent = [], clock = 0;
 const PPM_API = { fetch: async (url) => url.includes('/lineup') ? new Response('{}', { status: 500 }) : Response.json({ state: { tableOpen: [false, open, false, false], tableTypes: ['NLH', 'PLO', 'NLH', 'NLH'], games: ['25 / 50', '50 / 100', '50 / 100', '50 / 100'],
   occupied: [0, 1, 2, 3].map((i) => Array.from({ length: 9 }, (_, s) => i === 1 && s < players ? 1 : 0)) } }) };
-globalThis.fetch = async (url, o) => { const b = JSON.parse(o.body); sent.push({ at: clock, chat: b.chat_id, text: b.text }); return Response.json({ ok: true, result: {} }); };
+globalThis.fetch = async (url, o) => { const b = JSON.parse(o.body); sent.push({ at: clock, chat: b.chat_id, text: b.text, method: url.split('/').pop(), id: b.message_id }); return Response.json({ ok: true, result: {} }); };
 const real = Date.now; Date.now = () => clock;
 const T = (d, h, m = 0) => Date.UTC(2026, 11, d, h - 8, m);
 const run = async (from, to, n, isOpen = true) => { players = n; open = isOpen; sent = []; for (clock = from; clock < to; clock += 60e3) await poll({ DB, PPM_API, BOT_TOKEN: 'x' }); return sent.filter((x) => x.chat === '-1'); };
@@ -31,4 +31,7 @@ c = await run(T(27, 7, 40), T(27, 8, 40), 0); assert.equal(c.length, 0, 'open bu
 c = await run(T(27, 8, 40), T(27, 9, 30), 0, false); assert.equal(c.length, 1); assert.match(c[0].text, /THANK YOU/);
 c = await run(T(27, 9, 30), T(27, 9, 35), 1); assert.equal(c.length, 1, 'reopened table announced at once in the late hours');
 c = await run(T(27, 11, 50), T(27, 13), 3); assert.ok(c.length >= 2); assert.match(c.at(-1).text, /3 Players Seated/);
+// One-time notice of 27 Dec: the wrong thank-you is deleted from the channel first, then one notice to each chat that got it.
+{ const i = c.findIndex((x) => x.method === 'deleteMessage'), n = c.filter((x) => /STILL OPEN/.test(x.text)); assert.ok(i >= 0 && i < c.indexOf(n[0])); assert.equal(n.length, 1); assert.equal(c[i].id, 1505);
+  assert.equal(sent.filter((x) => x.chat === '-2' && /STILL OPEN/.test(x.text)).length, 1); assert.equal(sent.filter((x) => x.method === 'deleteMessage').length, 1); }
 Date.now = real; console.log('table posts ok');
