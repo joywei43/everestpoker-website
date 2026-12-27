@@ -109,6 +109,18 @@ assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.
   const js = sql.prepare("SELECT id FROM play_sessions WHERE member_id=? ORDER BY start_at DESC LIMIT 1").get(jid).id;
   sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,6050,0,'cage',0)").run(js);
   j = await jiho(); assert.equal(j.busted, 0); assert.equal(j.on_hold, undefined);
+  // Bought in at the cage but not at a table yet: not busted, no W/L.
+  doc('players', 'pd', { name: 'Da Pao' }); ent('c10', 'buyin', 'pd', 20000, 'cash', '21:50');
+  let dp = await call('/operation', 'GET', null, boss); const bustedBefore = dp.body.money.busted; dp = dp.body.visitor_list.find((v) => v.name === 'Da Pao');
+  assert.equal(dp.not_seated, true); assert.equal(dp.no_ppm, true); assert.equal(dp.busted, 0); assert.equal(dp.win_loss, null); assert.equal(dp.with_cash_out, 0); assert.equal(dp.buy_in, 20000);
+  // The same day looked at later: the cage W/L stays (as in the close report), still never "busted".
+  { const c0 = clock, openRuns = sql.prepare('SELECT run_key FROM table_runs WHERE closed_at IS NULL').all().map((r) => r.run_key);
+    sql.prepare('UPDATE table_runs SET closed_at=? WHERE closed_at IS NULL').run(at('2026-11-03 03:00:00') / 1000); clock = at('2026-11-04 14:00:00'); await relogin();
+    dp = (await call('/operation?day=2026-11-02', 'GET', null, boss)).body; assert.equal(dp.is_today, false); dp = dp.visitor_list.find((v) => v.name === 'Da Pao');
+    assert.equal(dp.not_seated, undefined); assert.equal(dp.busted, 0); assert.equal(dp.win_loss, -20000);
+    for (const k of openRuns) sql.prepare('UPDATE table_runs SET closed_at=NULL WHERE run_key=?').run(k);
+    clock = c0; await relogin(); }
+  assert.equal((await call('/operation', 'GET', null, boss)).body.money.busted, bustedBefore);
   // Busted, then bought in again and playing: the first game is not shown as busted (also with one table selected).
   sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) SELECT ps.id,0,1,'t',0 FROM play_sessions ps JOIN members m ON m.id=ps.member_id WHERE m.member_no='EV-000001' ON CONFLICT(session_id) DO UPDATE SET cash_out=0,busted=1").run();
   const again = (await call('/operation', 'GET', null, boss)).body.visitor_list.find((v) => v.member_no === 'EV-000001');
