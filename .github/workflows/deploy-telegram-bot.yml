@@ -29,7 +29,7 @@ jobs:
       - name: Check the code loads
         run: node --input-type=module -e "await import('./telegram-bot/worker.js'); console.log('ok')"
       - name: Tournament notice tests
-        run: node telegram-bot/tourney.test.mjs
+        run: node telegram-bot/tourney.test.mjs && node telegram-bot/tables.test.mjs
       - name: Upload
         run: |
           set -e
