@@ -4,6 +4,7 @@
 //        cash-out of a seated player → the seat is left with that cash-out (session written as at Leave).
 //   GET  /ppm/waiting     players waiting for a seat (shown in PPM as a pop-up and on the cage desk)
 //   POST /ppm/seat        {id, table_id, seat_id} seat a waiting player (PPM or the cage desk)
+//   POST /ppm/waiting/:id/cash-out {cancel}  not playing: ask the cage to cash him out (he stays listed until the cage pays)
 //   POST /ppm/waiting/:id/remove   take someone off the waiting list (e.g. left without playing)
 //   POST /ppm/hold        {table_id, seat_id, amount} PPM "Hold chips": the seat is left (cash-out = the chips), the player waits for a seat
 //                         marked HOLD, and the cage gets a chip_hold entry. Cage events: kind 'hold' (same, the cage wrote its entry),
@@ -90,7 +91,7 @@ async function findSeat(env, ts, memberId) {
 }
 const memberRow = (env, no) => env.DB.prepare('SELECT * FROM members WHERE member_no=? COLLATE NOCASE').bind(normNo(no)).first();
 
-export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || path === '/ppm/hold' || path === '/ppm/undo-leave' || /^\/ppm\/waiting\/\d+\/remove$/.test(path);
+export const isPpmLinkPath = (path) => path === '/ppm/waiting' || path === '/ppm/cage-event' || path === '/ppm/seat' || path === '/ppm/hold' || path === '/ppm/undo-leave' || /^\/ppm\/waiting\/\d+\/(remove|cash-out)$/.test(path);
 
 // Cage business day turns at noon (Manila).
 const cageDay = (ms) => ppmLocal(ms - 12 * 3600e3).slice(0, 10);
@@ -187,7 +188,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
   const body = req.method === 'POST' ? await req.json().catch(() => ({})) : null;
 
   if (path === '/ppm/waiting' && req.method === 'GET') {
-    const rows = (await env.DB.prepare("SELECT w.id,w.member_no,w.name,w.amount,w.created_at,w.created_by,m.nationality,m.nickname,h.amount AS hold_amount FROM ppm_waiting w LEFT JOIN members m ON m.id=w.member_id LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL WHERE w.status='waiting' ORDER BY w.created_at,w.id LIMIT 50").all()).results || [];
+    const rows = (await env.DB.prepare("SELECT w.id,w.member_no,w.name,w.amount,w.created_at,w.created_by,m.nationality,m.nickname,h.amount AS hold_amount,o.asked_at AS cashout_at,o.asked_by AS cashout_by FROM ppm_waiting w LEFT JOIN ppm_waiting_out o ON o.waiting_id=w.id LEFT JOIN members m ON m.id=w.member_id LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL WHERE w.status='waiting' ORDER BY w.created_at,w.id LIMIT 50").all()).results || [];
     return reply({ waiting: rows });
   }
 
@@ -236,6 +237,8 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
         const w = await env.DB.prepare("SELECT id FROM ppm_waiting WHERE member_id=? AND status='waiting'").bind(m.id).first();
         if (w) await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=MAX(0,amount+?) WHERE id=?').bind(amount, w.id),
           env.DB.prepare('UPDATE ppm_holds SET amount=MAX(0,amount+?) WHERE waiting_id=? AND release_entry IS NULL').bind(amount, w.id)]);
+        // The whole buy-in was removed at the cage (entered by mistake): nothing left to seat.
+        if (w) await env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=? WHERE id=? AND amount=0 AND status='waiting' AND id NOT IN (SELECT waiting_id FROM ppm_holds WHERE release_entry IS NULL AND amount>0)").bind(nowSec, w.id).run();
         let ls = null;
         if (!w && (ls = await lastSession())) await env.DB.prepare('UPDATE play_sessions SET buy_in=MAX(0,COALESCE(buy_in,0)+?) WHERE id=?').bind(amount, ls.id).run();
         result = { action: w ? 'adjusted_waiting' : ls ? 'session_updated' : 'not_seated' };
@@ -254,7 +257,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       });
       if (out.action === 'waiting') {
         const w = await env.DB.prepare("SELECT id FROM ppm_waiting WHERE member_id=? AND status='waiting'").bind(m.id).first();
-        if (w) await env.DB.prepare('UPDATE ppm_waiting SET amount=amount+? WHERE id=?').bind(amount, w.id).run();
+        if (w) await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=amount+? WHERE id=?').bind(amount, w.id), env.DB.prepare('DELETE FROM ppm_waiting_out WHERE waiting_id=?').bind(w.id)]); // buys in again = he plays
         else await env.DB.prepare("INSERT INTO ppm_waiting(member_id,member_no,name,amount,status,created_at,created_by) VALUES(?,?,?,?,'waiting',?,?)").bind(m.id, m.member_no, name, amount, nowSec, str(user || 'cage', 60)).run();
         result = { action: 'waiting' };
       } else result = { action: 'addon', table: out.table, seat: out.seat };
@@ -266,12 +269,14 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
         const i = at.t.seats.findIndex((x) => x.id === at.s.id); at.t.seats[i] = emptySeat(at.s.id);
         return { changed: true, action: 'left', table: at.t.name, seat: at.s.id };
       });
-      // Bought in but never seated, then cashed out: off the waiting list.
+      // Bought in but never seated, then cashed out: off the waiting list. That money was never on a table, so it does not touch his last game.
+      const unplayed = out.action === 'left' ? 0 : Number((await env.DB.prepare("SELECT COALESCE(SUM(w.amount-COALESCE(h.amount,0)),0) n FROM ppm_waiting w LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL WHERE w.member_id=? AND w.status='waiting'").bind(m.id).first()).n) || 0;
+      const played = Math.max(0, amount - Math.max(0, unplayed));
       await env.DB.prepare("UPDATE ppm_waiting SET status='gone',seated_at=? WHERE member_id=? AND status='waiting' AND id NOT IN (SELECT waiting_id FROM ppm_holds WHERE release_entry IS NULL)").bind(nowSec, m.id).run();
       let ls = null;
-      if (out.action !== 'left' && (ls = await lastSession())) await env.DB.batch([
+      if (out.action !== 'left' && (played > 0 || !unplayed) && (ls = await lastSession())) await env.DB.batch([
         env.DB.prepare("INSERT OR IGNORE INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,0,0,'cage',?)").bind(ls.id, nowSec),
-        env.DB.prepare("UPDATE session_results SET cash_out=cash_out+?,busted=0,entered_by='cage',updated_at=? WHERE session_id=?").bind(amount, nowSec, ls.id),
+        env.DB.prepare("UPDATE session_results SET cash_out=cash_out+?,busted=0,entered_by='cage',updated_at=? WHERE session_id=?").bind(played, nowSec, ls.id),
       ]);
       result = out.action === 'left' ? { action: 'left', table: out.table, seat: out.seat } : ls ? { action: 'session_updated' } : { action: 'not_seated' };
     }
@@ -324,6 +329,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
       env.DB.prepare("UPDATE ppm_waiting SET status='seated',seated_at=?,seated_by=?,table_name=?,seat=? WHERE id=? AND status='waiting'").bind(nowSec, str(user || '', 60), out.table, seatId, id),
       auditStmt(env, nowSec, user || 'staff', 'ppm.seat', `${w.name} #${w.member_no} seated at ${out.table} #${seatId} (buy-in ₱${w.amount} from the cage)`, w.member_id),
     ]);
+    await env.DB.prepare('DELETE FROM ppm_waiting_out WHERE waiting_id=?').bind(id).run();
     // Back from hold: the chips leave the hold tray (cage chip_release, written once).
     const h = await env.DB.prepare('SELECT * FROM ppm_holds WHERE waiting_id=? AND release_entry IS NULL').bind(id).first();
     if (h) {
@@ -337,6 +343,19 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
   if (path === '/ppm/undo-leave' && req.method === 'POST') {
     const r = await undoLeave(env, nowSec, user, body || {});
     return reply(r.error ? { error: r.error, code: r.code } : r, r.error ? 409 : 200);
+  }
+
+  const co = /^\/ppm\/waiting\/(\d+)\/cash-out$/.exec(path);
+  if (co && req.method === 'POST') {
+    const w = await env.DB.prepare('SELECT * FROM ppm_waiting WHERE id=?').bind(Number(co[1])).first();
+    if (!w || w.status !== 'waiting') return reply({ error: 'This player is no longer waiting.' }, 409);
+    const cancel = !!(body && body.cancel);
+    await env.DB.batch([
+      cancel ? env.DB.prepare('DELETE FROM ppm_waiting_out WHERE waiting_id=?').bind(w.id)
+        : env.DB.prepare('INSERT OR IGNORE INTO ppm_waiting_out(waiting_id,asked_at,asked_by) VALUES(?,?,?)').bind(w.id, nowSec, str(user || '', 60)),
+      auditStmt(env, nowSec, user || 'staff', cancel ? 'ppm.not_playing_cancel' : 'ppm.not_playing', `${w.name} #${w.member_no} ${cancel ? 'back on the waiting-for-a-seat list' : `is not playing: cash out ₱${w.amount} at the cage`}`, w.member_id),
+    ]);
+    return reply({ ok: true });
   }
 
   const rm = /^\/ppm\/waiting\/(\d+)\/remove$/.exec(path);

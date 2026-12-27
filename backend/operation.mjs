@@ -98,14 +98,14 @@ export async function cageMoney(env, fromDay, toDay) {
 
 // How many are waiting per game: the waiting list, plus players who bought in at the cage and still wait for a seat in PPM.
 // Nobody is counted twice: a bought-in player already on the list counts once (and "on the way" becomes waiting in the room).
-// Chips on hold count too (he waits for a seat). A buy-in or hold older than 12 hours does not count.
+// Chips on hold count too (he waits for a seat). "Not playing" (waits for his cash-out) does not. A buy-in or hold older than 12 hours does not count.
 // A buy-in has no game: his last game of the past 12 hours if it still runs, else a table with an open seat, else the first table.
 export async function waitCounts(env, ts, queue, now) {
   const gameOf = (t) => `${t.blinds || ''} ${t.gameType || ''}`.trim(), counts = {};
   const at = (g) => (counts[g] ||= { waiting: 0, on_way: 0 });
   const running = ts.filter((t) => t.isRunning), seated = seatedPlayers(ts);
   const bought = !running.length ? [] : (await all(env.DB.prepare(`SELECT w.member_no, w.name, (SELECT TRIM(ps.blinds||' '||ps.game_type) FROM play_sessions ps WHERE ps.member_id=w.member_id AND ps.end_at>=? ORDER BY ps.end_at DESC LIMIT 1) last_game
-    FROM ppm_waiting w WHERE w.status='waiting' AND w.created_at>=?`).bind(now - 12 * HOUR, now - 12 * HOUR)))
+    FROM ppm_waiting w WHERE w.status='waiting' AND w.created_at>=? AND w.id NOT IN (SELECT waiting_id FROM ppm_waiting_out)`).bind(now - 12 * HOUR, now - 12 * HOUR)))
     .map((w) => ({ ...keyOf(w.name, w.member_no), last_game: w.last_game })).filter((w) => !seated.some((s) => samePerson(s, w)));
   const listed = new Set();
   for (const q of queue) {

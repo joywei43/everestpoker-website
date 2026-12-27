@@ -258,6 +258,7 @@ assert.equal((await call('/audit?category=login&q=Maria', 'GET', null, boss)).bo
   assert.deepEqual(await c([mk(1, '50/100', true, false)]), [[0, 0], [0, 0]], 'no table running');
   const last = sql.prepare("SELECT 1 FROM play_sessions WHERE member_id=? AND end_at>=?").get(jid, now - 12 * 3600);
   if (!last) assert.deepEqual(await c([mk(1, '50/100', true), mk(2, '25/50', false)]), [[0, 0], [1, 0]], 'two games: the table with an open seat');
+  sql.prepare('INSERT INTO ppm_waiting_out(waiting_id,asked_at) VALUES(950,?)').run(now); assert.deepEqual(await c(one), [[0, 0], [0, 0]], 'not playing: not waiting'); sql.prepare('DELETE FROM ppm_waiting_out').run();
   sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(950,?,'EV-000002','pj',5000,'h',?,'t')").run(jid, now);
   assert.deepEqual(await c(one), [[1, 0], [0, 0]], 'chips on hold count too');
   sql.prepare('DELETE FROM ppm_holds').run(); sql.prepare('DELETE FROM ppm_waiting').run();
