@@ -9,7 +9,7 @@ const numberOf = (name, memberNo) => {
   return (NUM.exec(s) || BARE.exec(s) || [])[1] || null;
 };
 const baseName = (name) => String(name || '').replace(NUM, '').replace(BARE, '').trim().replace(/\s+/g, ' ').toLowerCase();
-const keyOf = (name, memberNo) => ({ no: numberOf(name, memberNo), name: baseName(name) });
+export const keyOf = (name, memberNo) => ({ no: numberOf(name, memberNo), name: baseName(name) });
 export const samePerson = (a, b) => (a.no && b.no ? a.no === b.no : !!a.name && a.name === b.name);
 
 // Everyone sitting at a PPM table now.

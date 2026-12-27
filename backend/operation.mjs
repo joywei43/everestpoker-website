@@ -2,6 +2,7 @@
 // Business day D starts at 12:00 Manila, or earlier if a table opened (or a session started) between 06:00 and 12:00 that day.
 // It ends when business day D+1 starts. Sessions belong to the business day in which they started.
 import { str, localDate, dayStart, ppmTime, normNo, liveSeatPlayers, liveSeats, displayName } from './members.mjs';
+import { keyOf, samePerson, seatedPlayers } from './waitguard.mjs';
 
 const HOUR = 3600, DAY = 86400;
 const all = async (stmt) => (await stmt.all()).results || [];
@@ -95,6 +96,31 @@ export async function cageMoney(env, fromDay, toDay) {
   return days;
 }
 
+// How many are waiting per game: the waiting list, plus players who bought in at the cage and still wait for a seat in PPM.
+// Nobody is counted twice: a bought-in player already on the list counts once (and "on the way" becomes waiting in the room).
+// Chips on hold count too (he waits for a seat). A buy-in or hold older than 12 hours does not count.
+// A buy-in has no game: his last game of the past 12 hours if it still runs, else a table with an open seat, else the first table.
+export async function waitCounts(env, ts, queue, now) {
+  const gameOf = (t) => `${t.blinds || ''} ${t.gameType || ''}`.trim(), counts = {};
+  const at = (g) => (counts[g] ||= { waiting: 0, on_way: 0 });
+  const running = ts.filter((t) => t.isRunning), seated = seatedPlayers(ts);
+  const bought = !running.length ? [] : (await all(env.DB.prepare(`SELECT w.member_no, w.name, (SELECT TRIM(ps.blinds||' '||ps.game_type) FROM play_sessions ps WHERE ps.member_id=w.member_id AND ps.end_at>=? ORDER BY ps.end_at DESC LIMIT 1) last_game
+    FROM ppm_waiting w WHERE w.status='waiting' AND w.created_at>=?`).bind(now - 12 * HOUR, now - 12 * HOUR)))
+    .map((w) => ({ ...keyOf(w.name, w.member_no), last_game: w.last_game })).filter((w) => !seated.some((s) => samePerson(s, w)));
+  const listed = new Set();
+  for (const q of queue) {
+    const k = keyOf(q.name, q.member_no), here = bought.filter((w) => samePerson(k, w));
+    here.forEach((w) => listed.add(w));
+    if (q.onWay && !here.length) at(q.game).on_way++; else at(q.game).waiting++;
+  }
+  for (const w of bought) {
+    if (listed.has(w)) continue;
+    const t = running.find((x) => gameOf(x) === w.last_game) || running.find((x) => (x.seats || []).some((s) => s.status === 'idle')) || running[0];
+    at(gameOf(t)).waiting++;
+  }
+  return (g) => counts[g] || { waiting: 0, on_way: 0 };
+}
+
 // Everyone signed in can see the operation report; corrections stay with managers.
 export async function handleOperation(req, env, now, reply, role) {
   const url = new URL(req.url);
@@ -105,6 +131,7 @@ export async function handleOperation(req, env, now, reply, role) {
   const ppmRow = await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first();
   const room = await env.DB.prepare('SELECT data FROM room WHERE id=1').first();
   const queue = room ? (JSON.parse(room.data).queue || []) : [];
+  const waitOf = await waitCounts(env, ppmRow ? JSON.parse(ppmRow.data) : [], queue, now);
   const tables = [];
   let liveBuyIn = 0, livePlayers = 0, liveSeconds = 0, liveRest = 0;
   const liveRefs = new Set();
@@ -126,7 +153,7 @@ export async function handleOperation(req, env, now, reply, role) {
     }
     if (bd.is_today) { liveBuyIn += buyIn; livePlayers += players.length; }
     tables.push({ name: t.name || 'T' + t.id, running: !!t.isRunning, game_type: t.gameType || '', blinds: t.blinds || '', seated, resting, empty: 9 - seated - resting,
-      opened_at: t.isRunning && t.openedAt ? ppmTime(t.openedAt) : null, run_seconds: Math.round(elapsed), buy_in_on_table: buyIn, waiting: queue.filter((q) => q.game === game && !q.onWay).length, on_way: queue.filter((q) => q.game === game && q.onWay).length });
+      opened_at: t.isRunning && t.openedAt ? ppmTime(t.openedAt) : null, run_seconds: Math.round(elapsed), buy_in_on_table: buyIn, waiting: waitOf(game).waiting, on_way: waitOf(game).on_way });
   }
 
   // Who is sitting where right now, with their member profile.
@@ -330,6 +357,7 @@ export async function handleAnnounce(req, env, now, reply, user, skipLast = fals
   const ppmRow = await env.DB.prepare('SELECT data FROM ppm WHERE id=1').first();
   const room = await env.DB.prepare('SELECT data FROM room WHERE id=1').first();
   const queue = room ? (JSON.parse(room.data).queue || []) : [];
+  const waitOf = await waitCounts(env, ppmRow ? JSON.parse(ppmRow.data) : [], queue, now);
   const players = await liveSeatPlayers(env);
   const tables = [];
   for (const t of ppmRow ? JSON.parse(ppmRow.data) : []) {
@@ -344,7 +372,7 @@ export async function handleAnnounce(req, env, now, reply, user, skipLast = fals
     tables.push({ name, number: name.replace(/^T/i, ''), blinds: t.blinds || '', game_type: t.gameType || '', players: here.length, open_seats: Math.max(0, 9 - here.length),
       nationalities: Object.entries(counts).map(([k, n]) => ({ nationality: k, count: n })).sort((a, b) => (a.nationality === '') - (b.nationality === '') || b.count - a.count || a.nationality.localeCompare(b.nationality)),
       // Waiting in the room vs reserved and on the way (on the way does not read as someone refusing the open table).
-      waiting: queue.filter((q) => q.game === game && !q.onWay).length, on_way: queue.filter((q) => q.game === game && q.onWay).length });
+      waiting: waitOf(game).waiting, on_way: waitOf(game).on_way });
   }
   if (skipLast) return reply({ now, tables });
   const lastFor = (t) => env.DB.prepare("SELECT at, actor FROM audit_log WHERE action='telegram.copy' AND detail LIKE ? ORDER BY action, id DESC LIMIT 1").bind('%' + TARGETS[t]).first();
