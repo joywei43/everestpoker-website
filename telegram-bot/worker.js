@@ -341,6 +341,29 @@ async function leased(db,fn) {
   try{await fn();return true;}finally{await db.prepare('UPDATE bot_runtime SET lease=NULL,lease_until=0 WHERE id=1 AND lease=?').bind(token).run();}
 }
 
+// One time, 27 Dec 2026 (user): the thank-you post went out while the room was still open. Take it off the channel and
+// tell everyone who got it that we are open. Runs once, 11:00-12:59 Manila that day, and only while a table is open.
+export const STILL_OPEN = `♠️ WE'RE STILL OPEN! ♠️
+
+The action continues at Everest Poker Room.
+Players are welcome to join our early games! 🃏
+
+www.everestpokerroom.com/waiting-list
+📍 Midori Casino 2F, Clark
+📞 Contact: @midoripokerroom`;
+async function stillOpenOnce(env,time) {
+  const db=env.DB,local=new Date((time+8*3600)*1000).toISOString();
+  if(local.slice(0,10)!=='2026-12-27'||!['11','12'].includes(local.slice(11,13)))return;
+  if(await setting(db,'once:still-open-2026-12-27'))return;
+  const snapshot=JSON.parse((await db.prepare('SELECT data FROM bot_runtime WHERE id=1').first()).data);
+  if(!snapshot.tables?.some(t=>t.open))return;
+  const got=(await db.prepare("SELECT target FROM bot_jobs WHERE id LIKE 'thanks:2026-12-27:%' AND status='sent'").all()).results;
+  if(!got.length)return;
+  const channel=await db.prepare("SELECT id FROM bot_destinations WHERE kind='channel'").first();
+  const gone=channel?await telegram(env,'deleteMessage',{chat_id:channel.id,message_id:1505}):null;
+  await db.batch([set(db,'once:still-open-2026-12-27',gone?.ok?'deleted':'delete failed '+(gone?.code??'')),...got.map(g=>job(db,`still-open:2026-12-27:${g.target}`,g.target,'common',STILL_OPEN,time))]);
+}
+
 export async function poll(env) {
   const db=env.DB;
   if(await setting(db,'connected')!=='1')return;
@@ -384,6 +407,7 @@ export async function poll(env) {
     }catch{console.error('Table update failed; will retry next minute.');}
     // Tournament notices (own switch: /tourneyon /tourneyoff; also needs /updateson).
     if(await setting(db,'enabled')==='1') try{await tourneyPoll(env,time);}catch{console.error('Tournament notices failed; will retry next minute.');}
+    try{await stillOpenOnce(env,time);}catch{console.error('One-time notice failed; will retry next minute.');}
     await flush(env);
     // Old-row cleanup once an hour, not every minute: each run scans the tables and D1 counts every row read.
     if(Math.floor(time/60)%60===0)await db.batch([db.prepare("DELETE FROM bot_settings WHERE key LIKE 'tourney:%' AND json_extract(value,'$.day')<?").bind(new Date((time-3*86400+8*3600)*1000).toISOString().slice(0,10)),db.prepare('DELETE FROM bot_updates WHERE created<?').bind(time-7*86400),db.prepare("DELETE FROM bot_jobs WHERE created<? AND status!='pending'").bind(time-7*86400)]);
