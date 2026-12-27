@@ -59,7 +59,12 @@ r = await call('/ppm/cage-event', 'POST', { key: 'adj2', kind: 'buyin', member_n
 await call('/ppm/cage-event', 'POST', { key: 'adj3', kind: 'adjust', member_no: A, amount: 6000 }, mary);
 assert.equal((await call('/ppm', 'GET', null, mary)).body.tables[0].seats[6].buyInAmount, 16000);
 // New player: waiting for a seat; a second buy-in before seating adds up.
+// On the waiting list as "On the way": the buy-in makes him waiting in house; others stay as they are.
+{ const st = JSON.parse(sql.prepare('SELECT data FROM room WHERE id=1').get().data); st.queue = [{ num: 1, name: `B (${B.slice(-6)})`, member_no: B.slice(-6), game: '50 / 100 NLH', onWay: true }, { num: 2, name: 'Other', game: '50 / 100 NLH', onWay: true }];
+  sql.prepare('UPDATE room SET data=? WHERE id=1').run(JSON.stringify(st)); }
 r = await call('/ppm/cage-event', 'POST', { key: 'e2', kind: 'buyin', member_no: B, amount: 5000 }, mary);
+{ const st = JSON.parse(sql.prepare('SELECT data FROM room WHERE id=1').get().data); assert.equal(st.queue[0].onWay, undefined, 'in house after the buy-in'); assert.equal(st.queue[1].onWay, true);
+  assert.ok(sql.prepare("SELECT 1 FROM audit_log WHERE action='wait.arrived'").get()); st.queue = []; sql.prepare('UPDATE room SET data=? WHERE id=1').run(JSON.stringify(st)); }
 assert.equal(r.body.result.action, 'waiting');
 await call('/ppm/cage-event', 'POST', { key: 'e3', kind: 'buyin', member_no: B, amount: 2000 }, mary);
 let w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting;
