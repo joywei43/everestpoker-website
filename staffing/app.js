@@ -262,7 +262,7 @@ function lateDialog(view, day, plan, name) {
   const start = (C.lateOf(plan, ctx(), name, '00:00') || {}).start || '';
   let dlg = document.getElementById('latedlg'); if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'latedlg'; document.body.appendChild(dlg); }
   dlg.innerHTML = `<form method="dialog"><h2>Late · ${esc(name)}</h2><p class="sub">${fmtDay(day)} · shift starts ${esc(start || '—')}</p>
-    <label class="f">Arrived at<input type="time" name="arrived" required value="${esc(m.in || (day === bizToday() ? manilaNow().time : start))}"></label>
+    <label class="f">Arrived at<input type="time" name="arrived" required value="${esc((m.status === 'late' && m.in) || (day === bizToday() ? manilaNow().time : start))}"></label>
     <div id="latem" style="font-size:22px;font-weight:700;color:var(--red)"></div>
     <label class="f">Note (optional)<input type="text" name="note" maxlength="200" value="${esc(m.lateNote || '')}"></label>
     <div class="row between"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="lateok">Save</button></div></form>`;
