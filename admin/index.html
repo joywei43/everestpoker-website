@@ -412,16 +412,17 @@ async function viewMember(view, no) {
           <div class="small">${perHour(s30.rewards, s30.secs)} per play hour</div><div class="small muted" style="margin-top:4px">All time: ${peso(sAll.rewards)}</div>${sAll.rewards_pending ? `<div class="small" style="margin-top:4px;color:var(--amber)">${peso(sAll.rewards_pending)} waiting for a manager</div>` : ''}</div>
         <div style="flex:2 1 300px;display:flex;flex-direction:column;gap:8px;justify-content:center">${byType.map((x) => `<div class="row small" style="flex-wrap:nowrap"><span style="width:100px">${TYPES[x.t]}</span><div class="bar"><i style="width:${Math.round(x.amt / maxType * 100)}%"></i></div><b style="width:90px;text-align:right">${peso(x.amt)}</b></div>`).join('') || '<span class="muted small">No rewards in the last 30 days.</span>'}</div>
       </div>
-      <form id="rf" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
+      ${CAGE_REWARD_NOTE}
+      ${isManager() ? `<form id="rf" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
         <label class="f">Type<select name="type" required>${ISSUE_TYPES.map((k) => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
         <label class="f">Value (₱)<input type="number" name="amount" min="0" step="1" required></label>
         <label class="f">Date<input type="date" name="date" value="${today()}" max="${today()}"></label>
         <label class="f wide">Detail<input type="text" name="detail" maxlength="200" placeholder="e.g. PromoChip code, Midori 1 night, airport transfer"></label>
         <label class="f">Recorded by<input type="text" name="recorded_by" value="${esc(staff)}" required maxlength="60"></label>
-        ${isManager() ? '<label class="f">Approved by' + approverSelect('approved_by', approvers) + '</label>' : '<div class="small muted" style="align-self:end">A manager will approve this.</div>'}
+        <label class="f">Approved by${approverSelect('approved_by', approvers)}</label>
         <div style="align-self:end"><button class="btn primary">Record reward</button></div>
         <div id="rmsg" style="grid-column:1/-1"></div>
-      </form>
+      </form>` : ''}
       <div class="tbl"><table><thead><tr><th>Date</th><th>Type</th><th>Detail</th><th class="num">Value</th><th>Charged to</th><th>Recorded · approved</th><th></th></tr></thead><tbody>
       ${data.rewards.map((r) => `<tr data-given="${r.given_at}" style="${r.voided ? 'opacity:.55;text-decoration:line-through' : ''}"><td>${day(r.given_at)}</td><td><span class="chip ${TYPE_CHIP[r.type]}">${TYPES[r.type]}</span></td><td>${esc(r.detail)}${r.voided ? `<div class="small" style="text-decoration:none">Voided: ${esc(r.void_reason)}</div>` : ''}</td><td class="num"><b>${peso(r.amount)}</b></td><td>${groupChip(r.group_name)}</td><td class="muted">${esc(r.recorded_by)}${r.approved_at ? ' · ' + esc(r.approved_by) : (r.voided ? '' : ' · <span class="chip amber">Waiting</span>')}</td><td class="row" style="flex-wrap:nowrap">${!r.voided && !r.approved_at && isManager() ? `<button class="btn sm primary" data-approve="${r.id}">Approve</button>` : ''}${!r.voided && isMaster() ? `<button class="btn sm" data-void="${r.id}">Void</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nothing recorded yet.</td></tr>'}
       </tbody></table></div>
@@ -503,7 +504,7 @@ async function viewMember(view, no) {
     try { const r = await api('/members/' + encodeURIComponent(no) + '/group', 'POST', { group_id: g, note, staff: who }); groupsCache = null; if (r.requested) { flash(view.querySelector('#gmsg'), 'Sent to the owner for approval (Approvals page).', 'ok'); showPend(); } else reload(); }
     catch (err) { flash(view.querySelector('#gmsg'), err.message, 'err'); }
   };
-  view.querySelector('#rf').onsubmit = async (e) => {
+  if (isManager()) view.querySelector('#rf').onsubmit = async (e) => {
     e.preventDefault(); const f = e.target;
     const body = { type: f.type.value, amount: Number(f.amount.value), date: f.date.value, detail: f.detail.value, recorded_by: f.recorded_by.value, approved_by: f.approved_by ? f.approved_by.value : '' };
     if (body.type === 'promo_cash' && !confirm(`Record a cash reward of ${peso(body.amount)} for ${m.name}?`)) return;
@@ -1621,6 +1622,8 @@ async function viewApprovals(view) {
 }
 
 // ---------- Rewards: issue comps (record only; the cage records its own payouts) ----------
+// Staff record rewards at the Cage; Admin only shows them (managers can still issue one here).
+const CAGE_REWARD_NOTE = `<div class="msg" style="background:#fff4d6;color:#7a5a12"><b>Please record rewards at the Cage</b> (Rakeback, Food and Beverage, Promotion-Cash, Promotion-Chip, Grab, etc.): <a href="../cage/" target="_blank" rel="noopener">Cage ↗</a> → tap the card or pick the member → Rewards. They show here by themselves, so do not enter them twice.</div>`;
 async function viewRewards(view) {
   const approvers = isManager() ? await loadApprovers() : [];
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || monthRange(0)[0];
@@ -1629,8 +1632,9 @@ async function viewRewards(view) {
   const promoOpts = (pc.campaigns || []).filter((c) => c.active && c.from_day <= today() && c.to_day >= today()).flatMap((c) => c.options.filter((o) => o.kind !== 'item' && o.reward_type === 'tournament_ticket').map((o) => ({ cid: c.id, key: o.key, label: `${c.name}: ${o.name} · ${o.points} pts · ${peso(o.value)}`, value: o.value })));
   const live = data.rewards.filter((r) => !r.voided), tot = live.reduce((a, r) => a + r.amount, 0), byType = {};
   for (const r of live) { const k = TYPES[r.type] || r.type; byType[k] = (byType[k] || 0) + r.amount; }
-  view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Record a comp given to a member. This is the reward record only. If the cage pays cash or chips for it, the cage records that itself (Operation → Player comps).</p></div>
-    <section class="card"><h2 style="margin-bottom:10px">Issue comp</h2><form id="rwForm" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
+  view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Every comp given to a member.</p></div>
+    ${CAGE_REWARD_NOTE}
+    ${isManager() ? `<section class="card"><h2>Issue comp</h2><p class="small muted" style="margin:4px 0 10px">Managers only, for what is not given at the Cage (hotel, flights, tournament tickets). This is the reward record only: no cash or chips move.</p><form id="rwForm" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
       <label class="f" style="position:relative">Member<input type="text" id="rwMember" placeholder="Member number or name"></label>
       <div class="f" style="align-self:end"><button type="button" class="btn sm" id="rwAdd" title="Give the same comp to several members">+ Add member</button></div>
       <div class="small" id="rwList" style="grid-column:1/-1" hidden></div>
@@ -1643,12 +1647,12 @@ async function viewRewards(view) {
         <label class="f">How many tickets<input type="number" min="1" max="20" step="1" id="rwTkQty" value="1"></label>
         <label class="f">Valid until<input type="date" id="rwTkValid" min="${today()}" value="${new Date(Date.parse(today() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10)}"></label>
         <label class="f" id="rwTkOnlyL">Only for (optional)<input type="text" id="rwTkOnly" maxlength="80" placeholder="e.g. SuperSunday — empty = any tournament"></label>
-        <div class="small muted" style="grid-column:1/-1">Each ticket gets a serial number to write on the paper ticket (Admin → Tickets). Anyone holding it may use it; it pays a Buy-in, Re-Entry or Add-on up to its value. Not used by the date: the cost is taken back.${isManager() ? '' : ' <b>Only a manager can issue tournament tickets.</b>'}</div>
+        <div class="small muted" style="grid-column:1/-1">Each ticket gets a serial number to write on the paper ticket (Admin → Tickets). Anyone holding it may use it; it pays a Buy-in, Re-Entry or Add-on up to its value. Not used by the date: the cost is taken back.</div>
       </div>
       <label class="f">Date<input id="rwDate" type="date" value="${today()}" max="${today()}"></label>
       <label class="f wide">Detail<input type="text" maxlength="180" id="rwDetail" placeholder="e.g. Manila → Cebu flight, hotel to club taxi, PromoChip code" required></label>
-      ${isManager() ? `<label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>` : '<div class="small muted">A manager approves it before it counts in cost totals.</div>'}
-      <div style="align-self:end"><button class="btn primary">Issue comp</button></div></form><div id="rwMsg"></div></section>
+      <label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>
+      <div style="align-self:end"><button class="btn primary">Issue comp</button></div></form><div id="rwMsg"></div></section>` : ''}
     <div class="grid">${tile('Comps ' + from + ' – ' + to, peso(tot), live.length + ' rewards')}${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => tile(esc(k), peso(v), '')).join('')}</div>
     <section class="card"><div class="row between"><h2>Issued</h2><div class="row"><input type="date" id="rwFrom" value="${from}"> – <input type="date" id="rwTo" value="${to}"><button class="btn sm" id="rwGo">Show</button><button type="button" class="btn sm" data-rwm="0">This month</button><button type="button" class="btn sm" data-rwm="-1">Last month</button></div></div>
     <div class="tbl"><table><thead><tr><th>Date</th><th>Member</th><th>Type</th><th>Detail</th><th class="num">Value</th><th>Recorded · approved</th><th></th></tr></thead><tbody>
@@ -1658,6 +1662,9 @@ async function viewRewards(view) {
       <td>${isMaster() && !r.voided ? `<button class="btn sm" data-void="${r.id}">Void</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No rewards in these dates.</td></tr>'}
     </tbody></table></div></section>`;
   const $ = (id) => view.querySelector('#' + id), type = $('rwType');
+  $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
+  view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
+  if (!isManager()) return; // staff: records only, new ones are made at the Cage
   // Several members: the same comp (type, value, date, detail) is issued to each of them.
   const picked = [];
   const drawList = () => {
@@ -1678,8 +1685,6 @@ async function viewRewards(view) {
   // A ticket for one tournament: valid until that day, the value its buy-in price (both can still be changed).
   $('rwTkFor').onchange = () => { const o = $('rwTkFor').selectedOptions[0], one = !!$('rwTkFor').value;
     $('rwTkOnlyL').style.display = one ? 'none' : ''; if (one) { $('rwTkOnly').value = ''; $('rwTkValid').value = o.dataset.day; if (!$('rwAmt').value && Number(o.dataset.price)) $('rwAmt').value = o.dataset.price; } };
-  $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
-  view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
   $('rwForm').onsubmit = async (e) => {
     e.preventDefault(); const msg = $('rwMsg');
     const typed = $('rwMember').value.trim(), members = [...picked];

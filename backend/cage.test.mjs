@@ -155,7 +155,11 @@ console.log('cage insurance ok');
   const e = (await call('/cage', 'GET', null, maria)).body.docs.find((d) => d.id === 'rw-' + rw.body.id);
   assert.ok(e && e.data.type === 'comp_chips' && e.data.approver === 'Phoebe', 'reward is in the cage');
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'promo_cash', amount: 500, detail: 'Birthday', pay: 'cash' }, maria);
-  assert.equal(rw.body.approved, false, 'without a manager it waits for approval');
+  assert.equal(rw.status, 403, 'staff must name who approved'); assert.match(rw.body.error, /at the Cage/);
+  rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 700, detail: 'Rakeback paid at the cage', pay: '' }, maria);
+  assert.equal(rw.status, 200, 'the record the cage saves after paying a rakeback'); assert.equal(rw.body.approved, false);
+  rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'fnb', amount: 363, detail: 'Coffee', pay: '', approved_by_name: 'Joy' }, maria);
+  assert.equal(rw.status, 200, 'food and beverage at the cage, nothing paid'); assert.equal(rw.body.approved, true);
   // Or the cashier picks the supervisor from the cage list (no password).
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'wilmer' }, maria);
   assert.equal(rw.status, 200); assert.equal(rw.body.approved, true); assert.equal(rw.body.approved_by, 'Wilmer');

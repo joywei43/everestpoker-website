@@ -177,7 +177,8 @@ assert.equal(maria.role, 'staff'); assert.equal((await call('/me', 'GET', null, 
 const boss = (await call('/login', 'POST', { username: 'ADMIN01', password: 'secret-admin' })).body;
 assert.equal(boss.role, 'master');
 const before = (await call('/members/EV-000001', 'GET', null, boss.token)).body.stats.all.rewards;
-r = await call('/members/EV-000001/rewards', 'POST', { type: 'hotel', amount: 4000, detail: 'Midori 1 night', recorded_by: 'Maria' }, maria.token);
+assert.equal((await call('/members/EV-000001/rewards', 'POST', { type: 'hotel', amount: 4000, detail: 'Midori 1 night', recorded_by: 'Maria' }, maria.token)).status, 403, 'staff record rewards at the Cage');
+r = await call('/rewards/issue', 'POST', { member_no: 'EV-000001', type: 'rakeback', amount: 4000, detail: 'Paid at the cage' }, maria.token);
 assert.equal(r.status, 200); assert.equal(r.body.approved, false);
 chen = (await call('/members/EV-000001', 'GET', null, boss.token)).body;
 assert.equal(chen.stats.all.rewards, before, 'pending reward not in cost yet'); assert.equal(chen.stats.all.rewards_pending, 4000);
@@ -233,7 +234,7 @@ assert.equal((await call('/staff/Rina/delete', 'POST', {}, boss.token)).status, 
 assert.ok(!(await call('/staff', 'GET', null, boss.token)).body.staff.some((x) => x.username === 'Rina'));
 assert.equal((await call('/login', 'POST', { username: 'Rina', password: 'rina-pass' })).status, 401);
 const geraldine = (await call('/login', 'POST', { username: 'Geraldine', password: 'secret-g' })).body;
-r = await call('/members/EV-000001/rewards', 'POST', { type: 'hotel', amount: 100, recorded_by: 'Maria' }, maria.token);
+r = await call('/rewards/issue', 'POST', { member_no: 'EV-000001', type: 'rakeback', amount: 100, detail: 'Paid at the cage' }, maria.token);
 const pid = (await call('/rewards/pending', 'GET', null, geraldine.token)).body.rewards[0].id;
 assert.equal((await call(`/rewards/${pid}/void`, 'POST', { reason: 'x' }, geraldine.token)).status, 403, 'managers cannot void');
 assert.equal((await call(`/rewards/${pid}/approve`, 'POST', {}, geraldine.token)).status, 200, 'managers approve');

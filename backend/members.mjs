@@ -10,6 +10,7 @@ const TZ_OFFSET = 8 * 3600; // Philippines, UTC+8. PPM writes local wall-clock t
 const DAY = 86400;
 // Types that can be given now. free_chip and transportation are old types kept only for past records.
 const REWARD_TYPES = ['promo_cash', 'promo_chip', 'rakeback', 'hotel', 'fnb', 'transport_air', 'transport_grab', 'tournament_ticket', 'merchandise', 'other'];
+const CAGE_ONLY = 'Record this reward at the Cage (Rewards), with the supervisor who approved it.';
 const REWARD_LABEL = { free_chip: 'Free Chip', promo_cash: 'Promotion-Cash', promo_chip: 'Promotion-Chip', rakeback: 'Rakeback', hotel: 'Hotel Stay', fnb: 'Food and Beverage', transportation: 'Transportation', transport_air: 'Transportation-Air', transport_grab: 'Transportation-Grab', tournament_ticket: 'Tournament Tickets', merchandise: 'Merchandise', other: 'Other' };
 const STATUSES = ['active', 'suspended', 'banned'];
 const PROFILE_FIELDS = ['surname', 'middle_name', 'family_name', 'nickname', 'nationality', 'birthday', 'passport_id',
@@ -1002,6 +1003,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     }
 
     if (parts[2] === 'rewards' && method === 'POST') {
+      if (!manager) return bad(reply, CAGE_ONLY, 403);
       const b = await readJson(req, 5000);
       const type = str(b.type, 20);
       const amount = Number(b.amount);
@@ -1013,14 +1015,13 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const givenAt = date && date !== localDate(now) ? dayStart(date) + 12 * 3600 : now;
       if (givenAt > now + DAY) return bad(reply, 'Date is in the future.');
       const groupId = await groupAt(env, m.id, givenAt);
-      // A manager's entry is approved by that manager; a staff entry waits for a manager.
-      const approver = manager ? (str(b.approved_by, 60) || who(b)) : '';
+      const approver = str(b.approved_by, 60) || who(b);
       await env.DB.batch([
         env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-          .bind(m.id, groupId, type, str(b.detail, 200), amount, givenAt, str(b.recorded_by, 60), approver, manager ? now : null, now),
-        audit(env, now, who(b) || b.recorded_by, 'reward.add', m.id, `${type} ₱${amount} ${str(b.detail, 120)}${manager ? '' : ' · waiting for approval'}`)
+          .bind(m.id, groupId, type, str(b.detail, 200), amount, givenAt, str(b.recorded_by, 60), approver, now, now),
+        audit(env, now, who(b) || b.recorded_by, 'reward.add', m.id, `${type} ₱${amount} ${str(b.detail, 120)}`)
       ]);
-      return reply({ ok: true, approved: manager });
+      return reply({ ok: true, approved: true });
     }
   }
 
@@ -1056,6 +1057,9 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (!manager && b.approved_by_name) { cageApprover = await cageSupervisor(env, b.approved_by_name); if (!cageApprover) return bad(reply, 'Choose who approved.', 403); }
     else if (!manager && b.approver_user) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return bad(reply, a.error, a.status); cageApprover = a.name; }
     const approved = manager || !!cageApprover;
+    // Staff give rewards at the Cage with a supervisor's approval. The one record without a listed approver is the one the
+    // Cage saves by itself after it paid a rakeback: that still comes in and waits for a manager.
+    if (!approved && !(type === 'rakeback' && !pay) && type !== 'tournament_ticket') return bad(reply, CAGE_ONLY, 403);
     const approver = manager ? (str(b.approved_by, 60) || who(b)) : cageApprover || '';
     // Tournament Tickets: each ticket gets a serial number (Admin → Tickets). It must be approved now, since the ticket
     // can be used at once; the amount is the value of one ticket.
