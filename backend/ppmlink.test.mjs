@@ -97,6 +97,24 @@ await call('/ppm/cage-event', 'POST', { key: 'e7', kind: 'buyin', member_no: C, 
 w = (await call('/ppm/waiting', 'GET', null, mary)).body.waiting;
 assert.equal((await call(`/ppm/waiting/${w[0].id}/remove`, 'POST', { reason: 'left' }, mary)).status, 200);
 assert.equal((await call('/ppm/waiting', 'GET', null, mary)).body.waiting.length, 0);
+// Not playing: PPM asks the cage to cash him out; he stays listed (marked) until the cage pays; cancel, a new buy-in or a seat clears it.
+{ const N = await mk('NoPlay'), W = async () => (await call('/ppm/waiting', 'GET', null, mary)).body.waiting.find((x) => x.member_no === N);
+  const ev = (key, kind, amount) => call('/ppm/cage-event', 'POST', { key, kind, member_no: N, amount }, mary);
+  await ev('np1', 'buyin', 4000); let x = await W(); assert.equal(x.cashout_at, null);
+  assert.equal((await call(`/ppm/waiting/${x.id}/cash-out`, 'POST', {}, mary)).status, 200); x = await W(); assert.ok(x.cashout_at); assert.equal(x.cashout_by, 'Mary'); assert.equal(x.amount, 4000);
+  assert.ok(sql.prepare("SELECT 1 FROM audit_log WHERE action='ppm.not_playing'").get());
+  await call(`/ppm/waiting/${x.id}/cash-out`, 'POST', { cancel: true }, mary); assert.equal((await W()).cashout_at, null, 'cancelled');
+  await call(`/ppm/waiting/${x.id}/cash-out`, 'POST', {}, mary); await ev('np2', 'buyin', 1000); x = await W(); assert.equal(x.cashout_at, null, 'bought in again: playing'); assert.equal(x.amount, 5000);
+  await call(`/ppm/waiting/${x.id}/cash-out`, 'POST', {}, mary);
+  // He played earlier today: the money he never sat with does not change that game.
+  const mid = sql.prepare('SELECT id FROM members WHERE member_no=?').get(N).id, t = Math.floor(Date.now() / 1000);
+  sql.prepare("INSERT INTO play_sessions(session_key,member_id,member_ref,table_name,seat,start_at,end_at,active_seconds,rest_seconds,buy_in,play_date,created_at) VALUES('np',?,?,'T1',1,?,?,60,0,2000,'2026-01-01',?)").run(mid, N, t - 900, t - 600, t);
+  const sid = sql.prepare("SELECT id FROM play_sessions WHERE session_key='np'").get().id; sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,0,1,'PPM',?)").run(sid, t);
+  await ev('np3', 'cashout', 5000); assert.equal(await W(), undefined, 'paid: off the list');
+  assert.deepEqual({ ...sql.prepare('SELECT cash_out,busted FROM session_results WHERE session_id=?').get(sid) }, { cash_out: 0, busted: 1 }, 'the earlier game is unchanged');
+  // The buy-in itself was a mistake and is removed at the cage: nothing left to seat.
+  await ev('np4', 'buyin', 3000); assert.ok(await W()); await ev('np5', 'adjust', -3000); assert.equal(await W(), undefined, 'removed buy-in: off the list');
+  sql.prepare('DELETE FROM session_results WHERE session_id=?').run(sid); sql.prepare('DELETE FROM play_sessions WHERE id=?').run(sid); }
 // A name with no member number: PPM untouched.
 assert.equal((await call('/ppm/cage-event', 'POST', { key: 'e8', kind: 'buyin', member_no: 'Walk-in', amount: 1000 }, mary)).body.result.action, 'no_member');
 assert.equal((await call('/ppm/cage-event', 'POST', { key: 'e9', kind: 'nope', member_no: A, amount: 1 }, mary)).status, 400);

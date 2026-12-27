@@ -259,6 +259,8 @@ CREATE INDEX IF NOT EXISTS ppm_waiting_status ON ppm_waiting(status,created_at);
 CREATE TABLE IF NOT EXISTS ppm_holds(waiting_id INTEGER PRIMARY KEY, member_id INTEGER NOT NULL, member_no TEXT NOT NULL, cage_player TEXT NOT NULL, amount INTEGER NOT NULL,
   hold_entry TEXT NOT NULL, release_entry TEXT, created_at INTEGER NOT NULL, created_by TEXT NOT NULL DEFAULT '');
 CREATE INDEX IF NOT EXISTS ppm_holds_member ON ppm_holds(member_id,release_entry);
+-- "Not playing": a waiting player (bought in, or chips on hold) who goes home. PPM asks the cage to cash him out; the row goes when he sits or buys in again.
+CREATE TABLE IF NOT EXISTS ppm_waiting_out(waiting_id INTEGER PRIMARY KEY, asked_at INTEGER NOT NULL, asked_by TEXT NOT NULL DEFAULT '');
 -- Cage buy-ins / cash-outs already applied to PPM (so a retried request is not applied twice). Kept 7 days.
 CREATE TABLE IF NOT EXISTS ppm_events(key TEXT PRIMARY KEY, at INTEGER NOT NULL, result TEXT NOT NULL DEFAULT '');
 
