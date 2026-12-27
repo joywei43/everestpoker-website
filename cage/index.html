@@ -378,6 +378,8 @@ function monthPL(m){
  const ALLOW_FROM='2026-11',allowSheet=m>=ALLOW_FROM||!!(S.manpower[m]&&S.manpower[m].allow),noSheet=m>=ALLOW_FROM&&!(S.manpower[m]&&S.manpower[m].allow);let allowPaid=0;
  for(const e of liveEntries()){if(e.plSkip||monthOf(e.plMonth?e.plMonth+'-01':e.date)!==m)continue;/* plSkip: not profit (e.g. system start); plMonth: the month the cost belongs to */
   if(e.pl&&allowSheet&&e.pl.cat==='Staff · Allowance'){allowPaid-=e.pl.v;continue}/* paid out of the daily allowance sheet, already the cost */
+  /* A prize ticket that expired unused was never paid: it comes off the overlay cost (older records say "kept"). */
+  if(e.type==='ticket_expire'&&e.pl&&/^Ticket \S+ \(Tournament prize,/.test(e.summary||'')){exp['Tournament overlay']=(exp['Tournament overlay']||0)-e.pl.v;continue}
   if(e.pl){if(e.pl.v>=0)inc[e.pl.cat]=(inc[e.pl.cat]||0)+e.pl.v;else exp[e.pl.cat]=(exp[e.pl.cat]||0)-e.pl.v}
   if(e.type==='behind')behind+=e.legs.find(g=>g.a==='behind').v}
  {const il=insLive();if(il)for(const [d,x] of Object.entries(il.days)){if(monthOf(d)!==m||d<INS_LINK)continue;if(x.net>=0)inc['Insurance win/loss']=(inc['Insurance win/loss']||0)+x.net;else exp['Insurance win/loss']=(exp['Insurance win/loss']||0)-x.net}}

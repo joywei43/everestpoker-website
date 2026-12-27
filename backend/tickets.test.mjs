@@ -383,3 +383,20 @@ assert.equal((await call('/rewards/issue', 'POST', { member_no: 'EV-000007', typ
 assert.match((await newSerials(env, Date.UTC(2027, 0, 5, 6) / 1000, 1))[0].serial, /^27-01-001-[A-Z]$/);
 assert.match((await newSerials(env, Date.UTC(2027, 0, 1, 2) / 1000, 1))[0].serial, /^26-12-\d{3}-[A-Z]$/);
 console.log('PASS tickets: serials, issue (free / presale), use at buy-in (bearer, value, only-for, expiry, double use), money, cancel, edit, expiry, prize tickets');
+
+// A prize ticket that expires unused comes off the overlay of the tournament that gave it (owner, 28 Dec 2026); a used one stays a cost.
+{
+  const p = sql.prepare("SELECT k.*, t.day FROM tickets k JOIN tourneys t ON t.id=k.tourney_id WHERE k.reason='prize' AND k.status IN ('issued','used') AND COALESCE(json_extract(t.config,'$.test'),0)=0 LIMIT 1").get();
+  assert.ok(p, 'a prize ticket to test with');
+  const rep = async () => { const b = (await call('/tournament/month?m=' + p.day.slice(0, 7), 'GET', null, boss)).body; return { r: b.tournaments.find((x) => x.id === p.tourney_id), T: b.totals }; };
+  const a = await rep(), was = a.r.prizeExpired;
+  sql.prepare("UPDATE tickets SET status='issued',valid_to='2026-01-01' WHERE id=?").run(p.id);
+  const b = await rep();
+  assert.equal(b.r.prizeExpired, was + p.value); assert.equal(b.r.overlay, a.r.overlay, 'the prize pool itself does not change');
+  assert.equal(b.r.overlayCost, a.r.overlayCost - p.value); assert.equal(b.r.earnings, a.r.earnings + p.value); assert.equal(b.T.earnings, a.T.earnings + p.value);
+  assert.equal(sql.prepare('SELECT status FROM tickets WHERE id=?').get(p.id).status, 'expired');
+  const c = cage().find((x) => x.type === 'ticket_expire' && x.summary.includes(p.serial));
+  assert.deepEqual(c.pl, { cat: 'Tournament overlay', v: p.value });
+  assert.equal((await rep()).r.earnings, b.r.earnings, 'taken off once');
+}
+console.log('expired prize ticket test passed');
