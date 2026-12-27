@@ -177,7 +177,7 @@ async function vToday(view) {
             const m = att[nm] || {}, st = m.status || '', ot = m.ot ? C.overtimeOf(plan, actx(att), nm, m.ot.until) : null;
             const over = st === 'absent' ? 0 : C.overtimeMissing(plan, actx(att), nm);
             const otChip = m.ot ? `<span class="chip ${m.ot.approvedBy ? 'green' : 'red'}" title="${esc(m.ot.reason || '')}">OT ${hm(ot ? ot.minutes : 0)} · until ${esc(m.ot.until)} · ${m.ot.approvedBy ? 'approved by ' + esc(m.ot.approvedBy) : 'NOT approved'}</span>` : '';
-            return `<div class="slot"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">${esc(nm)}</span>${m.in ? ` <span class="small muted">in ${esc(m.in)}</span>` : ''}${st === 'late' ? ` <span class="chip red">LATE ${(C.lateOf(plan, ctx(), nm, m.in) || { minutes: m.lateMin || 0 }).minutes} min</span>` : ''}${m.status === 'absent' && free(r, info).length ? ` <span class="small muted">· free to call in: ${free(r, info).map((p) => esc(p.name)).join(', ')}</span>` : ''} ${otChip}${over ? ` <span class="chip red">${hm(over)} over the planned hours · overtime not recorded</span>` : ''}</span>
+            return `<div class="slot"><span><span class="chip">${esc(roleName(r))}</span> <span class="nm">${esc(nm)}</span>${st === 'late' && m.in ? ` <span class="small muted">arrived ${esc(m.in)}</span>` : ''}${st === 'late' ? ` <span class="chip red">LATE ${(C.lateOf(plan, ctx(), nm, m.in) || { minutes: m.lateMin || 0 }).minutes} min</span>` : ''}${m.status === 'absent' && free(r, info).length ? ` <span class="small muted">· free to call in: ${free(r, info).map((p) => esc(p.name)).join(', ')}</span>` : ''} ${otChip}${over ? ` <span class="chip red">${hm(over)} over the planned hours · overtime not recorded</span>` : ''}</span>
               <span class="slotctl">${st === 'absent' ? '' : hoursCtl(nm, info, C.actualOf(att, nm, info.code), canMark)}${canMark ? `<span class="seg" role="group" aria-label="Attendance for ${esc(nm)}"><button class="p" data-mark="present" data-n="${esc(nm)}" aria-pressed="${st === 'present'}">Present</button><button class="l" data-mark="late" data-n="${esc(nm)}" aria-pressed="${st === 'late'}">Late</button><button class="a" data-mark="absent" data-n="${esc(nm)}" aria-pressed="${st === 'absent'}">Absent</button></span> <button class="btn sm" data-ot="${esc(nm)}">${m.ot ? 'Edit overtime' : 'Overtime'}</button>` : `<span class="chip">${esc(st || '—')}</span>`}</span></div>`;
           }).join('');
         }).join('')}</section>`;
@@ -215,7 +215,7 @@ async function vToday(view) {
     const prev = marks[n] || {};
     if (st === 'late' && prev.status !== 'late') return lateDialog(view, day, plan, n);
     if (prev.status === st) { const { status, in: _in, ...rest } = prev; if (Object.keys(rest).length) marks[n] = rest; else delete marks[n]; }
-    else marks[n] = { ...prev, status: st, ...(st !== 'absent' && day === bizToday() ? { in: manilaNow().time } : {}) };
+    else { const { in: _in, ...rest } = prev; marks[n] = { ...rest, status: st }; } // no time for Present: only Late has an arrival time, typed in
     try { await save('attend', day, { marks }, cur ? cur._v : 0); vToday(view); } catch (e) { toast(e.message, 'err'); vToday(view); }
   });
 }
