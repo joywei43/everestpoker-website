@@ -205,9 +205,12 @@ export async function handleOperation(req, env, now, reply, role) {
     if (!cm) return out;
     out.money_source = 'cage'; out.ppm_buy_in = p.buy_in; out.ppm_cash_out = p.cash_out; delete out.cage;
     if (!p.cage) { out.no_cage = p.buy_in > 0; return out; } // PPM only (e.g. a name the cage does not know): PPM numbers
+    // Never at a table: he cannot have lost his chips. Today he is simply not seated yet; on a past day the cage W/L stays, without "Busted".
+    const notSeated = !!p.no_ppm && bd.is_today && !p.cage.cash_out && p.cage.buy_in > 0;
+    if (notSeated) out.not_seated = true;
     const c = p.cage, leftWithChips = !!(last && last.cash_out > 0); // e.g. chips put on hold and carried to the next day
     Object.assign(out, { buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, cage_buys: c.buys, cage_outs: c.outs,
-      with_cash_out: stillIn && !c.cash_out ? 0 : 1, busted: !stillIn && !leftWithChips && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: stillIn ? null : c.cash_out - c.buy_in });
+      with_cash_out: (stillIn || notSeated) && !c.cash_out ? 0 : 1, busted: !p.no_ppm && !stillIn && !leftWithChips && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: stillIn || notSeated ? null : c.cash_out - c.buy_in });
     return out;
   })
     .sort((a, b) => (b.playing_now ? 1 : 0) - (a.playing_now ? 1 : 0) || (b.play_seconds - a.play_seconds));
