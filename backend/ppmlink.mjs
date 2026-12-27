@@ -21,7 +21,9 @@ export const ppmLocal = (ms) => { const d = new Date(ms + 8 * 3600e3); return `$
 const hms = (s) => { s = Math.max(0, Math.floor(s)); return `${pad(Math.floor(s / 3600))}:${pad(Math.floor((s % 3600) / 60))}:${pad(s % 60)}`; };
 const activeSecs = (s, now) => s.status === 'seated' && s.lastActiveStart != null ? s.activeSeconds + Math.max(0, Math.floor((now - s.lastActiveStart) / 1000)) : s.activeSeconds;
 const restSecs = (s, now) => s.status === 'rest' && s.lastRestStart != null ? s.restSeconds + Math.max(0, Math.floor((now - s.lastRestStart) / 1000)) : s.restSeconds;
-const emptySeat = (id) => ({ id, memberId: '', status: 'idle', activeSeconds: 0, restSeconds: 0, lastActiveStart: null, lastRestStart: null, buyInAmount: 0, transferNote: null, sessionStart: null, selectedForBatch: false });
+const emptySeat = (id) => ({ id, memberId: '', status: 'idle', activeSeconds: 0, restSeconds: 0, lastActiveStart: null, lastRestStart: null, buyInAmount: 0, transferNote: null, sessionStart: null, selectedForBatch: false, cashoutAsked: null });
+// An empty seat never keeps the Cash Out Request of the player who left it (Left (no cage) used to leave it on).
+export const cleanSeats = (ts) => { for (const t of ts || []) for (const s of t.seats || []) if (s.status === 'idle' && s.cashoutAsked) s.cashoutAsked = null; return ts; };
 
 // The same session row PPM writes at Leave.
 function sessionRow(t, s, nowMs, cashOut) {
