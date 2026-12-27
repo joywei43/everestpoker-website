@@ -14,6 +14,7 @@
 //                         the member-history session is deleted (never re-added). Refused once the cage has cashed him out.
 import { ingestPpm, matchRefs, normNo, str, displayName } from './members.mjs';
 import { auditStmt } from './audit.mjs';
+import { keyOf, samePerson } from './waitguard.mjs';
 import { recordTableRuns } from './operation.mjs';
 
 const pad = (n) => String(n).padStart(2, '0');
@@ -79,6 +80,19 @@ async function changePpm(env, now, user, mutate) {
     return { ...out, version: row.version + 1, tables: ts, sync };
   }
   throw Object.assign(new Error('PPM is busy. Try again.'), { status: 409 });
+}
+
+// Bought in at the cage = he is here: his waiting-list entry changes from "On the way" to waiting in house.
+async function arrivedInHouse(env, m, name) {
+  const me = keyOf(name, m.member_no);
+  for (let i = 0; i < 4; i++) {
+    const row = await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first(), state = row && JSON.parse(row.data);
+    const mine = ((state && state.queue) || []).filter((q) => q.onWay && samePerson(keyOf(q.name, q.member_no), me));
+    if (!mine.length) return false;
+    for (const q of mine) delete q.onWay;
+    if (await env.DB.prepare('UPDATE room SET version=version+1,data=? WHERE id=1 AND version=? RETURNING version').bind(JSON.stringify(state), row.version).first()) return true;
+  }
+  return false;
 }
 
 // Where is this member seated? (seat refs are member numbers or nicknames typed in PPM)
@@ -259,6 +273,7 @@ export async function handlePpmLink(req, env, path, nowSec, reply, user, role) {
         const w = await env.DB.prepare("SELECT id FROM ppm_waiting WHERE member_id=? AND status='waiting'").bind(m.id).first();
         if (w) await env.DB.batch([env.DB.prepare('UPDATE ppm_waiting SET amount=amount+? WHERE id=?').bind(amount, w.id), env.DB.prepare('DELETE FROM ppm_waiting_out WHERE waiting_id=?').bind(w.id)]); // buys in again = he plays
         else await env.DB.prepare("INSERT INTO ppm_waiting(member_id,member_no,name,amount,status,created_at,created_by) VALUES(?,?,?,?,'waiting',?,?)").bind(m.id, m.member_no, name, amount, nowSec, str(user || 'cage', 60)).run();
+        try { if (await arrivedInHouse(env, m, name)) await auditStmt(env, nowSec, user || 'cage', 'wait.arrived', `${name} #${m.member_no} bought in: On the way → waiting in house`, m.id).run(); } catch {} // never blocks the buy-in
         result = { action: 'waiting' };
       } else result = { action: 'addon', table: out.table, seat: out.seat };
     } else {
