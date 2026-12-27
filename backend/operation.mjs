@@ -235,6 +235,9 @@ export async function handleOperation(req, env, now, reply, role) {
     // Never at a table: he cannot have lost his chips. Today he is simply not seated yet; on a past day the cage W/L stays, without "Busted".
     const notSeated = !!p.no_ppm && bd.is_today && !p.cage.cash_out && p.cage.buy_in > 0;
     if (notSeated) out.not_seated = true;
+    // Bought in, never sat, got the same money back: he did not play. PPM is not missing anything.
+    const notPlayed = !!p.no_ppm && !stillIn && p.cage.buy_in > 0 && p.cage.cash_out === p.cage.buy_in;
+    if (notPlayed) out.not_played = true;
     const c = p.cage, leftWithChips = !!(last && last.cash_out > 0); // e.g. chips put on hold and carried to the next day
     Object.assign(out, { buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, cage_buys: c.buys, cage_outs: c.outs,
       with_cash_out: (stillIn || notSeated) && !c.cash_out ? 0 : 1, busted: !p.no_ppm && !stillIn && !leftWithChips && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: stillIn || notSeated ? null : c.cash_out - c.buy_in });
@@ -262,7 +265,7 @@ export async function handleOperation(req, env, now, reply, role) {
     visitors: { total: visitorList.length, members: visitorList.filter((p) => p.member_no).length, unmatched: visitorList.filter((p) => !p.member_no).length, at_table_now: bd.is_today ? livePlayers : 0, new_members: newMembers.n },
     money: cm ? { source: 'cage', buy_in_total: cm.buy_in, cash_out: cm.cash_out, buy_cash: cm.buy_cash, buy_credit: cm.buy_credit, out_cash: cm.out_cash, out_account: cm.out_account,
       buy_in_live: visitorList.filter((p) => p.playing_now).reduce((a, p) => a + (p.buy_in || 0), 0), playing: visitorList.filter((p) => p.playing_now).length,
-      busted: visitorList.reduce((a, p) => a + (p.busted || 0), 0), not_in_ppm: visitorList.filter((p) => p.no_ppm).length, not_in_cage: visitorList.filter((p) => p.no_cage).length,
+      busted: visitorList.reduce((a, p) => a + (p.busted || 0), 0), not_in_ppm: visitorList.filter((p) => p.no_ppm && !p.not_played).length, not_in_cage: visitorList.filter((p) => p.no_cage).length,
       ppm: { buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out } }
       : { source: 'ppm', buy_in_finished: fin.buy_in, buy_in_live: liveBuyIn, buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out, sessions_with_cash_out: fin.with_cash_out,
       missing_cash_out: fin.missing_cash_out, buy_in_without_cash_out: fin.buy_in_without_cash_out, busted: fin.busted },

@@ -309,7 +309,12 @@ function bindPpmPanel(){document.querySelectorAll('[data-pstuck]').forEach(b=>b.
   if(onHold){qaNew('hold_settle');Object.assign(S.qa,{hp:cp.id,hpWas:cp.id,amount:String(onHold.v)});render();const fh=$('form-here');if(fh)fh.scrollIntoView({block:'nearest',behavior:'smooth'});return}
   ppmCashOut(w.member_no,w.amount)});
  document.querySelectorAll('[data-pco]').forEach(b=>b.onclick=()=>ppmCashOut(b.dataset.pco))}
-function ppmCashOut(no,amount){memberSearch(no,ms=>{const m=ms.find(x=>normNoC(x.member_no)===normNoC(no));if(!m){flash('Member '+no+' not found, type the name');return}S.qa=null;pickDeskMember(m);const keep=S.qa?{player:S.qa.player,member:S.qa.member}:null;if(!keep||!keep.player)return;S.deskKind='cashout';qaNew('cashout');Object.assign(S.qa,keep,{isDefault:false},amount?{amount:String(amount)}:{});render();const a=$('qa-amt');a&&a.focus()})}
+function ppmCashOut(no,amount){memberSearch(no,ms=>{const m=ms.find(x=>normNoC(x.member_no)===normNoC(no));if(!m){flash('Member '+no+' not found, type the name');return}S.qa=null;pickDeskMember(m);const keep=S.qa?{player:S.qa.player,member:S.qa.member}:null;if(!keep||!keep.player)return;S.deskKind='cashout';qaNew('cashout');Object.assign(S.qa,keep,{isDefault:false},amount?{amount:String(amount)}:{});
+ /* Never sat: the same buy-in goes back the way it came (paid from his own deposit → back into the account), and the record says so. 原買入原路退回。 */
+ if(amount){const p=findPlayer(S.qa.player),b=p&&liveEntries().filter(e=>e.type==='buyin'&&e.player===p.id&&e.date===bizDay()).sort((x,y)=>String(y.createdAt||'').localeCompare(String(x.createdAt||'')))[0];
+  S.qa.note=`Not played 沒上桌 · buy-in${b?' '+b.time:''} returned 原筆退回`;const d=b&&b.method==='cash'&&(b.legs||[]).find(l=>l.a==='dep'&&l.v<0);
+  if(d){const h=acctOf(p);if(h&&h.id===d.p)Object.assign(S.qa,{credit:true,method:'account',cmode:'depback'});else{const y=S.players.find(x=>x.id===d.p);flash(`This buy-in was paid from ${y?y.name:'another player'}'s deposit: ask who gets the money back. 這筆由 ${y?y.name:'其他玩家'} 的存款支付，請確認退給誰。`)}}}
+ render();const a=$('qa-amt');a&&a.focus()})}
 const normNoC=x=>String(x||'').toUpperCase().replace(/^EV-?/,'').replace(/^0+/,'');
 
 /* ---------- storage ---------- */

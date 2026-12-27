@@ -113,6 +113,10 @@ assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.
   doc('players', 'pd', { name: 'Da Pao' }); ent('c10', 'buyin', 'pd', 20000, 'cash', '21:50');
   let dp = await call('/operation', 'GET', null, boss); const bustedBefore = dp.body.money.busted; dp = dp.body.visitor_list.find((v) => v.name === 'Da Pao');
   assert.equal(dp.not_seated, true); assert.equal(dp.no_ppm, true); assert.equal(dp.busted, 0); assert.equal(dp.win_loss, null); assert.equal(dp.with_cash_out, 0); assert.equal(dp.buy_in, 20000);
+  // He goes home and gets the same money back: did not play, nothing missing in PPM, W/L 0.
+  ent('c11', 'cashout', 'pd', 20000, 'cash', '21:59'); { const o = (await call('/operation', 'GET', null, boss)).body, x = o.visitor_list.find((v) => v.name === 'Da Pao');
+    assert.equal(x.not_played, true); assert.equal(x.not_seated, undefined); assert.equal(x.win_loss, 0); assert.equal(x.busted, 0); assert.equal(o.money.not_in_ppm, o.visitor_list.filter((v) => v.no_ppm && v !== x).length); }
+  sql.prepare("DELETE FROM cage_docs WHERE coll='entries' AND id='c11'").run();
   // The same day looked at later: the cage W/L stays (as in the close report), still never "busted".
   { const c0 = clock, openRuns = sql.prepare('SELECT run_key FROM table_runs WHERE closed_at IS NULL').all().map((r) => r.run_key);
     sql.prepare('UPDATE table_runs SET closed_at=? WHERE closed_at IS NULL').run(at('2026-11-03 03:00:00') / 1000); clock = at('2026-11-04 14:00:00'); await relogin();
