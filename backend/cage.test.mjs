@@ -155,7 +155,22 @@ console.log('cage insurance ok');
   const e = (await call('/cage', 'GET', null, maria)).body.docs.find((d) => d.id === 'rw-' + rw.body.id);
   assert.ok(e && e.data.type === 'comp_chips' && e.data.approver === 'Phoebe', 'reward is in the cage');
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'promo_cash', amount: 500, detail: 'Birthday', pay: 'cash' }, maria);
-  assert.equal(rw.body.approved, false, 'without a manager it waits for approval');
+  assert.equal(rw.status, 403, 'staff must name who approved'); assert.match(rw.body.error, /at the Cage/);
+  rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 700, detail: 'Rakeback paid at the cage', pay: '' }, maria);
+  assert.equal(rw.status, 200, 'the record the cage saves after paying a rakeback'); assert.equal(rw.body.approved, false);
+  rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'fnb', amount: 363, detail: 'Coffee', pay: '', approved_by_name: 'Joy' }, maria);
+  assert.equal(rw.status, 200, 'food and beverage at the cage, nothing paid'); assert.equal(rw.body.approved, true);
+  {
+    const d = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), rl = (await call(`/rewards/list?from=${d}&to=${d}`, 'GET', null, maria)).body.rewards;
+    assert.equal(rl.find((x) => x.id === rw.body.id).cage, null, 'not paid by the cage: a reward record only');
+    assert.equal(rl.find((x) => x.type === 'promo_chip').cage.how, 'chips', 'paid by the cage: known as such');
+    // Saved without a payment but the cage paid it: added once as Operation out.
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'x' }, maria)).status, 400);
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'cash' }, maria)).status, 200);
+    const op = (await call('/cage', 'GET', null, maria)).body.docs.find((x) => x.id === 'rw-' + rw.body.id).data;
+    assert.equal(op.type, 'op_out'); assert.deepEqual(op.legs, [{ a: 'cf', m: 'cash', v: -363 }]); assert.equal(op.approver, 'Joy');
+    assert.equal((await call(`/rewards/${rw.body.id}/cage`, 'POST', { pay: 'cash' }, maria)).status, 409, 'never twice');
+  }
   // Or the cashier picks the supervisor from the cage list (no password).
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'wilmer' }, maria);
   assert.equal(rw.status, 200); assert.equal(rw.body.approved, true); assert.equal(rw.body.approved_by, 'Wilmer');

@@ -412,16 +412,8 @@ async function viewMember(view, no) {
           <div class="small">${perHour(s30.rewards, s30.secs)} per play hour</div><div class="small muted" style="margin-top:4px">All time: ${peso(sAll.rewards)}</div>${sAll.rewards_pending ? `<div class="small" style="margin-top:4px;color:var(--amber)">${peso(sAll.rewards_pending)} waiting for a manager</div>` : ''}</div>
         <div style="flex:2 1 300px;display:flex;flex-direction:column;gap:8px;justify-content:center">${byType.map((x) => `<div class="row small" style="flex-wrap:nowrap"><span style="width:100px">${TYPES[x.t]}</span><div class="bar"><i style="width:${Math.round(x.amt / maxType * 100)}%"></i></div><b style="width:90px;text-align:right">${peso(x.amt)}</b></div>`).join('') || '<span class="muted small">No rewards in the last 30 days.</span>'}</div>
       </div>
-      <form id="rf" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
-        <label class="f">Type<select name="type" required>${ISSUE_TYPES.map((k) => `<option value="${k}">${TYPES[k]}</option>`).join('')}</select></label>
-        <label class="f">Value (₱)<input type="number" name="amount" min="0" step="1" required></label>
-        <label class="f">Date<input type="date" name="date" value="${today()}" max="${today()}"></label>
-        <label class="f wide">Detail<input type="text" name="detail" maxlength="200" placeholder="e.g. PromoChip code, Midori 1 night, airport transfer"></label>
-        <label class="f">Recorded by<input type="text" name="recorded_by" value="${esc(staff)}" required maxlength="60"></label>
-        ${isManager() ? '<label class="f">Approved by' + approverSelect('approved_by', approvers) + '</label>' : '<div class="small muted" style="align-self:end">A manager will approve this.</div>'}
-        <div style="align-self:end"><button class="btn primary">Record reward</button></div>
-        <div id="rmsg" style="grid-column:1/-1"></div>
-      </form>
+      ${CAGE_REWARD_NOTE}
+      ${isManager() ? `<div><a class="btn" href="#/rewards?member=${encodeURIComponent(m.member_no)}">Issue a reward to this member</a></div>` : ''}
       <div class="tbl"><table><thead><tr><th>Date</th><th>Type</th><th>Detail</th><th class="num">Value</th><th>Charged to</th><th>Recorded · approved</th><th></th></tr></thead><tbody>
       ${data.rewards.map((r) => `<tr data-given="${r.given_at}" style="${r.voided ? 'opacity:.55;text-decoration:line-through' : ''}"><td>${day(r.given_at)}</td><td><span class="chip ${TYPE_CHIP[r.type]}">${TYPES[r.type]}</span></td><td>${esc(r.detail)}${r.voided ? `<div class="small" style="text-decoration:none">Voided: ${esc(r.void_reason)}</div>` : ''}</td><td class="num"><b>${peso(r.amount)}</b></td><td>${groupChip(r.group_name)}</td><td class="muted">${esc(r.recorded_by)}${r.approved_at ? ' · ' + esc(r.approved_by) : (r.voided ? '' : ' · <span class="chip amber">Waiting</span>')}</td><td class="row" style="flex-wrap:nowrap">${!r.voided && !r.approved_at && isManager() ? `<button class="btn sm primary" data-approve="${r.id}">Approve</button>` : ''}${!r.voided && isMaster() ? `<button class="btn sm" data-void="${r.id}">Void</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">Nothing recorded yet.</td></tr>'}
       </tbody></table></div>
@@ -502,12 +494,6 @@ async function viewMember(view, no) {
     if (!confirm(isMaster() ? `Move ${m.name} to ${gName}? All past hours and rewards move to ${gName} too.` : `Ask the owner to move ${m.name} to ${gName}? Once approved, all past hours and rewards move too.`)) return;
     try { const r = await api('/members/' + encodeURIComponent(no) + '/group', 'POST', { group_id: g, note, staff: who }); groupsCache = null; if (r.requested) { flash(view.querySelector('#gmsg'), 'Sent to the owner for approval (Approvals page).', 'ok'); showPend(); } else reload(); }
     catch (err) { flash(view.querySelector('#gmsg'), err.message, 'err'); }
-  };
-  view.querySelector('#rf').onsubmit = async (e) => {
-    e.preventDefault(); const f = e.target;
-    const body = { type: f.type.value, amount: Number(f.amount.value), date: f.date.value, detail: f.detail.value, recorded_by: f.recorded_by.value, approved_by: f.approved_by ? f.approved_by.value : '' };
-    if (body.type === 'promo_cash' && !confirm(`Record a cash reward of ${peso(body.amount)} for ${m.name}?`)) return;
-    try { await api('/members/' + encodeURIComponent(no) + '/rewards', 'POST', body); reload(); } catch (err) { flash(view.querySelector('#rmsg'), err.message, 'err'); }
   };
   view.querySelectorAll('[data-period]').forEach((b) => b.onclick = () => {
     period = b.dataset.period; try { localStorage.setItem('everest-period', period); } catch (e) {}
@@ -975,13 +961,13 @@ function visitorsHtml(d) {
         <td class="num">${p.with_cash_out ? peso(p.cash_out) + (p.busted ? ' <span class="chip red">Busted</span>' : '') : '—'}${p.missing_cash_out ? `<div class="small" style="color:var(--amber)">${p.missing_cash_out} missing</div>` : ''}</td>
         <td class="num" style="font-weight:600;color:${p.win_loss == null ? 'inherit' : p.win_loss >= 0 ? 'var(--green)' : 'var(--red)'}">${p.win_loss == null ? '—' : signedPeso(p.win_loss)}</td>
         <td>${p.tables.map(esc).join(' ')}</td>
-        <td>${p.not_seated ? '<span class="chip amber" style="white-space:nowrap" title="Bought in at the cage, not seated in PPM yet">' + (p.on_hold ? 'On hold ' + peso(p.on_hold) : 'Not seated yet') + '</span>' : p.no_ppm ? '<span class="chip red" style="white-space:nowrap" title="Bought in at the cage but never seated in PPM">No PPM seat</span>' : p.playing_now ? `<span class="chip ${p.playing_now.status === 'rest' ? 'amber' : 'green'}">${esc(p.playing_now.table)} #${p.playing_now.seat}${p.playing_now.status === 'rest' ? ' · break' : ''}</span>` : p.waiting_seat ? `<span class="chip amber" style="white-space:nowrap">${p.on_hold ? 'On hold ' + peso(p.on_hold) : 'Waiting for a seat'}</span>` : `<span class="small muted">Left ${p.last_at ? time(p.last_at) : ''}</span>`}${p.no_cage ? '<div><span class="chip amber" title="PPM has a buy-in but the cage has no buy-in for this name today">No cage entry</span></div>' : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No visitors yet.</td></tr>'}
+        <td>${p.not_played ? '<span class="muted">Did not play</span>' : p.not_seated ? '<span class="chip amber" style="white-space:nowrap" title="Bought in at the cage, not seated in PPM yet">' + (p.on_hold ? 'On hold ' + peso(p.on_hold) : 'Not seated yet') + '</span>' : p.no_ppm ? '<span class="chip red" style="white-space:nowrap" title="Bought in at the cage but never seated in PPM">No PPM seat</span>' : p.playing_now ? `<span class="chip ${p.playing_now.status === 'rest' ? 'amber' : 'green'}">${esc(p.playing_now.table)} #${p.playing_now.seat}${p.playing_now.status === 'rest' ? ' · break' : ''}</span>` : p.waiting_seat ? `<span class="chip amber" style="white-space:nowrap">${p.on_hold ? 'On hold ' + peso(p.on_hold) : 'Waiting for a seat'}</span>` : `<span class="small muted">Left ${p.last_at ? time(p.last_at) : ''}</span>`}${p.no_cage ? '<div><span class="chip amber" title="PPM has a buy-in but the cage has no buy-in for this name today">No cage entry</span></div>' : ''}</td></tr>`).join('') || '<tr><td colspan="10" class="muted">No visitors yet.</td></tr>'}
       </tbody>${rows.length ? `<tfoot><tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total · ${rows.length} players</td><td>${sum('sessions')}</td><td class="num">${playTime(sum('play_seconds'), sum('rest_seconds'))}</td><td class="num">${peso(sum('buy_in'))}</td><td class="num">${peso(sum('cash_out'))}</td><td class="num" style="color:${wl >= 0 ? 'var(--green)' : 'var(--red)'}">${anyWl ? signedPeso(wl) : '—'}</td><td></td><td></td></tr></tfoot>` : ''}</table></div>
       <p class="small muted" style="margin:8px 0 0">${d.money.source === 'cage' ? 'W/L shows once the player has left with no chips on hold (cage cash-out − cage buy-in, credit included). With a table selected, the numbers are the PPM seat numbers for that table.' : 'W/L counts only sessions that have a cash-out.'} Click a member to open their profile.</p></section>`;
 }
 // Players with cage buy-ins or cash-outs today but no PPM seat: their hours and table are missing.
 function noPpmHtml(d) {
-  const all = (d.visitor_list || []).filter((p) => p.no_ppm), wait = all.filter((p) => p.not_seated), list = all.filter((p) => !p.not_seated);
+  const all = (d.visitor_list || []).filter((p) => p.no_ppm && !p.not_played), wait = all.filter((p) => p.not_seated), list = all.filter((p) => !p.not_seated);
   const waitHtml = !wait.length ? '' : `<div class="msg" style="border-color:var(--amber);background:color-mix(in srgb,var(--amber) 8%,transparent);margin:0 0 12px"><b style="color:var(--amber)">${wait.length} player${wait.length > 1 ? 's' : ''} bought in at the cage, not seated in PPM yet</b> — if already playing, ask the floor to seat them in PPM so the hours count.
     <div class="small" style="margin-top:4px">${wait.map((p) => `${esc(p.nickname || p.name)}${p.member_no ? ' #' + esc(p.member_no) : ''} · buy-in ${peso(p.buy_in)}`).join('<br>')}</div></div>`;
   if (!list.length) return waitHtml;
@@ -1331,14 +1317,14 @@ async function viewTourneyReport(view, arg) {
       ${free.map((r) => ln(`${esc(r.label)} · ${r.used.count} used`, r.cost, { sub: 1 })).join('')}
       ${ln('Ticket cost', k.cost, { total: 1 })}
       ${ln('Earnings after ticket cost', T.earnings - k.cost, { total: 1 })}
-      <tr><td colspan="2" class="small muted">Cost = the full value of the free tickets used, the same amount as in Rewards. Prize tickets (${k.used_prize.count} used) are already in the prize pool / overlay; presale tickets (${k.used_presale.count} used) were paid by the guest. Rewards books ${peso(k.booked.value)} for the free tickets issued this month: do not take off both.</td></tr>
+      <tr><td colspan="2" class="small muted">Cost = the full value of the free tickets used, the same amount as in Rewards. Prize tickets (${k.used_prize.count} used) are already in the overlay of the tournament that gave them, and come off it again if they expire unused; presale tickets (${k.used_presale.count} used) were paid by the guest. Rewards books ${peso(k.booked.value)} for the free tickets issued this month: do not take off both.</td></tr>
     </tbody></table></div></section>`; };
   view.innerHTML = `<div class="row between" style="align-items:flex-end;gap:12px"><div><h1>Tournament Report · ${esc(monthName(m))}</h1>
       <p class="sub">${T.tournaments} tournament${T.tournaments === 1 ? '' : 's'} · ${T.uniquePlayers || 0} different players · counted from 8 Dec 2026 · test tournaments left out. A tournament still running shows its numbers so far.</p></div>
     <div class="row" style="gap:6px"><a class="btn sm" href="#/tournamentreport?m=${mAdd(-1)}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="trM" value="${esc(m)}" style="width:auto"><a class="btn sm" href="#/tournamentreport?m=${mAdd(1)}">${esc(monthName(mAdd(1)))} ›</a><button class="btn sm" id="trCsv">Export CSV</button></div></div>
     <div class="grid">
       ${tile('Earnings', sp2(T.earnings), '70% of reg fees + service fee − overlay − discounts')}
-      ${tile('Prize pools', peso(T.pool), `players put in ${peso(T.contributions)} · overlay ${peso(T.overlay)}`)}
+      ${tile('Prize pools', peso(T.pool), `players put in ${peso(T.contributions)} · overlay cost ${sp2(T.overlayCost)}`)}
       ${tile('Registration fees', peso(T.regFee), `Everest 70% ${peso2(T.regNet)} · PAGCOR + CDC ${peso2(T.pagcor + T.cdc)}`)}
       ${tile('Players', String(T.uniquePlayers || 0), `different players this month · ${T.repeatPlayers || 0} played more than one tournament`)}
     </div>
@@ -1363,6 +1349,7 @@ async function viewTourneyReport(view, arg) {
       ${ln('Registration fees · Everest 70%', T.regNet)}
       ${ln('Service fee', T.service, { plus: 1 })}
       ${ln('Overlay', -T.overlay)}
+      ${T.prizeExpired ? ln('Prize tickets expired unused (not a cost)', T.prizeExpired, { sub: 1, plus: 1 }) : ''}
       ${ln('Discounts (special price)', -T.discount)}
       ${ln('Earnings', T.earnings, { total: 1 })}
     </tbody></table></div></section>
@@ -1370,9 +1357,9 @@ async function viewTourneyReport(view, arg) {
     </div>
     <section class="card" id="pbCard"></section>
     <section class="card"><h2>Tournaments <span class="small muted" style="font-weight:400">· click one for its details</span></h2><div class="tbl"><table><thead><tr>
-      <th>Day</th><th>Tournament</th><th class="num">Buy-in</th><th class="num">Players</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Prize pool</th><th class="num">Overlay</th><th class="num">Reg fees</th><th class="num">Everest 70%</th><th class="num">Service</th>${T.leaderboard ? '<th class="num">Leaderboard</th>' : ''}<th class="num">Earnings</th></tr></thead><tbody>
-      ${d.tournaments.map((r) => `<tr style="cursor:pointer" data-t="${r.id}"><td>${esc(wd(r.day))}</td><td><a href="#/tournamentreport/${r.id}"><b>${esc(r.name)}</b></a>${st(r.status)}${r.guarantee ? `<div class="small muted">GTD ${peso(r.guarantee)}</div>` : ''}</td><td class="num">${peso(r.buyinPrice)}</td><td class="num">${r.players}</td><td class="num">${r.rebuys}</td><td class="num">${r.addons}</td><td class="num">${peso(r.pool)}</td><td class="num">${r.overlay ? peso(r.overlay) : '—'}</td><td class="num">${peso(r.regFee)}</td><td class="num">${peso2(r.regNet)}</td><td class="num">${r.service ? peso(r.service) : '—'}</td>${T.leaderboard ? `<td class="num">${r.leaderboard ? peso(r.leaderboard) : '—'}</td>` : ''}<td class="num"><b style="color:${r.earnings < 0 ? 'var(--red,#c0392b)' : 'inherit'}">${sp2(r.earnings)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="muted">No tournaments in this month.</td></tr>'}
-      ${d.tournaments.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total <span class="small muted" style="font-weight:400">· players: different players over the month</span></td><td class="num">${T.uniquePlayers || 0}</td><td class="num">${T.rebuys}</td><td class="num">${T.addons}</td><td class="num">${peso(T.pool)}</td><td class="num">${peso(T.overlay)}</td><td class="num">${peso(T.regFee)}</td><td class="num">${peso2(T.regNet)}</td><td class="num">${peso(T.service)}</td>${T.leaderboard ? `<td class="num">${peso(T.leaderboard)}</td>` : ''}<td class="num">${sp2(T.earnings)}</td></tr>` : ''}
+      <th>Day</th><th>Tournament</th><th class="num">Buy-in</th><th class="num">Players</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Prize pool</th><th class="num">Overlay cost</th><th class="num">Reg fees</th><th class="num">Everest 70%</th><th class="num">Service</th>${T.leaderboard ? '<th class="num">Leaderboard</th>' : ''}<th class="num">Earnings</th></tr></thead><tbody>
+      ${d.tournaments.map((r) => `<tr style="cursor:pointer" data-t="${r.id}"><td>${esc(wd(r.day))}</td><td><a href="#/tournamentreport/${r.id}"><b>${esc(r.name)}</b></a>${st(r.status)}${r.guarantee ? `<div class="small muted">GTD ${peso(r.guarantee)}</div>` : ''}</td><td class="num">${peso(r.buyinPrice)}</td><td class="num">${r.players}</td><td class="num">${r.rebuys}</td><td class="num">${r.addons}</td><td class="num">${peso(r.pool)}</td><td class="num">${r.overlay || r.prizeExpired ? sp2(r.overlayCost) : '—'}${r.prizeExpired ? `<div class="small muted">${peso(r.prizeExpired)} tickets expired</div>` : ''}</td><td class="num">${peso(r.regFee)}</td><td class="num">${peso2(r.regNet)}</td><td class="num">${r.service ? peso(r.service) : '—'}</td>${T.leaderboard ? `<td class="num">${r.leaderboard ? peso(r.leaderboard) : '—'}</td>` : ''}<td class="num"><b style="color:${r.earnings < 0 ? 'var(--red,#c0392b)' : 'inherit'}">${sp2(r.earnings)}</b></td></tr>`).join('') || '<tr><td colspan="12" class="muted">No tournaments in this month.</td></tr>'}
+      ${d.tournaments.length ? `<tr style="font-weight:700;border-top:2px solid var(--line)"><td colspan="3">Total <span class="small muted" style="font-weight:400">· players: different players over the month</span></td><td class="num">${T.uniquePlayers || 0}</td><td class="num">${T.rebuys}</td><td class="num">${T.addons}</td><td class="num">${peso(T.pool)}</td><td class="num">${sp2(T.overlayCost)}</td><td class="num">${peso(T.regFee)}</td><td class="num">${peso2(T.regNet)}</td><td class="num">${peso(T.service)}</td>${T.leaderboard ? `<td class="num">${peso(T.leaderboard)}</td>` : ''}<td class="num">${sp2(T.earnings)}</td></tr>` : ''}
     </tbody></table></div></section>`;
   // Player board: two rankings switched by tabs, top 10 shown in two columns, with member photos.
   const board = { mode: sessionStorage.getItem('tr-board') || 'buyin' };
@@ -1401,7 +1388,7 @@ async function viewTourneyReport(view, arg) {
   view.querySelector('#trM').onchange = (e) => { if (e.target.value) location.hash = '#/tournamentreport?m=' + e.target.value; };
   view.querySelectorAll('tr[data-t]').forEach((tr) => { tr.onclick = (e) => { if (e.target.closest('a')) return; location.hash = '#/tournamentreport/' + tr.dataset.t; }; });
   view.querySelector('#trCsv').onclick = () => {
-    const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings'], ['ticketCost', 'Ticket cost (not in Earnings)']];
+    const cols = [['day', 'Day'], ['name', 'Tournament'], ['status', 'Status'], ['buyinPrice', 'Buy-in'], ['guarantee', 'Guarantee'], ['players', 'Players'], ['buyins', 'Buy-ins'], ['rebuys', 'Re-entries'], ['addons', 'Add-ons'], ['contributions', 'Players put in'], ['service', 'Service fee'], ['leaderboard', 'Leaderboard'], ['net', 'Net pool'], ['overlay', 'Overlay'], ['prizeExpired', 'Prize tickets expired'], ['overlayCost', 'Overlay cost'], ['pool', 'Prize pool'], ['paidOut', 'Prizes paid'], ['regFee', 'Reg fees'], ['pagcor', 'PAGCOR 25%'], ['cdc', 'CDC 5%'], ['regNet', 'Everest 70%'], ['discount', 'Discounts'], ['waived', 'Fee waived'], ['tickets', 'Tickets'], ['earnings', 'Earnings'], ['ticketCost', 'Ticket cost (not in Earnings)']];
     const q = (v) => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v);
     const csv = [cols.map((c) => c[1]).join(','), ...d.tournaments.map((r) => cols.map((c) => q(r[c[0]] ?? '')).join(',')), ['', 'Total', '', '', '', ...cols.slice(5).map((c) => T[c[0]] ?? '')].map(q).join(',')].join('\n');
     const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv' })); a.download = `everest-tournaments-${m}.csv`; a.click(); };
@@ -1427,7 +1414,7 @@ async function viewTourneyOne(view, id) {
     </tbody></table></div></section>
     <section class="card"><h2>Registration fee and earnings</h2><div class="tbl"><table><tbody>
       ${ln('Registration fees collected', r.regFee)}${ln('PAGCOR 25%', -r.pagcor, { sub: 1 })}${ln('CDC 5%', -r.cdc, { sub: 1 })}${ln('Everest 70%', r.regNet, { total: 1 })}
-      ${ln('Service fee', r.service, { plus: 1 })}${ln('Overlay', -r.overlay)}${ln('Discounts', -r.discount)}${ln('Earnings', r.earnings, { total: 1 })}
+      ${ln('Service fee', r.service, { plus: 1 })}${ln('Overlay', -r.overlay)}${r.prizeExpired ? ln('Prize tickets expired unused (not a cost)', r.prizeExpired, { sub: 1, plus: 1 }) : ''}${ln('Discounts', -r.discount)}${ln('Earnings', r.earnings, { total: 1 })}
       <tr><td colspan="2" class="small muted">Fee waived ${r.waived} · free ${r.free} · tickets ${r.tickets} (${peso(r.ticketValue)}, cost in Rewards)${r.bountyIn ? ` · bounties in ${peso(r.bountyIn)}, paid ${peso(r.bountyPaid)}` : ''}</td></tr>
     </tbody></table></div></section></div>` : '<div class="msg">Before 8 Dec 2026 or a test tournament: not in the money report.</div>'}
     <section class="card"><h2>Players <span class="small muted" style="font-weight:400">· in buy-in order</span></h2><div class="tbl"><table><thead><tr><th>#</th><th>Player</th><th class="num">Buy-in</th><th class="num">Re-entries</th><th class="num">Add-ons</th><th class="num">Paid in</th><th>How</th><th class="num">Place</th><th class="num">Prize</th></tr></thead><tbody>
@@ -1621,6 +1608,8 @@ async function viewApprovals(view) {
 }
 
 // ---------- Rewards: issue comps (record only; the cage records its own payouts) ----------
+// Staff record rewards at the Cage; Admin only shows them (managers can still issue one here).
+const CAGE_REWARD_NOTE = `<div class="msg" style="background:#fff4d6;color:#7a5a12"><b>Please record rewards at the Cage</b> (Rakeback, Food and Beverage, Promotion-Cash, Promotion-Chip, Grab, etc.): <a href="../cage/" target="_blank" rel="noopener">Cage ↗</a> → tap the card or pick the member → Rewards. They show here by themselves, so do not enter them twice.</div>`;
 async function viewRewards(view) {
   const approvers = isManager() ? await loadApprovers() : [];
   const q = new URLSearchParams(location.hash.split('?')[1] || ''), to = q.get('to') || today(), from = q.get('from') || monthRange(0)[0];
@@ -1629,8 +1618,9 @@ async function viewRewards(view) {
   const promoOpts = (pc.campaigns || []).filter((c) => c.active && c.from_day <= today() && c.to_day >= today()).flatMap((c) => c.options.filter((o) => o.kind !== 'item' && o.reward_type === 'tournament_ticket').map((o) => ({ cid: c.id, key: o.key, label: `${c.name}: ${o.name} · ${o.points} pts · ${peso(o.value)}`, value: o.value })));
   const live = data.rewards.filter((r) => !r.voided), tot = live.reduce((a, r) => a + r.amount, 0), byType = {};
   for (const r of live) { const k = TYPES[r.type] || r.type; byType[k] = (byType[k] || 0) + r.amount; }
-  view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Record a comp given to a member. This is the reward record only. If the cage pays cash or chips for it, the cage records that itself (Operation → Player comps).</p></div>
-    <section class="card"><h2 style="margin-bottom:10px">Issue comp</h2><form id="rwForm" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
+  view.innerHTML = `<div><h1>Rewards</h1><p class="sub">Every comp given to a member.</p></div>
+    ${CAGE_REWARD_NOTE}
+    ${isManager() ? `<section class="card"><h2>Issue comp</h2><p class="small muted" style="margin:4px 0 10px">Managers only, mainly for hotel, flights and tournament tickets. If the Cage pays it, choose cash or chips: it is recorded in the Cage as Operation out at the same time.</p><form id="rwForm" class="form" style="background:#F6F7F9;border-radius:10px;padding:14px">
       <label class="f" style="position:relative">Member<input type="text" id="rwMember" placeholder="Member number or name"></label>
       <div class="f" style="align-self:end"><button type="button" class="btn sm" id="rwAdd" title="Give the same comp to several members">+ Add member</button></div>
       <div class="small" id="rwList" style="grid-column:1/-1" hidden></div>
@@ -1643,12 +1633,13 @@ async function viewRewards(view) {
         <label class="f">How many tickets<input type="number" min="1" max="20" step="1" id="rwTkQty" value="1"></label>
         <label class="f">Valid until<input type="date" id="rwTkValid" min="${today()}" value="${new Date(Date.parse(today() + 'T00:00:00Z') + 90 * 86400000).toISOString().slice(0, 10)}"></label>
         <label class="f" id="rwTkOnlyL">Only for (optional)<input type="text" id="rwTkOnly" maxlength="80" placeholder="e.g. SuperSunday — empty = any tournament"></label>
-        <div class="small muted" style="grid-column:1/-1">Each ticket gets a serial number to write on the paper ticket (Admin → Tickets). Anyone holding it may use it; it pays a Buy-in, Re-Entry or Add-on up to its value. Not used by the date: the cost is taken back.${isManager() ? '' : ' <b>Only a manager can issue tournament tickets.</b>'}</div>
+        <div class="small muted" style="grid-column:1/-1">Each ticket gets a serial number to write on the paper ticket (Admin → Tickets). Anyone holding it may use it; it pays a Buy-in, Re-Entry or Add-on up to its value. Not used by the date: the cost is taken back.</div>
       </div>
+      <label class="f" id="rwPayL">Paid by the Cage?<select id="rwPay" required></select></label>
       <label class="f">Date<input id="rwDate" type="date" value="${today()}" max="${today()}"></label>
       <label class="f wide">Detail<input type="text" maxlength="180" id="rwDetail" placeholder="e.g. Manila → Cebu flight, hotel to club taxi, PromoChip code" required></label>
-      ${isManager() ? `<label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>` : '<div class="small muted">A manager approves it before it counts in cost totals.</div>'}
-      <div style="align-self:end"><button class="btn primary">Issue comp</button></div></form><div id="rwMsg"></div></section>
+      <label class="f">Approved by${approverSelect('', approvers, 'rwAppr')}</label>
+      <div style="align-self:end"><button class="btn primary">Issue comp</button></div></form><div id="rwMsg"></div></section>` : ''}
     <div class="grid">${tile('Comps ' + from + ' – ' + to, peso(tot), live.length + ' rewards')}${Object.entries(byType).sort((a, b) => b[1] - a[1]).map(([k, v]) => tile(esc(k), peso(v), '')).join('')}</div>
     <section class="card"><div class="row between"><h2>Issued</h2><div class="row"><input type="date" id="rwFrom" value="${from}"> – <input type="date" id="rwTo" value="${to}"><button class="btn sm" id="rwGo">Show</button><button type="button" class="btn sm" data-rwm="0">This month</button><button type="button" class="btn sm" data-rwm="-1">Last month</button></div></div>
     <div class="tbl"><table><thead><tr><th>Date</th><th>Member</th><th>Type</th><th>Detail</th><th class="num">Value</th><th>Recorded · approved</th><th></th></tr></thead><tbody>
@@ -1658,6 +1649,9 @@ async function viewRewards(view) {
       <td>${isMaster() && !r.voided ? `<button class="btn sm" data-void="${r.id}">Void</button>` : ''}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No rewards in these dates.</td></tr>'}
     </tbody></table></div></section>`;
   const $ = (id) => view.querySelector('#' + id), type = $('rwType');
+  $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
+  view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
+  if (!isManager()) return; // staff: records only, new ones are made at the Cage
   // Several members: the same comp (type, value, date, detail) is issued to each of them.
   const picked = [];
   const drawList = () => {
@@ -1671,22 +1665,26 @@ async function viewRewards(view) {
   memberPicker($('rwMember'), addMember);
   // Tournament Tickets: value per ticket, how many, why, valid until, only for (each ticket gets a serial).
   const sync = () => { const tk = type.value === 'tournament_ticket'; const box = $('rwTk'); box.hidden = !tk; box.style.display = tk ? 'contents' : 'none'; $('rwAmtL').textContent = tk ? 'Value per ticket (₱)' : 'Value (₱)'; };
-  type.onchange = sync; sync();
+  // Promotion-Cash is always cash, Promotion-Chip always chips; the others are chosen, so nothing the cage paid is missed.
+  const paySync = () => { const t = type.value, o = [['cash', 'Cash · Operation out'], ['chips', 'Chips · Operation out'], ['none', 'Not paid by the Cage']];
+    const l = t === 'promo_cash' ? [o[0]] : t === 'promo_chip' ? [o[1]] : t === 'tournament_ticket' ? [o[2]] : [['', 'Choose…'], ...o];
+    $('rwPay').innerHTML = l.map(([k, n]) => `<option value="${k}">${n}</option>`).join(''); $('rwPayL').style.display = t === 'tournament_ticket' ? 'none' : ''; };
+  type.onchange = () => { sync(); paySync(); }; sync(); paySync();
+  if (q.get('member')) $('rwMember').value = q.get('member');
   // Promotion points: the value is the reward's; the member must have the points (taken when issued, like Cage → Redeem).
   const promoSync = () => { const on = type.value === 'tournament_ticket' && $('rwTkWhy').value === 'promo'; $('rwTkPromoL').style.display = on ? '' : 'none'; if (on && promoOpts[$('rwTkPromo').value]) $('rwAmt').value = promoOpts[$('rwTkPromo').value].value; $('rwAmt').readOnly = on; };
   $('rwTkWhy').onchange = promoSync; $('rwTkPromo').onchange = promoSync; type.addEventListener('change', promoSync); promoSync();
   // A ticket for one tournament: valid until that day, the value its buy-in price (both can still be changed).
   $('rwTkFor').onchange = () => { const o = $('rwTkFor').selectedOptions[0], one = !!$('rwTkFor').value;
     $('rwTkOnlyL').style.display = one ? 'none' : ''; if (one) { $('rwTkOnly').value = ''; $('rwTkValid').value = o.dataset.day; if (!$('rwAmt').value && Number(o.dataset.price)) $('rwAmt').value = o.dataset.price; } };
-  $('rwGo').onclick = () => { location.hash = '#/rewards?' + new URLSearchParams({ from: $('rwFrom').value, to: $('rwTo').value }); };
-  view.querySelectorAll('[data-rwm]').forEach((b) => b.onclick = () => { const [f, t] = monthRange(Number(b.dataset.rwm)); location.hash = '#/rewards?' + new URLSearchParams({ from: f, to: t }); });
   $('rwForm').onsubmit = async (e) => {
     e.preventDefault(); const msg = $('rwMsg');
     const typed = $('rwMember').value.trim(), members = [...picked];
     if (typed && !members.some((n) => n.toLowerCase() === typed.toLowerCase())) members.push(typed);
     if (!members.length) return flash(msg, 'Choose a member.', 'err');
     const body = { type: type.value, sub: '', amount: Number(String($('rwAmt').value).replace(/,/g, '')),
-      date: $('rwDate').value, detail: $('rwDetail').value.trim(), approved_by: $('rwAppr') ? $('rwAppr').value.trim() : '' };
+      date: $('rwDate').value, detail: $('rwDetail').value.trim(), pay: $('rwPay').value === 'none' ? '' : $('rwPay').value, approved_by: $('rwAppr') ? $('rwAppr').value.trim() : '' };
+    if (body.pay && body.date !== today()) return flash(msg, 'A reward the Cage paid can only be recorded with today\'s date, so a closed day does not change.', 'err');
     if (body.type === 'tournament_ticket') Object.assign(body, { ticket_reason: $('rwTkWhy').value, ...($('rwTkWhy').value === 'promo' && promoOpts[$('rwTkPromo').value] ? { campaign_id: promoOpts[$('rwTkPromo').value].cid, option: promoOpts[$('rwTkPromo').value].key } : {}), for_tourney_id: Number($('rwTkFor').value) || undefined, qty: Number($('rwTkQty').value) || 1, valid_to: $('rwTkValid').value, only_for: $('rwTkOnly').value.trim() });
     if (body.type === 'tournament_ticket' && !confirm(`${body.qty} tournament ticket${body.qty > 1 ? 's' : ''} × ${peso(body.amount)} to each of: ${members.join(', ')}${body.for_tourney_id ? '\nFor ' + $('rwTkFor').selectedOptions[0].textContent : ''}\nValid until ${body.valid_to}${body.only_for ? ' · only for ' + body.only_for : ''}\nCost ${peso(body.amount * body.qty * members.length)} in Rewards.${body.ticket_reason === 'promo' ? '\nPromotion points are taken: ' + $('rwTkPromo').selectedOptions[0].textContent : ''}\n\nIssue?`)) return;
     if (members.length > 1 && !confirm(`Issue ${TYPES[body.type]} ${peso(body.amount)} to each of these ${members.length} members?\n\n${members.join(', ')}\n\nTotal ${peso(body.amount * members.length)}`)) return;
@@ -1699,12 +1697,12 @@ async function viewRewards(view) {
     if (!done.length) return flash(msg, failed.join(' · '), 'err');
     // Keep the form for the members that failed so they can be fixed and sent again.
     const keep = failed.map((f) => f.split(': ')[0]);
-    const form = { type: body.type, amt: $('rwAmt').value, date: $('rwDate').value, detail: $('rwDetail').value };
+    const form = { type: body.type, amt: $('rwAmt').value, date: $('rwDate').value, detail: $('rwDetail').value, pay: $('rwPay').value };
     await viewRewards(view);
     const text = (done.length > 1 ? `Comp issued to ${done.length} members` : 'Comp issued') + (last.cage ? ' and recorded in the cage (' + (last.cage === 'cash' ? 'cash from the cash float' : 'chips from the chip float') + ')' : '') + (last.approved ? '.' : '. Waiting for a manager.');
     if (failed.length) {
       const v = (id) => view.querySelector('#' + id);
-      v('rwType').value = form.type; v('rwType').dispatchEvent(new Event('change')); v('rwAmt').value = form.amt; v('rwDate').value = form.date; v('rwDetail').value = form.detail;
+      v('rwType').value = form.type; v('rwType').dispatchEvent(new Event('change')); v('rwPay').value = form.pay; v('rwAmt').value = form.amt; v('rwDate').value = form.date; v('rwDetail').value = form.detail;
       for (const k of keep) { v('rwMember').value = k; v('rwAdd').click(); }
       flash(view.querySelector('#rwMsg'), text + ' Not issued: ' + failed.join(' · ') + ' (still in the list above).', 'err');
     } else flash(view.querySelector('#rwMsg'), text, 'ok');

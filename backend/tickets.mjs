@@ -7,9 +7,9 @@
 //     No refunds. When used, the fee part counts as registration fee (70% kept) on that day.
 //   - Free tickets (compensation, marketing, leaderboard, promotion points): the cost is the ticket value, booked in the
 //     member's Rewards when the ticket is issued.
-//   - Prize tickets: paid out of a tournament's prize pool on the tournament day (no separate cost).
-//   - Expired and never used: a free ticket's Rewards cost is taken back (voided); for a presale or prize ticket the house
-//     keeps the money (booked as "Tournament tickets expired (kept)").
+//   - Prize tickets: paid out of a tournament's prize pool / overlay on the tournament day (no separate cost).
+//   - Expired and never used: a free ticket's Rewards cost is taken back (voided); a prize ticket comes off the overlay
+//     of the tournament that gave it; for a presale the house keeps the money ("Tournament tickets expired (kept)").
 //   - Used at a buy-in / re-entry / add-on: the prize pool part moves from the cash float into the tournament cash.
 //
 // Staff:
@@ -130,10 +130,10 @@ export async function expireTickets(env, now) {
     } else if (t.reason === 'presale' || t.reason === 'prize') {
       const kept = t.reason === 'presale' ? t.paid_amount : t.value;
       if (kept) {
-        const c = cageEntry(env, now, 'system', { type: 'ticket_expire', method: null, medium: null, amount: kept, legs: [], pl: { cat: 'Tournament tickets expired (kept)', v: kept },
-          summary: `Ticket ${t.serial} (${REASONS[t.reason]}, ${peso(t.value)}) expired ${t.valid_to}, never used · the house keeps ${peso(kept)}` });
+        const c = cageEntry(env, now, 'system', { type: 'ticket_expire', method: null, medium: null, amount: kept, legs: [], pl: { cat: t.reason === 'prize' ? 'Tournament overlay' : 'Tournament tickets expired (kept)', v: kept },
+          summary: `Ticket ${t.serial} (${REASONS[t.reason]}, ${peso(t.value)}) expired ${t.valid_to}, never used · ${t.reason === 'prize' ? `overlay cost less ${peso(kept)}` : `the house keeps ${peso(kept)}`}` });
         stmts.push(...c.stmts, env.DB.prepare('UPDATE tickets SET expire_cage_id=? WHERE id=?').bind(c.cid, t.id));
-        what = `house keeps ${peso(kept)}`;
+        what = t.reason === 'prize' ? `overlay cost less ${peso(kept)}` : `house keeps ${peso(kept)}`;
       }
     }
     stmts.push(auditStmt(env, now, 'system', 'ticket.expire', `${t.serial} ${peso(t.value)} (${REASONS[t.reason] || t.reason}) expired ${t.valid_to}${what ? ' · ' + what : ''}`, t.member_id));

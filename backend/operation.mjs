@@ -98,14 +98,14 @@ export async function cageMoney(env, fromDay, toDay) {
 
 // How many are waiting per game: the waiting list, plus players who bought in at the cage and still wait for a seat in PPM.
 // Nobody is counted twice: a bought-in player already on the list counts once (and "on the way" becomes waiting in the room).
-// Chips on hold count too (he waits for a seat). A buy-in or hold older than 12 hours does not count.
+// Chips on hold count too (he waits for a seat). "Not playing" (waits for his cash-out) does not. A buy-in or hold older than 12 hours does not count.
 // A buy-in has no game: his last game of the past 12 hours if it still runs, else a table with an open seat, else the first table.
 export async function waitCounts(env, ts, queue, now) {
   const gameOf = (t) => `${t.blinds || ''} ${t.gameType || ''}`.trim(), counts = {};
   const at = (g) => (counts[g] ||= { waiting: 0, on_way: 0 });
   const running = ts.filter((t) => t.isRunning), seated = seatedPlayers(ts);
   const bought = !running.length ? [] : (await all(env.DB.prepare(`SELECT w.member_no, w.name, (SELECT TRIM(ps.blinds||' '||ps.game_type) FROM play_sessions ps WHERE ps.member_id=w.member_id AND ps.end_at>=? ORDER BY ps.end_at DESC LIMIT 1) last_game
-    FROM ppm_waiting w WHERE w.status='waiting' AND w.created_at>=?`).bind(now - 12 * HOUR, now - 12 * HOUR)))
+    FROM ppm_waiting w WHERE w.status='waiting' AND w.created_at>=? AND w.id NOT IN (SELECT waiting_id FROM ppm_waiting_out)`).bind(now - 12 * HOUR, now - 12 * HOUR)))
     .map((w) => ({ ...keyOf(w.name, w.member_no), last_game: w.last_game })).filter((w) => !seated.some((s) => samePerson(s, w)));
   const listed = new Set();
   for (const q of queue) {
@@ -235,6 +235,9 @@ export async function handleOperation(req, env, now, reply, role) {
     // Never at a table: he cannot have lost his chips. Today he is simply not seated yet; on a past day the cage W/L stays, without "Busted".
     const notSeated = !!p.no_ppm && bd.is_today && !p.cage.cash_out && p.cage.buy_in > 0;
     if (notSeated) out.not_seated = true;
+    // Bought in, never sat, got the same money back: he did not play. PPM is not missing anything.
+    const notPlayed = !!p.no_ppm && !stillIn && p.cage.buy_in > 0 && p.cage.cash_out === p.cage.buy_in;
+    if (notPlayed) out.not_played = true;
     const c = p.cage, leftWithChips = !!(last && last.cash_out > 0); // e.g. chips put on hold and carried to the next day
     Object.assign(out, { buy_in: c.buy_in, cash_out: c.cash_out, missing_cash_out: 0, cage_buys: c.buys, cage_outs: c.outs,
       with_cash_out: (stillIn || notSeated) && !c.cash_out ? 0 : 1, busted: !p.no_ppm && !stillIn && !leftWithChips && !c.cash_out && c.buy_in > 0 ? 1 : 0, win_loss: stillIn || notSeated ? null : c.cash_out - c.buy_in });
@@ -262,7 +265,7 @@ export async function handleOperation(req, env, now, reply, role) {
     visitors: { total: visitorList.length, members: visitorList.filter((p) => p.member_no).length, unmatched: visitorList.filter((p) => !p.member_no).length, at_table_now: bd.is_today ? livePlayers : 0, new_members: newMembers.n },
     money: cm ? { source: 'cage', buy_in_total: cm.buy_in, cash_out: cm.cash_out, buy_cash: cm.buy_cash, buy_credit: cm.buy_credit, out_cash: cm.out_cash, out_account: cm.out_account,
       buy_in_live: visitorList.filter((p) => p.playing_now).reduce((a, p) => a + (p.buy_in || 0), 0), playing: visitorList.filter((p) => p.playing_now).length,
-      busted: visitorList.reduce((a, p) => a + (p.busted || 0), 0), not_in_ppm: visitorList.filter((p) => p.no_ppm).length, not_in_cage: visitorList.filter((p) => p.no_cage).length,
+      busted: visitorList.reduce((a, p) => a + (p.busted || 0), 0), not_in_ppm: visitorList.filter((p) => p.no_ppm && !p.not_played).length, not_in_cage: visitorList.filter((p) => p.no_cage).length,
       ppm: { buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out } }
       : { source: 'ppm', buy_in_finished: fin.buy_in, buy_in_live: liveBuyIn, buy_in_total: fin.buy_in + liveBuyIn, cash_out: fin.cash_out, sessions_with_cash_out: fin.with_cash_out,
       missing_cash_out: fin.missing_cash_out, buy_in_without_cash_out: fin.buy_in_without_cash_out, busted: fin.busted },

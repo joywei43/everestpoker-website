@@ -271,13 +271,25 @@ export function suggestTables(byWeekdayRow, startHour, info) {
 
 // ---------- Hour by hour ----------
 export const hourLabel = (rel) => String((Math.floor(rel / 60) + 10) % 24).padStart(2, '0') + ':' + String(rel % 60).padStart(2, '0'); // minutes after 10:00 → clock
+// Actual hours typed in Today: marks[name].work = { <shift code>: { start, end } } ("HH:MM"). Kept per shift code, so a
+// person moved to another code in the planner goes back to that code's planned hours. Returns null when none (or not usable).
+export function actualOf(marks, name, code) {
+  const k = Object.keys(marks || {}).find((n) => lc(n) === lc(name)), w = k && marks[k] && marks[k].work && marks[k].work[code];
+  const a = w ? toMin(w.start) : null, b = w ? toMin(w.end) : null; if (a == null || b == null) return null;
+  const from = (a - 600 + 1440) % 1440; return { start: w.start, end: w.end, from, to: from + hoursOf(w.start, w.end) * 60 };
+}
+// With ctx.marks (the day's attendance), a bar shows the actual hours; plannedStart / plannedEnd keep the plan, and full is
+// when the planned number of hours is reached (time after that is overtime).
 // Everyone's bars for a day: [{name, role, code, from, to, start, end}] sorted by role order then start.
 export function timeline(plan, ctx) {
   const { templates, settings } = ctx, S = settingsOf(settings), out = [];
   if (!plan || plan.type === 'closed') return out;
   (plan.shifts || []).forEach((s) => {
     const info = shiftInfo(s, templates, settings, plan.type);
-    for (const [role, names] of Object.entries(s.assign || {})) for (const n of names || []) if (n) out.push({ name: n, role, code: info.code, label: info.open ? info.code : info.name, from: info.from, to: info.to, start: info.start, end: info.end, tbc: info.tbc });
+    for (const [role, names] of Object.entries(s.assign || {})) for (const n of names || []) if (n) {
+      const w = ctx.marks ? actualOf(ctx.marks, n, info.code) : null, t = w || info;
+      out.push({ name: n, role, code: info.code, label: info.open ? info.code : info.name, from: t.from, to: t.to, start: t.start, end: t.end, tbc: info.tbc, ...(w ? { actual: true, plannedStart: info.start, plannedEnd: info.end, full: w.from + info.hours * 60 } : {}) });
+    }
   });
   const order = (r) => { const i = S.roles.findIndex((x) => x.id === r); return i < 0 ? 99 : i; };
   return out.sort((a, b) => order(a.role) - order(b.role) || a.from - b.from || a.name.localeCompare(b.name));
@@ -420,17 +432,35 @@ export const runsToMinutes = (runs, start, now) => (runs || []).map((r) => ({ ta
 // Who may approve overtime. A supervisor records it on the day; the approver is picked, not signed in.
 export const OT_APPROVERS = ['Geraldine', 'JOY'];
 // Overtime = from the end of the person's last planned shift that day to the time they actually left (clock "HH:MM").
+// When the actual hours were changed (ctx.marks), it starts once the planned number of hours is reached: a shift moved
+// from 18:30–02:30 to 20:00–04:00 is no overtime.
 export function overtimeOf(plan, ctx, name, until) {
   const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
   const u = toMin(until); if (!bars.length || u == null) return null;
-  const end = Math.max(...bars.map((b) => b.to)), to = (u - 600 + 1440) % 1440;
+  const end = Math.max(...bars.map((b) => b.full ?? b.to)), to = (u - 600 + 1440) % 1440;
   return { from: end, to: Math.max(end, to), minutes: Math.max(0, to - end) };
 }
 
+// Actual hours longer than planned with no overtime recorded up to that time: minutes (0 = nothing missing).
+export function overtimeMissing(plan, ctx, name) {
+  const bars = timeline(plan, ctx).filter((b) => b.actual && lc(b.name) === lc(name)); if (!bars.length) return 0;
+  const last = bars.reduce((a, b) => (b.to > a.to ? b : a)), k = Object.keys(ctx.marks || {}).find((n) => lc(n) === lc(name)), ot = k && ctx.marks[k].ot;
+  const x = ot ? overtimeOf(plan, ctx, name, ot.until) : null;
+  return Math.max(0, last.to - (x && x.minutes ? x.to : last.full));
+}
+// Hours really worked on a day: actual hours where typed in, else the plan, plus recorded overtime; absent = 0.
+export function workedHours(plan, ctx, name) {
+  const k = Object.keys(ctx.marks || {}).find((n) => lc(n) === lc(name)), m = (k && ctx.marks[k]) || {};
+  if (m.status === 'absent') return 0;
+  const slots = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name)).map((b) => ({ from: b.from, to: b.to }));
+  const x = m.ot ? overtimeOf(plan, ctx, name, m.ot.until) : null; if (x && x.minutes) slots.push({ from: x.from, to: x.to });
+  return slots.length ? dayHours(slots) : 0;
+}
+
 // ---------- Late ----------
-// Minutes late = arrival (clock "HH:MM") after the start of the person's first planned shift that day.
+// Minutes late = arrival (clock "HH:MM") after the start of the person's first planned shift that day (the plan, not the actual hours).
 export function lateOf(plan, ctx, name, arrived) {
-  const bars = timeline(plan, ctx).filter((b) => lc(b.name) === lc(name));
+  const bars = timeline(plan, { ...ctx, marks: null }).filter((b) => lc(b.name) === lc(name));
   const a = toMin(arrived); if (!bars.length || a == null) return null;
   const start = Math.min(...bars.map((b) => b.from)), at = (a - 600 + 1440) % 1440;
   return { start: bars.find((b) => b.from === start).start, minutes: Math.max(0, at - start) };
