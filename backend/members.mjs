@@ -10,6 +10,17 @@ const TZ_OFFSET = 8 * 3600; // Philippines, UTC+8. PPM writes local wall-clock t
 const DAY = 86400;
 // Types that can be given now. free_chip and transportation are old types kept only for past records.
 const REWARD_TYPES = ['promo_cash', 'promo_chip', 'rakeback', 'hotel', 'fnb', 'transport_air', 'transport_grab', 'tournament_ticket', 'merchandise', 'other'];
+// The cage's own record of a reward it paid: cash = Operation out from the cash float, chips = from the chip float.
+function cagePay(env, now, { id, type, sub = '', amount, detail, pay, approver, m, cageDay, user }) {
+  const label = REWARD_LABEL[type] + (sub ? ' · ' + sub : ''), nick = m.nickname || displayName(m), cash = pay === 'cash';
+  const data = { type: cash ? 'op_out' : 'comp_chips', date: cageDay, time: new Date((now + 8 * 3600) * 1000).toISOString().slice(11, 16), createdAt: new Date(now * 1000).toISOString(), voided: false,
+    player: null, medium: cash ? 'cash' : 'chips', method: null, amount, cat: 'Player comps · ' + label, note: detail, approver: approver || null, rewardId: id, compPaid: pay, memberNo: m.member_no,
+    legs: cash ? [{ a: 'cf', m: 'cash', v: -amount }] : [{ a: 'chip', m: 'chips', v: -amount }], pl: { cat: 'Player comps · ' + label, v: -amount },
+    summary: `Comp · ${label} · ${nick} #${m.member_no} · ${detail} (from Rewards${cash ? ', cash from the cash float' : ', chips from the chip float'})`, by: user };
+  return [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
+    env.DB.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind('rw-' + id, JSON.stringify(data), now, user)];
+}
+const CAGE_ONLY = 'Record this reward at the Cage (Rewards), with the supervisor who approved it.';
 const REWARD_LABEL = { free_chip: 'Free Chip', promo_cash: 'Promotion-Cash', promo_chip: 'Promotion-Chip', rakeback: 'Rakeback', hotel: 'Hotel Stay', fnb: 'Food and Beverage', transportation: 'Transportation', transport_air: 'Transportation-Air', transport_grab: 'Transportation-Grab', tournament_ticket: 'Tournament Tickets', merchandise: 'Merchandise', other: 'Other' };
 const STATUSES = ['active', 'suspended', 'banned'];
 const PROFILE_FIELDS = ['surname', 'middle_name', 'family_name', 'nickname', 'nationality', 'birthday', 'passport_id',
@@ -1002,6 +1013,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     }
 
     if (parts[2] === 'rewards' && method === 'POST') {
+      if (!manager) return bad(reply, CAGE_ONLY, 403);
       const b = await readJson(req, 5000);
       const type = str(b.type, 20);
       const amount = Number(b.amount);
@@ -1013,14 +1025,13 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const givenAt = date && date !== localDate(now) ? dayStart(date) + 12 * 3600 : now;
       if (givenAt > now + DAY) return bad(reply, 'Date is in the future.');
       const groupId = await groupAt(env, m.id, givenAt);
-      // A manager's entry is approved by that manager; a staff entry waits for a manager.
-      const approver = manager ? (str(b.approved_by, 60) || who(b)) : '';
+      const approver = str(b.approved_by, 60) || who(b);
       await env.DB.batch([
         env.DB.prepare('INSERT INTO rewards(member_id,group_id,type,detail,amount,given_at,recorded_by,approved_by,approved_at,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)')
-          .bind(m.id, groupId, type, str(b.detail, 200), amount, givenAt, str(b.recorded_by, 60), approver, manager ? now : null, now),
-        audit(env, now, who(b) || b.recorded_by, 'reward.add', m.id, `${type} ₱${amount} ${str(b.detail, 120)}${manager ? '' : ' · waiting for approval'}`)
+          .bind(m.id, groupId, type, str(b.detail, 200), amount, givenAt, str(b.recorded_by, 60), approver, now, now),
+        audit(env, now, who(b) || b.recorded_by, 'reward.add', m.id, `${type} ₱${amount} ${str(b.detail, 120)}`)
       ]);
-      return reply({ ok: true, approved: manager });
+      return reply({ ok: true, approved: true });
     }
   }
 
@@ -1030,7 +1041,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (!isDate(from) || !isDate(to) || from > to) return bad(reply, 'Give from and to dates.');
     const rows = await all(env.DB.prepare(`SELECT rw.id,rw.type,rw.detail,rw.amount,rw.given_at,rw.recorded_by,rw.approved_by,rw.approved_at,rw.voided,rw.void_reason,rw.group_id,m.member_no,m.surname,m.middle_name,m.family_name,m.nickname
       FROM rewards rw JOIN members m ON m.id=rw.member_id WHERE rw.given_at>=? AND rw.given_at<? ORDER BY rw.given_at DESC, rw.id DESC LIMIT 1000`).bind(dayStart(from), dayStart(to) + DAY));
-    const cage = await all(env.DB.prepare("SELECT id,data,deleted FROM cage_docs WHERE coll='entries' AND id LIKE 'rw-%'"));
+    const cage = await all(env.DB.prepare("SELECT id,data,deleted FROM cage_docs WHERE coll='entries' AND id>='rw-' AND id<'rw.'"));
     const cmap = new Map(cage.map((c) => { const d = JSON.parse(c.data || 'null') || {}; return [c.id, { voided: !!d.voided || !!c.deleted, how: d.compPaid || '' }]; }));
     return reply({ from, to, rewards: rows.map((r) => ({ id: r.id, type: r.type, detail: r.detail, amount: r.amount, given_at: r.given_at, recorded_by: r.recorded_by, approved_by: r.approved_by, approved: !!r.approved_at,
       voided: !!r.voided, void_reason: r.void_reason, group_name: r.group_id ? (groups.get(r.group_id) || { name: r.group_id }).name : null, member_no: r.member_no, name: displayName(r), nickname: r.nickname,
@@ -1056,6 +1067,9 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (!manager && b.approved_by_name) { cageApprover = await cageSupervisor(env, b.approved_by_name); if (!cageApprover) return bad(reply, 'Choose who approved.', 403); }
     else if (!manager && b.approver_user) { const a = await managerApproval(env, b.approver_user, b.approver_password, now); if (a.error) return bad(reply, a.error, a.status); cageApprover = a.name; }
     const approved = manager || !!cageApprover;
+    // Staff give rewards at the Cage with a supervisor's approval. The one record without a listed approver is the one the
+    // Cage saves by itself after it paid a rakeback: that still comes in and waits for a manager.
+    if (!approved && !(type === 'rakeback' && !pay) && type !== 'tournament_ticket') return bad(reply, CAGE_ONLY, 403);
     const approver = manager ? (str(b.approved_by, 60) || who(b)) : cageApprover || '';
     // Tournament Tickets: each ticket gets a serial number (Admin → Tickets). It must be approved now, since the ticket
     // can be used at once; the amount is the value of one ticket.
@@ -1085,17 +1099,28 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (pay) {
       // The cage business day turns at noon (Manila).
       const cageDay = date && date !== localDate(now) ? date : localDate(now - 12 * 3600);
-      const label = REWARD_LABEL[type] + (sub ? ' · ' + sub : '');
-      const nick = m.nickname || displayName(m);
-      const data = { type: pay === 'cash' ? 'op_out' : 'comp_chips', date: cageDay, time: new Date((now + 8 * 3600) * 1000).toISOString().slice(11, 16), createdAt: new Date(now * 1000).toISOString(), voided: false,
-        player: null, medium: pay === 'cash' ? 'cash' : 'chips', method: null, amount, cat: 'Player comps · ' + label, note: detail, approver: approver || null, rewardId: row.id, compPaid: pay, memberNo: m.member_no,
-        legs: pay === 'cash' ? [{ a: 'cf', m: 'cash', v: -amount }] : [{ a: 'chip', m: 'chips', v: -amount }], pl: { cat: 'Player comps · ' + label, v: -amount },
-        summary: `Comp · ${label} · ${nick} #${m.member_no} · ${detail} (from Rewards${pay === 'chips' ? ', chips from the chip float' : ', cash from the cash float'})`, by: who(b) || 'staff' };
-      stmts.push(env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'),
-        env.DB.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated,updated_by) VALUES('entries',?,?,0,1,(SELECT rev FROM cage_meta WHERE id=1),?,?)").bind('rw-' + row.id, JSON.stringify(data), now, who(b) || 'staff'));
+      stmts.push(...cagePay(env, now, { id: row.id, type, sub, amount, detail, pay, approver, m, cageDay, user: who(b) || 'staff' }));
     }
     await env.DB.batch(stmts);
     return reply({ ok: true, id: row.id, approved, approved_by: approver || null, cage: pay || null });
+  }
+  // A reward saved without a payment, but the cage did pay it: add the cage record now (same business day only).
+  if (parts[0] === 'rewards' && parts[1] && parts[2] === 'cage' && method === 'POST') {
+    const b = await readJson(req, 2000), pay = str(b.pay, 10), id = Number(parts[1]);
+    if (!['cash', 'chips'].includes(pay)) return bad(reply, 'Choose cash or chips.');
+    const r = await env.DB.prepare('SELECT id,member_id,type,detail,amount,given_at,approved_by,approved_at,voided FROM rewards WHERE id=?').bind(id).first();
+    if (!r) return bad(reply, 'Reward not found.', 404);
+    if (r.voided) return bad(reply, 'This reward was voided.', 409);
+    if (r.type === 'tournament_ticket') return bad(reply, 'A tournament ticket is not paid in cash or chips.');
+    if (!r.approved_at) return bad(reply, 'A manager must approve this reward first.', 409);
+    if (/ · paid at the cage, approved by /.test(r.detail || '')) return bad(reply, 'The cage already has its own record of this.', 409);
+    const cageDay = localDate(now - 12 * 3600);
+    if (localDate(r.given_at - 12 * 3600) !== cageDay) return bad(reply, 'This reward is from another business day. Ask Joy to correct it.', 409);
+    if (await env.DB.prepare("SELECT 1 x FROM cage_docs WHERE coll='entries' AND id=?").bind('rw-' + id).first()) return bad(reply, 'The cage already has a record of this reward.', 409);
+    const m = await env.DB.prepare('SELECT * FROM members WHERE id=?').bind(r.member_id).first();
+    await env.DB.batch([audit(env, now, who(b) || 'staff', 'reward.cage', r.member_id, `${r.type} ₱${r.amount} ${r.detail} · paid by the cage in ${pay}, added later`),
+      ...cagePay(env, now, { id, type: r.type, amount: r.amount, detail: r.detail, pay, approver: r.approved_by, m, cageDay, user: who(b) || 'staff' })]);
+    return reply({ ok: true });
   }
   if (parts[0] === 'rewards' && parts[1] === 'pending' && method === 'GET') {
     const rows = await all(env.DB.prepare(`SELECT rw.id,rw.type,rw.detail,rw.amount,rw.given_at,rw.recorded_by,rw.group_id,m.member_no,m.surname,m.middle_name,m.family_name,m.nickname,m.member_no
