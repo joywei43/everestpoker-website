@@ -1031,7 +1031,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     if (!isDate(from) || !isDate(to) || from > to) return bad(reply, 'Give from and to dates.');
     const rows = await all(env.DB.prepare(`SELECT rw.id,rw.type,rw.detail,rw.amount,rw.given_at,rw.recorded_by,rw.approved_by,rw.approved_at,rw.voided,rw.void_reason,rw.group_id,m.member_no,m.surname,m.middle_name,m.family_name,m.nickname
       FROM rewards rw JOIN members m ON m.id=rw.member_id WHERE rw.given_at>=? AND rw.given_at<? ORDER BY rw.given_at DESC, rw.id DESC LIMIT 1000`).bind(dayStart(from), dayStart(to) + DAY));
-    const cage = await all(env.DB.prepare("SELECT id,data,deleted FROM cage_docs WHERE coll='entries' AND id LIKE 'rw-%'"));
+    const cage = await all(env.DB.prepare("SELECT id,data,deleted FROM cage_docs WHERE coll='entries' AND id>='rw-' AND id<'rw.'"));
     const cmap = new Map(cage.map((c) => { const d = JSON.parse(c.data || 'null') || {}; return [c.id, { voided: !!d.voided || !!c.deleted, how: d.compPaid || '' }]; }));
     return reply({ from, to, rewards: rows.map((r) => ({ id: r.id, type: r.type, detail: r.detail, amount: r.amount, given_at: r.given_at, recorded_by: r.recorded_by, approved_by: r.approved_by, approved: !!r.approved_at,
       voided: !!r.voided, void_reason: r.void_reason, group_name: r.group_id ? (groups.get(r.group_id) || { name: r.group_id }).name : null, member_no: r.member_no, name: displayName(r), nickname: r.nickname,

@@ -160,6 +160,11 @@ console.log('cage insurance ok');
   assert.equal(rw.status, 200, 'the record the cage saves after paying a rakeback'); assert.equal(rw.body.approved, false);
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'fnb', amount: 363, detail: 'Coffee', pay: '', approved_by_name: 'Joy' }, maria);
   assert.equal(rw.status, 200, 'food and beverage at the cage, nothing paid'); assert.equal(rw.body.approved, true);
+  {
+    const d = new Date(Date.now() + 8 * 3600e3).toISOString().slice(0, 10), rl = (await call(`/rewards/list?from=${d}&to=${d}`, 'GET', null, maria)).body.rewards;
+    assert.equal(rl.find((x) => x.id === rw.body.id).cage, null, 'not paid by the cage: a reward record only');
+    assert.equal(rl.find((x) => x.type === 'promo_chip').cage.how, 'chips', 'paid by the cage: known as such');
+  }
   // Or the cashier picks the supervisor from the cage list (no password).
   rw = await call('/rewards/issue', 'POST', { member_no: a, type: 'rakeback', amount: 1400, detail: '7 h', pay: 'chips', approved_by_name: 'wilmer' }, maria);
   assert.equal(rw.status, 200); assert.equal(rw.body.approved, true); assert.equal(rw.body.approved_by, 'Wilmer');
