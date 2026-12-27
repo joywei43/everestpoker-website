@@ -228,6 +228,34 @@ assert.equal((await call('/audit?category=login&q=Maria', 'GET', null, boss)).bo
   await call('/announce', 'POST', { target: 'group' }, maria2);
   assert.equal((await call('/announce', 'GET', null, maria2)).body.last.group.actor, 'Maria'); }
 
+// Bought in at the cage and waiting for a seat: counted on the waiting list in the Telegram post (never twice; not chips on hold).
+{ const { waitCounts, lineupText } = await import('./operation.mjs');
+  const now = Math.floor(clock / 1000), G = '50/100 NLH', G2 = '25/50 NLH';
+  const mk = (id, blinds, full, open = true) => ({ id, name: 'T' + id, isRunning: open, blinds, gameType: 'NLH', seats: Array.from({ length: 9 }, (_, i) => ({ id: i + 1, status: full || i < 5 ? 'seated' : 'idle', memberId: full || i < 5 ? `P${id}-${i}` : '' })), sessions: [] });
+  const jid = sql.prepare("SELECT id FROM members WHERE member_no='EV-000002'").get().id;
+  const add = (id, at) => sql.prepare("INSERT INTO ppm_waiting(id,member_id,member_no,name,amount,status,created_at,created_by) VALUES(?,?,'EV-000002','Jiho',5000,'waiting',?,'t')").run(id, jid, at);
+  const c = async (ts, q = []) => { const f = await waitCounts(env, ts, q, now); return [f(G), f(G2)].map((x) => [x.waiting, x.on_way]); };
+  const one = [mk(1, '50/100', true)];
+  assert.deepEqual(await c(one), [[0, 0], [0, 0]]);
+  add(950, now - 600);
+  assert.deepEqual(await c(one), [[1, 0], [0, 0]], 'bought in, no seat: 1 on the waiting list');
+  assert.deepEqual(await c(one, [{ name: 'Jiho (000002)', game: G }, { name: 'Zed', game: G, onWay: true }]), [[1, 1], [0, 0]], 'already listed: once');
+  assert.deepEqual(await c(one, [{ name: 'Jiho', member_no: 'EV-000002', game: G, onWay: true }]), [[1, 0], [0, 0]], 'was on the way, bought in: he is here');
+  const sat = [mk(1, '50/100', true)]; sat[0].seats[0].memberId = 'EV-000002';
+  assert.deepEqual(await c(sat), [[0, 0], [0, 0]], 'seated: not waiting');
+  assert.deepEqual(await c([mk(1, '50/100', true, false)]), [[0, 0], [0, 0]], 'no table running');
+  const last = sql.prepare("SELECT 1 FROM play_sessions WHERE member_id=? AND end_at>=?").get(jid, now - 12 * 3600);
+  if (!last) assert.deepEqual(await c([mk(1, '50/100', true), mk(2, '25/50', false)]), [[0, 0], [1, 0]], 'two games: the table with an open seat');
+  sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(950,?,'EV-000002','pj',5000,'h',?,'t')").run(jid, now);
+  assert.deepEqual(await c(one), [[0, 0], [0, 0]], 'chips on hold do not count');
+  sql.prepare('DELETE FROM ppm_holds').run(); sql.prepare('DELETE FROM ppm_waiting').run();
+  add(951, now - 13 * 3600); assert.deepEqual(await c(one), [[0, 0], [0, 0]], 'an old buy-in does not count'); sql.prepare('DELETE FROM ppm_waiting').run();
+  // Through the API the bot reads.
+  add(952, now - 60);
+  const j = await (await worker.fetch(new Request('https://api.test/lineup?format=json'), env)).json(); assert.equal(j.tables.reduce((a, t) => a + t.waiting, 0), 1);
+  assert.match(lineupText([{ ...j.tables[0], open_seats: 0, waiting: 1, on_way: 0 }]), /TABLE FULL – 1 ON THE WAITING LIST/); assert.ok(!/Jiho/.test(JSON.stringify(j)), 'no names');
+  sql.prepare('DELETE FROM ppm_waiting').run(); }
+
 // Public lineup text for the Telegram bot: no sign-in, no names.
 { const res = await worker.fetch(new Request('https://api.test/lineup'), env); const text = await res.text();
   assert.equal(res.status, 200); assert.match(text, /TABLE 1 50-100 NLH/); assert.match(text, /1 Taiwanese Player/); assert.ok(!/Wei|Ann|Jiho/.test(text), 'no names');
