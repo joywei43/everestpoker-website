@@ -181,7 +181,13 @@ const TIP_DUP={day:'2026-12-26',amount:12250,note:'Correction 29 Dec 2026 (Joy):
    They sit on the record that paid TEY's ₱1,773 in cash (Operation out "On-Call ... tip-1773"); the ₱0.75 not paid is in the Incentive fund. */
 const TIP_ONCALL={day:'2026-12-27',amount:2662,mark:'tip-1773',note:"Tips ₱3,225 of on-call dealer TEY are counted here (added 29 Dec 2026, Joy): 55% TEY, already paid; 45% shares.",
  legs:[['TEY (On-Call)',1773],['Owner',322.5],['Geraldine',322.5],['Cey · share',225.75],['Phoebe · share',129],['Cay · share',64.5],['Jhianna · share',64.5],['Shout · share',64.5],['Oliver · share',64.5],['Regene · share',64.5],['JD · share',64.5],['Incentive fund',65.25],['TEY (On-Call)',-1773]]};
-function tipDupFix(list){const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1],C=TIP_ONCALL;
+/* 23–25 Dec 2026, checked against the staff's tip sheet (29 Dec): FnB was typed per person rounded down (850 → 3 × 283 …), so ₱1 / ₱1 / ₱2 were missing;
+   the Cage tips of 25 Dec (₱125) were all on Cay but are shared with Jhianna. */
+const TIP_SHEET={'2026-12-23':{amount:6369,fnb:1},'2026-12-24':{amount:1549,fnb:1},'2026-12-25':{amount:6373,fnb:2,cage:125}};
+function tipSheetFix(e){const x=e.type==='tips_out'&&!e.voided&&TIP_SHEET[e.date];if(!x||Number(e.amount)!==x.amount)return e;
+ const legs=(e.legs||[]).map(g=>x.cage&&g.a==='tipsheld'&&g.p==='Cay'&&g.v===x.cage?{...g,p:'Cage'}:g);
+ return {...e,legs:[...legs,{a:'tipsheld',p:'FnB Service',v:x.fnb}],note:[e.note,`Correction 29 Dec 2026 (staff tip sheet): FnB +₱${x.fnb}${x.cage?`, Cage ₱${x.cage} shared by Cay and Jhianna`:''}`].filter(Boolean).join(' · ')}}
+function tipDupFix(list){list=list.map(tipSheetFix);const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1],C=TIP_ONCALL;
  const o=list.find(e=>e.type==='op_out'&&!e.voided&&e.date===C.day&&Number(e.amount)===C.amount&&String(e.summary||'').includes(C.mark));
  return list.map(e=>e===d?{...e,legs:(e.legs||[]).filter(g=>g.a!=='tipsheld'),split:[],note:TIP_DUP.note}:e===o?{...e,legs:[...(e.legs||[]),...C.legs.map(([p,v])=>({a:'tipsheld',p,v}))],note:[e.note,C.note].filter(Boolean).join(' · ')}:e)}
 function balances(upTo){
@@ -659,7 +665,9 @@ function weeklySplit(){const tb=Object.entries(balances().tipsBy||{}).filter(([,
  const fundHeld=round2((tb.find(([n])=>n===FUND)||[0,0])[1]),held=round2(tb.reduce((x,[,v])=>x+v,0)),extra=round2(rows.reduce((x,r)=>x+r.pay-r.held,0));
  const fundPay=Math.floor(round2(fundHeld-extra)+1e-9);const total=rows.reduce((x,r)=>x+r.pay,0)+fundPay;return{rows,fundHeld,fundPay,extra,held,total}}const onRoster=(n,day)=>{const ts=day?tipStaffAt(day):tipStaff();return [...ts.pool,...ts.personal].some(([,x])=>x.includes(n))};
 /* Nobody of that role working, or the person was off that day: the share goes to the Incentive fund. */
-function tipTo(p,v,day){if(day>=tipPolicyFrom()){const r=tipToPolicy(p,v,day),m=TIP_SHARE_FIX[day];if(!m)return r;
+function tipTo(p,v,day){/* a name typed in other letters (OLIVER) is the same person as on the staff list (Oliver); it was a separate line that the Tips page did not show */
+ {const m=/^(.*?)( · share)?$/.exec(String(p)),ts=tipStaffAt(day),n=[...ts.pool,...ts.personal].flatMap(([,x])=>x).find(x=>x.toLowerCase()===m[1].toLowerCase());if(n)p=n+(m[2]||'')}
+ if(day>=tipPolicyFrom()){const r=tipToPolicy(p,v,day),m=TIP_SHARE_FIX[day];if(!m)return r;
   /* that day's roster still listed someone who left: their part goes to the right person, or the Incentive fund if that person was off / absent */
   return r.map(([n,x])=>{const t=m[n];if(!t)return [n,x];return [offOn(day).includes(t)||absentOn(day).includes(t)?FUND:t,x]})}p=String(p).replace(/ · share$/,'');const fx=tipFix(day);const one=n=>onRoster(n,day)&&!onShift(day,n)?FUND:n;if(fx.alias[p])return [[one(fx.alias[p]),v]];const r=fx.group[p];if(!r)return [[one(p),v]];const ppl=roleMembers(r,day).filter(n=>onShift(day,n));if(!ppl.length)return [[FUND,v]];const each=Math.floor(v/ppl.length);return ppl.map((n,i)=>[n,i===ppl.length-1?round2(v-each*(ppl.length-1)):each])}
 /* Tip policy (Geraldine, 16 Dec 2026), for business days from tipPolicyFrom():
