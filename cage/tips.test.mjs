@@ -158,25 +158,24 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   console.log('PASS cage tips tournament day: one TIP BOX, 55% shared equally by the dealers on duty, day off → Incentive fund');
 }
 
-// 26 Dec 2026: the close was saved twice; the second record's tips are replaced by 45% of TEY's 3,225, cash and chips untouched.
+// 26 Dec 2026: the close was saved twice, its tips count once; on-call TEY's 3,225 counts on 27 Dec, with the 1,773 already paid.
 {
-  const { TIP_DUP, tipDupFix } = new Function([take('const TIP_DUP='), take('function tipDupFix(')].join('\n') + '\nreturn {TIP_DUP,tipDupFix};')();
+  const { TIP_ONCALL, tipDupFix } = new Function([take('const TIP_DUP='), take('const TIP_ONCALL='), take('function tipDupFix(')].join('\n') + '\nreturn {TIP_ONCALL,tipDupFix};')();
   const pouch = [{ a: 'chip', m: 'chips', v: 12250 }, { a: 'day', m: 'cash', v: -12250 }, { a: 'cf', m: 'cash', v: 12250 }];
   const one = { id: 'a', type: 'tips_out', date: '2026-12-26', amount: 12250, createdAt: '2026-12-27T05:17:01Z', legs: [...pouch, { a: 'tipsheld', p: 'Lhen', v: 12250 }] };
   const two = { ...one, id: 'b', createdAt: '2026-12-27T05:17:20Z' }, other = { ...one, id: 'c', date: '2026-12-25' };
+  const pay = { id: 'p', type: 'op_out', date: '2026-12-27', amount: 2662, summary: 'Cash out · Other · On-Call salary-769 allowance-120 tip-1773', legs: [{ a: 'cf', m: 'cash', v: -2662 }] };
   const held = (l) => Math.round(l.flatMap((e) => e.legs).filter((g) => g.a === 'tipsheld').reduce((x, g) => x + g.v, 0) * 100) / 100;
-  const got = tipDupFix([two, other, one]);
-  assert.equal(got[1], other); assert.equal(got[2], one); assert.deepEqual(got[0].legs.slice(0, 3), pouch);
-  assert.equal(held([got[0]]), 3225); assert.equal(held([got[0], got[2]]), 15475);
+  const got = tipDupFix([two, other, one, pay]);
+  assert.equal(got[1], other); assert.equal(got[2], one); assert.deepEqual(got[0].legs, pouch);
+  assert.equal(held([got[0], got[2]]), 12250); assert.equal(held([got[3]]), 1452); assert.deepEqual(got[3].legs[0], pay.legs[0]);
   assert.deepEqual(tipDupFix([one, other]), [one, other], 'saved once: nothing changes');
   assert.equal(tipDupFix([one, { ...two, voided: true }])[1].legs.length, 4, 'a voided duplicate is left alone');
-  const pay = { id: 'p', type: 'op_out', date: '2026-12-27', amount: 2662, summary: 'Cash out · Other · On-Call salary-769 allowance-120 tip-1773', legs: [{ a: 'cf', m: 'cash', v: -2662 }] };
-  const wp = tipDupFix([one, two, pay]); assert.deepEqual(wp[2].legs, [...pay.legs, { a: 'tipsheld', p: 'TEY (On-Call)', v: -1773 }]);
-  assert.deepEqual(T.tipTo('TEY (On-Call)', -1773, '2026-12-27'), [['TEY (On-Call)', -1773]]); assert.equal(held(wp), 13702);
-  T.S.shifts['2026-12-26'] = { off: ['Naj', 'Oliver', 'Jhianna'] };
-  const by = {}; for (const [p, v] of Object.entries(TIP_DUP.legs)) for (const [n, x] of T.tipTo(p, v, '2026-12-26')) by[n] = (by[n] || 0) + x;
-  assert.deepEqual(by, { 'TEY (On-Call)': 1773, Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Cay: 64.5, Shout: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 194.25 });
-  console.log('PASS cage tips 26 Dec: counted once, plus on-call TEY 3,225 with the 1,773 already paid');
+  T.S.shifts['2026-12-27'] = { off: ['Naj', 'Cay'], absent: ['Lhen', 'Mhaiy', 'Shout'] };
+  const by = {}; for (const [p, v] of TIP_ONCALL.legs.filter(([, v]) => v > 0)) for (const [n, x] of T.tipTo(p, v, '2026-12-27')) by[n] = (by[n] || 0) + x;
+  assert.deepEqual(by, { 'TEY (On-Call)': 1773, Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Jhianna: 64.5, Oliver: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 194.25 });
+  assert.equal(Object.values(by).reduce((a, b) => a + b, 0), 3225);
+  console.log('PASS cage tips 26 Dec counted once; 27 Dec on-call TEY 3,225 with the 1,773 already paid');
 }
 
 // Two presses on the close button save it once.
