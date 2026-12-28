@@ -193,3 +193,11 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   const first = f(); await assert.rejects(f(), /still being saved/); release(); await first; await f();
   assert.equal(saves, 1); console.log('PASS cage close: a second press never saves the close twice');
 }
+
+// JOY's account is book-only: chips from it or back into it move no cash; other accounts keep the envelope moves.
+{
+  const f = new Function([take('const ownerAcct='), take('const noCashLegs=')].join('\n') + '\nreturn noCashLegs;')();
+  const L = [{ a: 'chip', m: 'chips', v: -5000 }, { a: 'dep', p: 'x', v: -5000 }, { a: 'pd', m: 'cash', v: -5000 }, { a: 'day', m: 'cash', v: 5000 }];
+  assert.deepEqual(f({ id: 'joy' }, L), L.slice(0, 2)); assert.deepEqual(f({ id: 'x', owner: true }, L), L.slice(0, 2)); assert.equal(f({ id: 'hee' }, L), L);
+  console.log("PASS cage JOY's account: no cash moves");
+}
