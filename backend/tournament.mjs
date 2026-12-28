@@ -1119,6 +1119,8 @@ async function monthReport(env, month, now) {
 async function payoutTable(env, from, to) {
   if (!DAY.test(from || '') || !DAY.test(to || '') || from > to) throw err('Choose a from and a to day.');
   if (Date.parse(to) - Date.parse(from) > 92 * 86400000) throw err('Choose at most 3 months.');
+  // Paid with a ticket = no cash received (owner, 28 Dec 2026), except presale tickets: the guest paid those in advance.
+  const presale = new Set((await all(env.DB.prepare("SELECT k.used_tx_id id FROM tickets k JOIN tourneys t ON t.id=k.used_tourney_id WHERE k.reason='presale' AND k.status='used' AND t.day>=? AND t.day<=?").bind(from, to))).map((x) => x.id));
   const list = (await results(env, 'AND day>=? AND day<=?', from, to)).filter(({ t }) => t.status === 'finished').map(({ t, s, sum }) => {
     const rows = sum.payouts.rows, paid = new Map(), live = s.tx.filter((x) => !x.voided);
     for (const x of live) if (x.kind === 'payout') paid.set(x.entry_id, (paid.get(x.entry_id) || 0) + x.amount);
@@ -1129,7 +1131,9 @@ async function payoutTable(env, from, to) {
       if (i < rows.length) cash[i] = paid.has(e.id) ? paid.get(e.id) : prizeOf(e, s.entries, rows);
     }
     const b = s.cfg.buyin || {}, g = s.cfg.prize || {};
-    return { id: t.id, name: t.name, day: t.day, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, free: !((b.contrib || 0) + (b.fee || 0)),
+    // A Double paid half by ticket and half in cash counts as one by ticket.
+    const byTicket = (k) => live.filter((x) => x.kind === k && x.method === 'ticket' && !presale.has(x.id)).reduce((a, x) => a + (C.units(x) > 1 && x.amount > 0 ? 1 : C.units(x)), 0);
+    return { id: t.id, name: t.name, day: t.day, tickets: { buyins: byTicket('buyin'), rebuys: byTicket('rebuy'), addons: byTicket('addon') }, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, free: !((b.contrib || 0) + (b.fee || 0)),
       doubles: live.some((x) => x.kind === 'addon' && C.units(x) > 1), pool: sum.pool, guarantee: g.mode === 'guaranteed' ? Math.floor(Number(g.guarantee) || 0) : 0,
       places: rows.map((r, i) => { const prizes = (r.prizes || []).map((x) => ({ kind: x.kind, note: x.note, value: Number(x.value) || 0 })); return { cash: cash[i], prizes: prizes.length ? prizes : r.note ? [{ kind: 'item', note: r.note, value: 0 }] : [] }; }) };
   });

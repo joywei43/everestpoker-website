@@ -35,9 +35,16 @@ export function notes(list) {
   for (const t of list) { const gap = t.pool - totalOf(t); if (gap) two.push(`${dayLabel(t.day)} prize pool was ₱${num(t.pool)}, ₱${num(Math.abs(gap))} ${gap > 0 ? 'more' : 'less'} than the prizes recorded.`); }
   const g = new Map(); for (const t of list) if (t.guarantee && t.pool === t.guarantee) g.set(t.guarantee, [...(g.get(t.guarantee) || []), dayLabel(t.day)]);
   for (const [k, days] of g) two.push(`${and(days)} paid at the ₱${num(k)} guarantee.`);
+  for (const t of list) {
+    const w = [['buyins', 'buy-ins'], ['rebuys', 're-entries'], ['addons', 'add-ons']].filter(([k]) => ticketsOf(t, k)).map(([k, l]) => `${num(ticketsOf(t, k))} of ${num(t[k])} ${l}`);
+    if (w.length) two.push(`${dayLabel(t.day)}: ${and(w)} were paid with tournament tickets, no cash received.`);
+  }
   if (list.some((t) => t.doubles)) two.push('A Double Add-on counts as 2 add-ons.');
   return [one.join(' '), two.join(' ')];
 }
+// Paid with a ticket: no cash was received for these.
+const ticketsOf = (t, k) => (t.tickets && t.tickets[k]) || 0;
+const byTicket = (t, k) => (ticketsOf(t, k) ? [{ small: `${num(ticketsOf(t, k))} by ticket (no cash)` }] : []);
 // Both tables as rows of text; a cell is a list of lines.
 export function tables(list) {
   const names = new Set(list.map((t) => t.name)).size > 1, max = Math.max(0, ...list.map((t) => t.places.length)), places = Array.from({ length: max }, (_, i) => i);
@@ -49,8 +56,8 @@ export function tables(list) {
     [...head, ...places.map((i) => ({ label: ord(i + 1), cells: list.map((t) => (t.places[i] ? [share(valueOf(t.places[i]), totalOf(t)) + '%'] : [])) }))],
     [...head, ...places.map((i) => ({ label: ord(i + 1), cells: list.map((t) => prize(t.places[i])) })),
       { kind: 'total', label: list.some((t) => t.places.some((p) => p.prizes.length)) ? 'Total prizes' : 'Total paid', cells: list.map((t) => [num(totalOf(t))]) },
-      { label: allFree ? 'Free buy-ins' : 'Buy-ins', cells: list.map((t) => [num(t.buyins) + (t.free && !allFree ? ' (free)' : '')]) },
-      { label: 'Re-entries', cells: list.map((t) => [num(t.rebuys)]) }, { label: 'Add-ons', cells: list.map((t) => [num(t.addons)]) }],
+      { label: allFree ? 'Free buy-ins' : 'Buy-ins', cells: list.map((t) => [num(t.buyins) + (t.free && !allFree ? ' (free)' : ''), ...byTicket(t, 'buyins')]) },
+      { label: 'Re-entries', cells: list.map((t) => [num(t.rebuys), ...byTicket(t, 'rebuys')]) }, { label: 'Add-ons', cells: list.map((t) => [num(t.addons), ...byTicket(t, 'addons')]) }],
   ];
 }
 function wrap(g, text, width) {
