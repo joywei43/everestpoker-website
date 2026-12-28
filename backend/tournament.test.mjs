@@ -162,6 +162,15 @@ assert.equal(ov.pl.cat, 'Tournament overlay'); assert.equal(ov.pl.v, -(10000 - 9
   const q = (await call('/tournament/month?m=2026-12', 'GET', null, boss)).body.quarter;
   assert.equal(q.quarter, '2026-Q4'); assert.equal(q.guarantee, 50000); assert.equal(q.short, Math.max(0, 50000 - q.collected));
 }
+{ // Payout table for PAGCOR: place by place, what was really paid
+  const day = ev3.tourney.day, u = `/tournament/payout-table?from=${day}&to=${day}`, pt = await call(u, 'GET', null, boss);
+  assert.equal(pt.status, 200, JSON.stringify(pt.body));
+  const x = pt.body.tournaments.find((y) => y.id === id);
+  assert.equal(x.entries, 11); assert.equal(x.places.length, 3); assert.equal(x.free, false);
+  assert.deepEqual(x.places.map((p) => p.cash), [rows[0], t2.due, t3.due]); assert.equal(x.places.reduce((a, p) => a + p.cash, 0), 10000);
+  assert.equal((await call(u, 'GET', null, maria)).status, 403, 'manager only');
+  assert.equal((await call('/tournament/payout-table?from=2026-12-02&to=2026-12-01', 'GET', null, boss)).status, 400);
+}
 assert.equal((await call(`/tournament/${id}/clock`, 'POST', { action: 'next' }, maria)).status, 400, 'finished: clock locked');
 
 // TV seats board: nickname + member number.

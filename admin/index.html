@@ -173,7 +173,7 @@ function render() {
   if (!token) return renderLogin();
   if (role === 'dealer') { const tk = token; token = ''; sessionStorage.removeItem(TOKEN_KEY); fetch(API + '/logout', { method: 'POST', headers: { Authorization: 'Bearer ' + tk } }).catch(() => {}); renderLogin(); flash(document.getElementById('lm'), 'Dealer accounts can only use the insurance app (everestpokerroom.com/insurance).', 'err'); return; }
   const { page } = parseHash();
-  const link = (p, label, extra = '') => `<a href="#/${p}" ${page === p || (p === 'members' && page === 'member') || (p === 'operationreport' && page === 'tablereport') || (p === 'promotions' && page === 'promopoints') ? 'aria-current="page"' : ''}>${label}${extra}</a>`;
+  const link = (p, label, extra = '') => `<a href="#/${p}" ${page === p || (p === 'members' && page === 'member') || (p === 'operationreport' && page === 'tablereport') || (p === 'tournamentreport' && page === 'payouttable') || (p === 'promotions' && page === 'promopoints') ? 'aria-current="page"' : ''}>${label}${extra}</a>`;
   root.innerHTML = `<div class="app">
     <nav class="side" aria-label="Main">
       <div class="brand"><div><b>EVEREST</b><small>Admin console</small></div></div>
@@ -207,7 +207,7 @@ function render() {
   renderStaff();
   const view = document.getElementById('view');
   if (/^#\/schedule/.test(location.hash)) { location.replace('../staffing/'); return; }
-  const pages = { rewards: viewRewards, tickets: viewTickets, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, agentreport: viewAgentReport, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
+  const pages = { rewards: viewRewards, tickets: viewTickets, tablereport: viewTableReport, insurance: viewInsurance, members: viewMembers, member: viewMember, playergroups: viewGroups, agentreport: viewAgentReport, unmatchedppm: viewUnmatched, approvals: viewApprovals, liveoperation: viewOperation, operationreport: viewReport, tournamentreport: isManager() ? viewTourneyReport : viewMembers, payouttable: isManager() ? viewPayoutTable : viewMembers, promotions: viewPromotions, promopoints: viewPromoPoints, telegrampost: viewTelegram, staffaccounts: isMaster() ? viewStaff : viewMembers, importmembers: isManager() ? viewImport : viewMembers, historylog: isMaster() ? viewHistory : viewMembers };
   refreshPending();
   (pages[page] || viewMembers)(view, parseHash().arg).catch((e) => { view.innerHTML = `<div class="msg err">${esc(e.message)}</div>`; });
 }
@@ -1298,6 +1298,43 @@ async function viewTelegram(view) {
 // ---------- Tournament Report (money, by month; counted from 12/8/2026) ----------
 // Registration fee: PAGCOR 25% + CDC 5% come off, Everest keeps 70%. Earnings = 70% fee + service fee − overlay − discounts
 // (tickets are a cost in Rewards). Leaderboard money is a quarterly prize pool, shown against its guarantee.
+// Payout table for PAGCOR: choose the days, tick the tournaments, then save as picture or print / PDF. Drawn by payout-table.js.
+async function viewPayoutTable(view) {
+  const PT = await import('./payout-table.js');
+  const params = new URLSearchParams(location.hash.split('?')[1] || '');
+  const back = (n) => new Date(Date.parse(today() + 'T00:00:00Z') - n * 864e5).toISOString().slice(0, 10);
+  const from = params.get('from') || back(6), to = params.get('to') || today();
+  view.innerHTML = `<div><a class="small" href="#/tournamentreport">‹ Tournament Report</a></div><h1>Payout table (PAGCOR)</h1>
+    <p class="sub">Payout % and prizes of the finished tournaments in these days. No player names. Test tournaments are left out.</p>
+    <section class="card"><form id="ptF" class="row" style="gap:8px;flex-wrap:wrap;align-items:flex-end">
+      <label class="f">From<input type="date" name="from" value="${esc(from)}" required></label><label class="f">To<input type="date" name="to" value="${esc(to)}" required></label><button class="btn primary">Show</button></form>
+      <div id="ptPick" style="margin-top:12px"></div></section><div id="ptOut"></div>`;
+  view.querySelector('#ptF').onsubmit = (e) => { e.preventDefault(); const f = e.target; location.hash = '#/payouttable?' + new URLSearchParams({ from: f.from.value, to: f.to.value }); };
+  const d = await api('/tournament/payout-table?' + new URLSearchParams({ from, to }));
+  const pick = view.querySelector('#ptPick'), out = view.querySelector('#ptOut');
+  if (!d.tournaments.length) { pick.innerHTML = '<p class="muted">No finished tournaments in these days.</p>'; return; }
+  pick.innerHTML = `<div class="row" style="gap:6px 18px;flex-wrap:wrap">${d.tournaments.map((t) => `<label style="display:flex;gap:6px;align-items:center"><input type="checkbox" data-id="${t.id}" checked style="width:auto"> ${esc(PT.dayLabel(t.day))} · ${esc(t.name)}</label>`).join('')}</div>
+    <label class="f" style="margin-top:12px">Title<input id="ptTitle" maxlength="90" value="${esc(PT.defaultTitle(d.tournaments))}"></label>
+    <div class="row" style="gap:8px;margin-top:12px"><button class="btn primary" id="ptPng">Save as picture</button><button class="btn" id="ptPrint">Print / PDF</button></div>`;
+  let sheets = [], titled = false;
+  const title = pick.querySelector('#ptTitle');
+  const chosen = () => d.tournaments.filter((t) => pick.querySelector(`[data-id="${t.id}"]`).checked);
+  const draw = () => {
+    const list = chosen(); if (!titled) title.value = PT.defaultTitle(list);
+    sheets = list.length ? PT.drawSheets(list, title.value.trim()) : [];
+    out.replaceChildren(...sheets.map((c) => { c.style.cssText = 'display:block;width:100%;max-width:820px;height:auto;margin:0 0 16px;border:1px solid var(--line);background:#fff'; return c; }));
+    pick.querySelector('#ptPng').disabled = pick.querySelector('#ptPrint').disabled = !sheets.length;
+  };
+  pick.querySelectorAll('[data-id]').forEach((x) => { x.onchange = draw; });
+  title.oninput = () => { titled = true; draw(); };
+  pick.querySelector('#ptPng').onclick = () => sheets.forEach((c, i) => c.toBlob((b) => { const a = document.createElement('a'); a.href = URL.createObjectURL(b); a.download = `everest-payout-table-${from}-to-${to}${sheets.length > 1 ? '-' + (i + 1) : ''}.png`; a.click(); }));
+  pick.querySelector('#ptPrint').onclick = () => {
+    const w = window.open('', '_blank'); if (!w) { alert('Allow pop-ups to print.'); return; }
+    w.document.write(`<!doctype html><html><head><meta charset="utf-8"><title>Everest payout table ${esc(from)} to ${esc(to)}</title><style>@page{size:A4;margin:0}body{margin:0}img{display:block;width:210mm;max-height:296mm;object-fit:contain;break-after:page}img:last-child{break-after:auto}</style></head><body>${sheets.map((c) => `<img src="${c.toDataURL('image/png')}">`).join('')}</body></html>`);
+    w.document.close(); w.focus(); setTimeout(() => w.print(), 400);
+  };
+  draw();
+}
 async function viewTourneyReport(view, arg) {
   const id = Number(String(arg || '').split('?')[0]);
   if (id) return viewTourneyOne(view, id);
@@ -1327,7 +1364,7 @@ async function viewTourneyReport(view, arg) {
     </tbody></table></div></section>`; };
   view.innerHTML = `<div class="row between" style="align-items:flex-end;gap:12px"><div><h1>Tournament Report · ${esc(monthName(m))}</h1>
       <p class="sub">${T.tournaments} tournament${T.tournaments === 1 ? '' : 's'} · ${T.uniquePlayers || 0} different players · counted from 8 Dec 2026 · test tournaments left out. A tournament still running shows its numbers so far.</p></div>
-    <div class="row" style="gap:6px"><a class="btn sm" href="#/tournamentreport?m=${mAdd(-1)}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="trM" value="${esc(m)}" style="width:auto"><a class="btn sm" href="#/tournamentreport?m=${mAdd(1)}">${esc(monthName(mAdd(1)))} ›</a><button class="btn sm" id="trCsv">Export CSV</button></div></div>
+    <div class="row" style="gap:6px"><a class="btn sm" href="#/tournamentreport?m=${mAdd(-1)}">‹ ${esc(monthName(mAdd(-1)))}</a><input type="month" id="trM" value="${esc(m)}" style="width:auto"><a class="btn sm" href="#/tournamentreport?m=${mAdd(1)}">${esc(monthName(mAdd(1)))} ›</a><button class="btn sm" id="trCsv">Export CSV</button><a class="btn sm primary" href="#/payouttable">Payout table (PAGCOR)</a></div></div>
     <div class="grid">
       ${tile('Earnings', sp2(T.earnings), '70% of reg fees + service fee − overlay − discounts')}
       ${tile('Prize pools', peso(T.pool), `players put in ${peso(T.contributions)} · overlay cost ${sp2(T.overlayCost)}`)}

@@ -1113,6 +1113,29 @@ async function monthReport(env, month, now) {
     quarter: { quarter: q, from: qFrom, to: qr.to, tournaments: ql.length, collected, guarantee, short: Math.max(0, guarantee - collected) }, today: manilaDay(now) };
 }
 
+/* ---------------- payout table for PAGCOR (Admin → Tournament Report → Payout table) ---------------- */
+// Finished tournaments of a range, place by place: the cash really paid (or due when not paid yet) and the non-cash prizes with
+// their value. No player names. Test tournaments are left out.
+async function payoutTable(env, from, to) {
+  if (!DAY.test(from || '') || !DAY.test(to || '') || from > to) throw err('Choose a from and a to day.');
+  if (Date.parse(to) - Date.parse(from) > 92 * 86400000) throw err('Choose at most 3 months.');
+  const list = (await results(env, 'AND day>=? AND day<=?', from, to)).filter(({ t }) => t.status === 'finished').map(({ t, s, sum }) => {
+    const rows = sum.payouts.rows, paid = new Map(), live = s.tx.filter((x) => !x.voided);
+    for (const x of live) if (x.kind === 'payout') paid.set(x.entry_id, (paid.get(x.entry_id) || 0) + x.amount);
+    const cash = rows.map((r) => Number(r.amount) || 0), ents = s.entries.filter((e) => e.status !== 'void' && e.place).sort((a, b) => a.id - b.id), seen = new Map();
+    for (const e of ents) {
+      // Players out in the same hand share places: the first of them takes the first of these places.
+      const k = seen.get(e.place) || 0, i = e.place - 1 + k; seen.set(e.place, k + 1);
+      if (i < rows.length) cash[i] = paid.has(e.id) ? paid.get(e.id) : prizeOf(e, s.entries, rows);
+    }
+    const b = s.cfg.buyin || {}, g = s.cfg.prize || {};
+    return { id: t.id, name: t.name, day: t.day, entries: sum.entries, buyins: sum.buyins, rebuys: sum.rebuys, addons: sum.addons, free: !((b.contrib || 0) + (b.fee || 0)),
+      doubles: live.some((x) => x.kind === 'addon' && C.units(x) > 1), pool: sum.pool, guarantee: g.mode === 'guaranteed' ? Math.floor(Number(g.guarantee) || 0) : 0,
+      places: rows.map((r, i) => { const prizes = (r.prizes || []).map((x) => ({ kind: x.kind, note: x.note, value: Number(x.value) || 0 })); return { cash: cash[i], prizes: prizes.length ? prizes : r.note ? [{ kind: 'item', note: r.note, value: 0 }] : [] }; }) };
+  });
+  return { from, to, tournaments: list };
+}
+
 /* ---------------- lobby summary: this week (Mon–Sun) and this month ---------------- */
 // Overlay = what the room really added to reach the guarantee, so it is counted for finished tournaments only; a running one
 // shows how much is still missing (short) and an upcoming one only its guarantee. Test and cancelled tournaments are left out.
@@ -1167,6 +1190,10 @@ async function route(req, env, path, now, reply, user, role) {
   if (path === '/tournament/month' && req.method === 'GET') {
     if (!isManager(role)) return reply({ error: 'Only a manager can see the tournament money report.' }, 403);
     return reply(await monthReport(env, new URL(req.url).searchParams.get('m') || manilaDay(now).slice(0, 7), now));
+  }
+  if (path === '/tournament/payout-table' && req.method === 'GET') {
+    if (!isManager(role)) return reply({ error: 'Only a manager can see the payout table.' }, 403);
+    return reply(await payoutTable(env, q.get('from'), q.get('to')));
   }
   if (path === '/tournament/lb-guarantee' && req.method === 'POST') {
     if (!isManager(role)) return reply({ error: 'Only a manager can set the leaderboard guarantee.' }, 403);
