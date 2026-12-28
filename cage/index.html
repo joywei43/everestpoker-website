@@ -185,7 +185,7 @@ const TIP_ONCALL={day:'2026-12-27',amount:2662,mark:'tip-1773',note:"Tips ₱3,2
    the Cage tips of 25 Dec (₱125) were all on Cay but are shared with Jhianna. */
 const TIP_SHEET={'2026-12-23':{amount:6369,fnb:1},'2026-12-24':{amount:1549,fnb:1},'2026-12-25':{amount:6373,fnb:2,cage:125}};
 function tipSheetFix(e){const x=e.type==='tips_out'&&!e.voided&&TIP_SHEET[e.date];if(!x||Number(e.amount)!==x.amount)return e;
- const legs=(e.legs||[]).map(g=>x.cage&&g.a==='tipsheld'&&g.p==='Cay'&&g.v===x.cage?{...g,p:'Cage'}:g);
+ const legs=(e.legs||[]).map(g=>x.cage&&g.a==='tipsheld'&&g.p==='Cay'&&g.v===x.cage?{...g,p:'Cashier'}:g);
  return {...e,legs:[...legs,{a:'tipsheld',p:'FnB Service',v:x.fnb}],note:[e.note,`Correction 29 Dec 2026 (staff tip sheet): FnB +₱${x.fnb}${x.cage?`, Cage ₱${x.cage} shared by Cay and Jhianna`:''}`].filter(Boolean).join(' · ')}}
 function tipDupFix(list){list=list.map(tipSheetFix);const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1],C=TIP_ONCALL;
  const o=list.find(e=>e.type==='op_out'&&!e.voided&&e.date===C.day&&Number(e.amount)===C.amount&&String(e.summary||'').includes(C.mark));
