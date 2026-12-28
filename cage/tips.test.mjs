@@ -157,3 +157,29 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   assert.equal(T.tipAllocRaw([{ n: 'Wilmer', a: '999' }], [], true, '1000').Wilmer, 550);
   console.log('PASS cage tips tournament day: one TIP BOX, 55% shared equally by the dealers on duty, day off → Incentive fund');
 }
+
+// 26 Dec 2026: the close was saved twice; the second record's tips are replaced by 45% of TEY's 3,225, cash and chips untouched.
+{
+  const { TIP_DUP, tipDupFix } = new Function([take('const TIP_DUP='), take('function tipDupFix(')].join('\n') + '\nreturn {TIP_DUP,tipDupFix};')();
+  const pouch = [{ a: 'chip', m: 'chips', v: 12250 }, { a: 'day', m: 'cash', v: -12250 }, { a: 'cf', m: 'cash', v: 12250 }];
+  const one = { id: 'a', type: 'tips_out', date: '2026-12-26', amount: 12250, createdAt: '2026-12-27T05:17:01Z', legs: [...pouch, { a: 'tipsheld', p: 'Lhen', v: 12250 }] };
+  const two = { ...one, id: 'b', createdAt: '2026-12-27T05:17:20Z' }, other = { ...one, id: 'c', date: '2026-12-25' };
+  const held = (l) => Math.round(l.flatMap((e) => e.legs).filter((g) => g.a === 'tipsheld').reduce((x, g) => x + g.v, 0) * 100) / 100;
+  const got = tipDupFix([two, other, one]);
+  assert.equal(got[1], other); assert.equal(got[2], one); assert.deepEqual(got[0].legs.slice(0, 3), pouch);
+  assert.equal(held([got[0]]), 1451.25); assert.equal(held([got[0], got[2]]), 13701.25);
+  assert.deepEqual(tipDupFix([one, other]), [one, other], 'saved once: nothing changes');
+  assert.equal(tipDupFix([one, { ...two, voided: true }])[1].legs.length, 4, 'a voided duplicate is left alone');
+  T.S.shifts['2026-12-26'] = { off: ['Naj', 'Oliver', 'Jhianna'] };
+  const by = {}; for (const [p, v] of Object.entries(TIP_DUP.legs)) for (const [n, x] of T.tipTo(p, v, '2026-12-26')) by[n] = (by[n] || 0) + x;
+  assert.deepEqual(by, { Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Cay: 64.5, Shout: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 193.5 });
+  console.log('PASS cage tips 26 Dec: counted once, plus 45% of on-call TEY');
+}
+
+// Two presses on the close button save it once.
+{
+  let saves = 0, release; const wait = new Promise((r) => { release = r; });
+  const f = new Function('bizDay', 'flash', 'postCloseSave', [take('let closeBusy='), take('async function postClose(')].join('\n') + '\nreturn postClose;')(() => '2026-12-28', () => {}, async () => { await wait; saves++; return true; });
+  const first = f(); await assert.rejects(f(), /still being saved/); release(); await first; await f();
+  assert.equal(saves, 1); console.log('PASS cage close: a second press never saves the close twice');
+}
