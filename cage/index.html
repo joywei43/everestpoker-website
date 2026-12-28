@@ -182,11 +182,15 @@ const TIP_DUP={day:'2026-12-26',amount:12250,note:'Correction 29 Dec 2026 (Joy):
 const TIP_ONCALL={day:'2026-12-27',amount:2662,mark:'tip-1773',note:"Tips ₱3,225 of on-call dealer TEY are counted here (added 29 Dec 2026, Joy): 55% TEY, already paid; 45% shares.",
  legs:[['TEY (On-Call)',1773],['Owner',322.5],['Geraldine',322.5],['Cey · share',225.75],['Phoebe · share',129],['Cay · share',64.5],['Jhianna · share',64.5],['Shout · share',64.5],['Oliver · share',64.5],['Regene · share',64.5],['JD · share',64.5],['Incentive fund',65.25],['TEY (On-Call)',-1773]]};
 /* 23–25 Dec 2026, checked against the staff's tip sheet (29 Dec): FnB was typed per person rounded down (850 → 3 × 283 …), so ₱1 / ₱1 / ₱2 were missing;
-   the Cage tips of 25 Dec (₱125) were all on Cay but are shared with Jhianna. */
-const TIP_SHEET={'2026-12-23':{amount:6369,fnb:1},'2026-12-24':{amount:1549,fnb:1},'2026-12-25':{amount:6373,fnb:2,cage:125}};
+   the Cage tips of 25 Dec (₱125) were all on Cay but are shared with Jhianna. The TIP BOX of 24 and 25 Dec is shared by the dealers on that sheet
+   (user, 29 Dec): 24 Dec Naj dealt too; 25 Dec Wilmer was only the acting Floor. What cannot be divided goes to the Incentive fund. */
+const TIP_SHEET={'2026-12-23':{amount:6369,fnb:1},'2026-12-24':{amount:1549,fnb:1,dealers:['Naj','Mhaiy','Lhen'],each:215.41,fund:23.52},'2026-12-25':{amount:6373,fnb:2,cage:125,dealers:['Naj','Mhaiy','Oliver','Jhianna'],each:790.62,fund:115.02}};
 function tipSheetFix(e){const x=e.type==='tips_out'&&!e.voided&&TIP_SHEET[e.date];if(!x||Number(e.amount)!==x.amount)return e;
  const legs=(e.legs||[]).map(g=>x.cage&&g.a==='tipsheld'&&g.p==='Cay'&&g.v===x.cage?{...g,p:'Cashier'}:g);
- return {...e,legs:[...legs,{a:'tipsheld',p:'FnB Service',v:x.fnb}],note:[e.note,`Correction 29 Dec 2026 (staff tip sheet): FnB +₱${x.fnb}${x.cage?`, Cage ₱${x.cage} shared by Cay and Jhianna`:''}`].filter(Boolean).join(' · ')}}
+ if(x.dealers){const was=/^(wilmer|lhen|mhaiy|naj|oliver|jhianna)$/i,box=g=>g.a==='tipsheld'&&was.test(g.p)&&g.v>=300;
+  for(let i=legs.length-1;i>=0;i--)if(box(legs[i]))legs.splice(i,1);else if(legs[i].a==='tipsheld'&&legs[i].p===FUND)legs[i]={...legs[i],v:x.fund};
+  legs.push(...x.dealers.map(p=>({a:'tipsheld',p,v:x.each})))}
+ return {...e,legs:[...legs,{a:'tipsheld',p:'FnB Service',v:x.fnb}],note:[e.note,`Correction 29 Dec 2026 (staff tip sheet): FnB +₱${x.fnb}${x.cage?`, Cage ₱${x.cage} shared by Cay and Jhianna`:''}${x.dealers?`, TIP BOX shared by ${x.dealers.join(', ')}`:''}`].filter(Boolean).join(' · ')}}
 function tipDupFix(list){list=list.map(tipSheetFix);const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1],C=TIP_ONCALL;
  const o=list.find(e=>e.type==='op_out'&&!e.voided&&e.date===C.day&&Number(e.amount)===C.amount&&String(e.summary||'').includes(C.mark));
  return list.map(e=>e===d?{...e,legs:(e.legs||[]).filter(g=>g.a!=='tipsheld'),split:[],note:TIP_DUP.note}:e===o?{...e,legs:[...(e.legs||[]),...C.legs.map(([p,v])=>({a:'tipsheld',p,v}))],note:[e.note,C.note].filter(Boolean).join(' · ')}:e)}
