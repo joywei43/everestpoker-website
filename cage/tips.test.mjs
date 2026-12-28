@@ -160,7 +160,7 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
 
 // 26 Dec 2026: the close was saved twice, its tips count once; on-call TEY's 3,225 counts on 27 Dec, with the 1,773 already paid.
 {
-  const { TIP_ONCALL, tipDupFix } = new Function([take('const TIP_DUP='), take('const TIP_ONCALL='), take('const TIP_SHEET='), take('function tipSheetFix('), take('function tipDupFix(')].join('\n') + '\nreturn {TIP_ONCALL,tipDupFix};')();
+  const { TIP_ONCALL, tipDupFix } = new Function('FUND', [take('const TIP_DUP='), take('const TIP_ONCALL='), take('const TIP_SHEET='), take('function tipSheetFix('), take('function tipDupFix(')].join('\n') + '\nreturn {TIP_ONCALL,tipDupFix};')(F);
   const pouch = [{ a: 'chip', m: 'chips', v: 12250 }, { a: 'day', m: 'cash', v: -12250 }, { a: 'cf', m: 'cash', v: 12250 }];
   const one = { id: 'a', type: 'tips_out', date: '2026-12-26', amount: 12250, createdAt: '2026-12-27T05:17:01Z', legs: [...pouch, { a: 'tipsheld', p: 'Lhen', v: 12250 }] };
   const two = { ...one, id: 'b', createdAt: '2026-12-27T05:17:20Z' }, other = { ...one, id: 'c', date: '2026-12-25' };
@@ -175,11 +175,14 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   const by = {}; for (const [p, v] of TIP_ONCALL.legs.filter(([, v]) => v > 0)) for (const [n, x] of T.tipTo(p, v, '2026-12-27')) by[n] = (by[n] || 0) + x;
   assert.deepEqual(by, { 'TEY (On-Call)': 1773, Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Jhianna: 64.5, Oliver: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 194.25 });
   assert.equal(Object.values(by).reduce((a, b) => a + b, 0), 3225);
-  // 25 Dec: FnB +2, Cage 125 shared, OLIVER / JHIANNA typed in capitals land on Oliver / Jhianna.
-  T.S.shifts['2026-12-25'] = { off: ['Lhen', 'Cey', 'Shout'] };
-  const [x25] = tipDupFix([{ type: 'tips_out', date: '2026-12-25', amount: 6373, legs: [{ a: 'tipsheld', p: 'OLIVER', v: 632.5 }, { a: 'tipsheld', p: 'JHIANNA', v: 632.5 }, { a: 'tipsheld', p: 'Cay', v: 125 }, { a: 'tipsheld', p: 'Cay · share', v: 115 }] }]);
-  const w = {}; for (const g of x25.legs) for (const [n, v] of T.tipTo(g.p, g.v, '2026-12-25')) w[n] = Math.round(((w[n] || 0) + v) * 100) / 100;
-  assert.deepEqual([w.Jhianna, w.Cay, w.OLIVER, w.JHIANNA], [695, 177.5, undefined, undefined]); assert.equal(Math.round((w.Oliver + w.Shout + w.Regene) * 100) / 100, 634.5);
+  // 24 / 25 Dec as on the staff sheet: who shares the TIP BOX, FnB rounding, Cage 125 shared, names in capitals.
+  const day = (date, amount, legs, sh) => { T.S.shifts[date] = sh; const [x] = tipDupFix([{ type: 'tips_out', date, amount, legs: Object.entries(legs).map(([p, v]) => ({ a: 'tipsheld', p, v })) .concat(date === '2026-12-25' ? [{ a: 'tipsheld', p: 'Cay', v: 125 }] : [{ a: 'tipsheld', p: 'Cay', v: 25 }, { a: 'tipsheld', p: 'Jhianna', v: 25 }]) }]);
+    const w = {}; for (const g of x.legs) for (const [n, v] of T.tipTo(g.p, g.v, date)) w[n] = Math.round(((w[n] || 0) + v) * 100) / 100; w.sum = Math.round(x.legs.reduce((a, g) => a + g.v, 0) * 100) / 100; return w; };
+  const sh = (pc, x) => Object.fromEntries([['Owner', 10], ['Geraldine', 10], ['Cey', 7], ['Phoebe', 4], ['Cay', 2], ['Jhianna', 2], ['Shout', 2], ['Oliver', 2], ['Regene', 2], ['JD', 2]].map(([n, p]) => [n + ' · share', pc * p]).concat(Object.entries(x)));
+  const a24 = day('2026-12-24', 1549, sh(11.75, { Lhen: 323.12, Mhaiy: 323.12, [F]: 23.51, Shout: 108, Oliver: 108, Regene: 108 }), { off: ['Cey', 'Jhianna', 'JD', 'Shout'], acting: { Wilmer: 'Floor Manager' } });
+  assert.deepEqual([a24.Naj, a24.Mhaiy, a24.Lhen, a24.Wilmer, a24.sum], [215.41, 215.41, 215.41, 82.25, 1550]);
+  const a25 = day('2026-12-25', 6373, sh(57.5, { Wilmer: 632.5, Mhaiy: 632.5, Naj: 632.5, OLIVER: 632.5, JHIANNA: 632.5, [F]: 115, Shout: 166, Oliver: 166, Regene: 166 }), { off: ['Lhen', 'Cey', 'Shout'], acting: { Wilmer: 'Floor Manager' } });
+  assert.deepEqual([a25.Naj, a25.Mhaiy, a25.Lhen, a25.Wilmer, a25.Phoebe, a25.Jhianna, a25.Cay, a25.OLIVER, a25.sum], [790.62, 790.62, undefined, 402.5, 230, 968.12 - 0, 177.5, undefined, 6375]);
   console.log('PASS cage tips 26 Dec counted once; 27 Dec on-call TEY 3,225 with the 1,773 already paid');
 }
 
