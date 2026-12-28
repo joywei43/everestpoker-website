@@ -174,6 +174,13 @@ const pTag=p=>p&&dupNames()[nkey(p.name)]>1?` (${p.nat||(p.no?'#'+p.no:'?')})`:'
 
 /* ---------- money logic ---------- */
 function liveEntries(){return S.entries.filter(e=>!e.voided)}
+/* 26 Dec 2026: the close was saved twice (13:17), so the ₱12,250 of tips was owed to staff twice. The second record keeps its cash and chips
+   (they cancel out against the second on-day record and the count of that day); only its tips are taken out. In their place it carries
+   the 45% of the on-call dealer TEY's ₱3,225 (user, 29 Dec 2026); TEY's own 55% was paid in cash (On-Call ... tip-1773). */
+const TIP_DUP={day:'2026-12-26',amount:12250,note:"Correction 29 Dec 2026 (Joy): the close was saved twice, these tips are not counted again. Counted here instead: 45% of on-call dealer TEY's ₱3,225 = ₱1,451.25 (TEY's 55% already paid).",
+ legs:{'Owner':322.5,'Geraldine':322.5,'Cey · share':225.75,'Phoebe · share':129,'Cay · share':64.5,'Jhianna · share':64.5,'Shout · share':64.5,'Oliver · share':64.5,'Regene · share':64.5,'JD · share':64.5,'Incentive fund':64.5}};
+function tipDupFix(list){const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1];if(!d)return list;
+ return list.map(e=>e!==d?e:{...e,legs:[...(e.legs||[]).filter(g=>g.a!=='tipsheld'),...Object.entries(TIP_DUP.legs).map(([p,v])=>({a:'tipsheld',p,v}))],split:Object.entries(TIP_DUP.legs).map(([who,v])=>({who,v})),note:TIP_DUP.note})}
 function balances(upTo){
  const st=settings(),o=st.open;
  const b={mass_chips:Number(o.mass_chips||0),cf_cash:o.cf_cash,ins_cash:o.ins_cash,ins_chips:o.ins_chips,day_cash:Number(o.day_cash||0),pd_cash:Number(o.pd_cash||0),bb_cash:Number(o.bb_cash||0),chip_chips:o.chip_chips,ar:{},ap:{},pbBy:{},fx:Object.fromEntries(FX_CUR.map(c=>{const n=Number(o['fx_'+c]||0);return [c,{amt:n,php:round2(n*fxRate(c,st))}]})),dep:{},loan:{},owner:{},prepaid:{},behind:0,box:Number(o.box||0)};
@@ -852,7 +859,14 @@ function vCloseStep(){const f=S.flow,d=f.d,b=balances(),day=bizDay();const nav=(
   ${X.uns.length?`<div class="sub" style="margin-top:6px">Not included: playing behind not settled ${pesoE(X.uns.reduce((s,p)=>s-p.net,0))} (${X.uns.map(p=>esc(p.who)).join(', ')}).</div>`:''}
   <div class="note info">Confirming records one closing entry${X.net<0?' with a negative amount':''}: insurance chips to cash, tips ${pesoE(X.tipT)} to tip reserves, mass chips ${pesoE(X.mass)} to the cash float, with the details above. After the count, on-day cash also goes into the cash float.</div>${nav('pb','post','Confirm and go to the count')}`);
  return ''}
-async function postClose(){const f=S.flow,d=f.d,X=closeNumbers(),day=bizDay(),now=new Date(),b=balances();
+/* One close at a time: the screen redraws while the records are being saved, which brought the button back and let a second press save the
+   close twice (26 Dec 2026). After a save, the same day is refused for 2 minutes even if the new records have not come back yet. */
+let closeBusy=false,closePosted=null;
+async function postClose(){const day=bizDay();
+ if(closeBusy)throw new Error('The close is still being saved. Wait a moment. 關帳正在儲存，請稍候。');
+ if(closePosted&&closePosted.day===day&&Date.now()-closePosted.at<120000){flash('The closing step was just saved. Not saved again — go on to count the cage. 關帳步驟剛存過，沒有重複存，請直接清點。');return}
+ closeBusy=true;try{const saved=await postCloseSave();if(saved)closePosted={day,at:Date.now()}}finally{closeBusy=false}}
+async function postCloseSave(){const f=S.flow,d=f.d,X=closeNumbers(),day=bizDay(),now=new Date(),b=balances();
  {const done=liveEntries().find(e=>e.type==='close_day'&&e.date===day);if(done){flash(`The closing step for ${day} was already saved at ${done.time||''}${done.by?' by '+done.by:''} (tips, on-day cash, insurance). Not saved again — go on to count the cage. 這天的關帳步驟已存過，沒有重複存，請直接清點。`);return}}
  const base={date:day,time:now.toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'}),createdAt:now.toISOString(),voided:false,player:null,medium:null,note:''};
  if(Math.abs(X.insCnt-X.insBook)>0.001&&!d.insReason.trim())throw new Error('Go back to step 2 and write why the insurance chips are different.');
@@ -875,7 +889,7 @@ async function postClose(){const f=S.flow,d=f.d,X=closeNumbers(),day=bizDay(),no
  const tipsHeld=heldAfter(b.tipsBy||{},X.alloc,day);
  const info={tipsHeld,tour:tourX.trShow?{start:tourX.trStart,in:round2(tourX.tr.in),out:round2(-tourX.tr.out),moveIn:round2(tourX.tr.moveIn),other:round2(tourX.tr.other),book:X.tourBook,count:X.tourCnt,reason:d.tourReason||''}:null,insurance:X.insCnt,insBook:X.insBook,insReason:d.insReason,pbSettled:X.settled,pbUnsettled:X.uns.map(p=>({who:p.who,amt:-p.net,reason:(d.pb[p.who]||{}).r||''})),pbResult:X.pbRes,tips:X.alloc,tipTotal:X.tipT,dayCount:d.dayCount===''||d.dayCount==null?(b.day_cash||0):num(d.dayCount),dayBook:b.day_cash||0,dayReason:d.dayReason||'',dayMgr:d.dayMgr||null,dealerTips:tourPooled(d)?[]:(d.dealers||[]).filter(r=>num(r.a)>0).map(r=>({n:r.n.trim(),a:num(r.a)})),tipBox:tourPooled(d)?{total:X.pool,dealers:boxDealers(d,day).map(r=>r.n)}:null,mass:X.mass,net:X.net,insPcs:d.insPcs&&Object.values(d.insPcs).some(v=>Number(v))?d.insPcs:null};
  await saveEntry({...base,type:'close_day',amount:X.net,legs:[],pl:null,closeInfo:info,summary:`Close: on-day net income ${sgn(X.net)} to Cash float (insurance ${sgn(X.insCnt)}, playing behind ${sgn(X.pbRes)})`});
- f.info=info}
+ f.info=info;return true}
 function cntBlock(kind,key,label,denoms,unit){const v=S.cnt[kind][key]=S.cnt[kind][key]||{};const val=d=>kind==='chips'?chipVal(d):d;const tot=denoms.reduce((s,d)=>s+val(d)*(Number(v[d])||0),0);
  return `<div class="card"><b>${label}</b><div class="sub">${unit}</div>${denoms.map(d=>`<div class="crow"><span class="num">${d.toLocaleString('en-US')}${kind==='chips'&&d===HOUSE_D?' <span class="sub">house · no value</span>':''}</span><input class="num" data-cq="${kind}|${key}|${d}" inputmode="numeric" value="${v[d]??''}" placeholder="0"><span class="num sub" style="text-align:right" id="cl-${kind}-${key}-${d}">${v[d]?(kind==='chips'&&d===HOUSE_D?v[d]+' pcs':pesoE(d*v[d])):'-'}</span></div>`).join('')}
  <div class="row" style="border-top:1px solid var(--line);margin-top:4px"><b>Total</b><b class="num" id="ct-${kind}-${key}">${pesoE(tot)}</b></div></div>`}
@@ -2192,7 +2206,7 @@ async function start(){if(!TOKEN){showLogin();return}
  $('who').textContent=me.user||'';S.role=me.role;$('test-btn').style.display=me.role==='master'?'':'none';if(!S.user||S.user.name!==me.user)setUser({name:me.user,role:me.role});
  if(started)return;started=true;
  const db=makeDb();DB=db;const done=k=>{S.loaded[k]=true;setStatus()};
- db.collection('entries').onSnapshot(s=>{S.entries=s.docs.map(d=>({id:d.id,...d.data()}));done('e');});
+ db.collection('entries').onSnapshot(s=>{S.entries=tipDupFix(s.docs.map(d=>({id:d.id,...d.data()})));done('e');});
  db.collection('players').onSnapshot(s=>{S.players=s.docs.map(d=>({id:d.id,...d.data()}));done('p');});
  db.collection('midori').onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=d.data());S.midori=m;done('m')});
  db.collection('ppm').onSnapshot(s=>{const m={};s.docs.forEach(d=>m[d.id]=d.data());S.ppm=m});
