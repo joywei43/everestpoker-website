@@ -167,13 +167,16 @@ console.log('PASS cage tips: day off, absent, acting Floor, two Floors, Service/
   const held = (l) => Math.round(l.flatMap((e) => e.legs).filter((g) => g.a === 'tipsheld').reduce((x, g) => x + g.v, 0) * 100) / 100;
   const got = tipDupFix([two, other, one]);
   assert.equal(got[1], other); assert.equal(got[2], one); assert.deepEqual(got[0].legs.slice(0, 3), pouch);
-  assert.equal(held([got[0]]), 1451.25); assert.equal(held([got[0], got[2]]), 13701.25);
+  assert.equal(held([got[0]]), 3225); assert.equal(held([got[0], got[2]]), 15475);
   assert.deepEqual(tipDupFix([one, other]), [one, other], 'saved once: nothing changes');
   assert.equal(tipDupFix([one, { ...two, voided: true }])[1].legs.length, 4, 'a voided duplicate is left alone');
+  const pay = { id: 'p', type: 'op_out', date: '2026-12-27', amount: 2662, summary: 'Cash out · Other · On-Call salary-769 allowance-120 tip-1773', legs: [{ a: 'cf', m: 'cash', v: -2662 }] };
+  const wp = tipDupFix([one, two, pay]); assert.deepEqual(wp[2].legs, [...pay.legs, { a: 'tipsheld', p: 'TEY (On-Call)', v: -1773 }]);
+  assert.deepEqual(T.tipTo('TEY (On-Call)', -1773, '2026-12-27'), [['TEY (On-Call)', -1773]]); assert.equal(held(wp), 13702);
   T.S.shifts['2026-12-26'] = { off: ['Naj', 'Oliver', 'Jhianna'] };
   const by = {}; for (const [p, v] of Object.entries(TIP_DUP.legs)) for (const [n, x] of T.tipTo(p, v, '2026-12-26')) by[n] = (by[n] || 0) + x;
-  assert.deepEqual(by, { Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Cay: 64.5, Shout: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 193.5 });
-  console.log('PASS cage tips 26 Dec: counted once, plus 45% of on-call TEY');
+  assert.deepEqual(by, { 'TEY (On-Call)': 1773, Owner: 322.5, Geraldine: 322.5, Cey: 225.75, Phoebe: 129, Cay: 64.5, Shout: 64.5, Regene: 64.5, JD: 64.5, 'Incentive fund': 194.25 });
+  console.log('PASS cage tips 26 Dec: counted once, plus on-call TEY 3,225 with the 1,773 already paid');
 }
 
 // Two presses on the close button save it once.

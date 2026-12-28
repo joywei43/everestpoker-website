@@ -176,11 +176,14 @@ const pTag=p=>p&&dupNames()[nkey(p.name)]>1?` (${p.nat||(p.no?'#'+p.no:'?')})`:'
 function liveEntries(){return S.entries.filter(e=>!e.voided)}
 /* 26 Dec 2026: the close was saved twice (13:17), so the ₱12,250 of tips was owed to staff twice. The second record keeps its cash and chips
    (they cancel out against the second on-day record and the count of that day); only its tips are taken out. In their place it carries
-   the 45% of the on-call dealer TEY's ₱3,225 (user, 29 Dec 2026); TEY's own 55% was paid in cash (On-Call ... tip-1773). */
-const TIP_DUP={day:'2026-12-26',amount:12250,note:"Correction 29 Dec 2026 (Joy): the close was saved twice, these tips are not counted again. Counted here instead: 45% of on-call dealer TEY's ₱3,225 = ₱1,451.25 (TEY's 55% already paid).",
- legs:{'Owner':322.5,'Geraldine':322.5,'Cey · share':225.75,'Phoebe · share':129,'Cay · share':64.5,'Jhianna · share':64.5,'Shout · share':64.5,'Oliver · share':64.5,'Regene · share':64.5,'JD · share':64.5,'Incentive fund':64.5}};
+   the ₱3,225 of the on-call dealer TEY (user, 29 Dec 2026): 45% to the shares, 55% on TEY's own line. TEY was paid ₱1,773 in cash on 27 Dec
+   (Operation out "On-Call ... tip-1773"), so that record takes it off TEY again; the ₱0.75 not paid is in the Incentive fund. */
+const TIP_DUP={day:'2026-12-26',amount:12250,note:"Correction 29 Dec 2026 (Joy): the close was saved twice, these tips are not counted again. Counted here instead: tips ₱3,225 of on-call dealer TEY (55% TEY, 45% shares).",
+ pay:{day:'2026-12-27',amount:2662,mark:'tip-1773',who:'TEY (On-Call)',tip:1773},
+ legs:{'TEY (On-Call)':1773,'Owner':322.5,'Geraldine':322.5,'Cey · share':225.75,'Phoebe · share':129,'Cay · share':64.5,'Jhianna · share':64.5,'Shout · share':64.5,'Oliver · share':64.5,'Regene · share':64.5,'JD · share':64.5,'Incentive fund':65.25}};
 function tipDupFix(list){const d=list.filter(e=>e.type==='tips_out'&&!e.voided&&e.date===TIP_DUP.day&&Number(e.amount)===TIP_DUP.amount).sort((a,b)=>String(a.createdAt).localeCompare(String(b.createdAt)))[1];if(!d)return list;
- return list.map(e=>e!==d?e:{...e,legs:[...(e.legs||[]).filter(g=>g.a!=='tipsheld'),...Object.entries(TIP_DUP.legs).map(([p,v])=>({a:'tipsheld',p,v}))],split:Object.entries(TIP_DUP.legs).map(([who,v])=>({who,v})),note:TIP_DUP.note})}
+ const P=TIP_DUP.pay,paid=e=>e.type==='op_out'&&!e.voided&&e.date===P.day&&Number(e.amount)===P.amount&&String(e.summary||'').includes(P.mark);
+ return list.map(e=>paid(e)?{...e,legs:[...(e.legs||[]),{a:'tipsheld',p:P.who,v:-P.tip}]}:e!==d?e:{...e,legs:[...(e.legs||[]).filter(g=>g.a!=='tipsheld'),...Object.entries(TIP_DUP.legs).map(([p,v])=>({a:'tipsheld',p,v}))],split:Object.entries(TIP_DUP.legs).map(([who,v])=>({who,v})),note:TIP_DUP.note})}
 function balances(upTo){
  const st=settings(),o=st.open;
  const b={mass_chips:Number(o.mass_chips||0),cf_cash:o.cf_cash,ins_cash:o.ins_cash,ins_chips:o.ins_chips,day_cash:Number(o.day_cash||0),pd_cash:Number(o.pd_cash||0),bb_cash:Number(o.bb_cash||0),chip_chips:o.chip_chips,ar:{},ap:{},pbBy:{},fx:Object.fromEntries(FX_CUR.map(c=>{const n=Number(o['fx_'+c]||0);return [c,{amt:n,php:round2(n*fxRate(c,st))}]})),dep:{},loan:{},owner:{},prepaid:{},behind:0,box:Number(o.box||0)};
@@ -691,7 +694,7 @@ function vTips(){const ts=tipStaff(),tp=tipPeople(),dr=dealerRole(),can=S.role&&
  const today=bizDay(),wk=tipWeek(today),dflt=today===wk[0]?tipWeek(addDay(today,-1)):wk;/* a tip week runs Monday to Sunday; on Monday (payout day) show the week being paid */
  const from=S.tipFrom||dflt[0],to=S.tipTo||dflt[1];const days=[];{let d=new Date(from+'T00:00:00Z');const e=new Date(to+'T00:00:00Z');while(d<=e&&days.length<62){days.push(d.toISOString().slice(0,10));d=new Date(d.getTime()+864e5)}}
  const earn={},paid={},fixE={};for(const e of liveEntries()){if(e.type==='tip_pay'&&(weeklyPaid(e)?e.date<=TIP_PAID_SET:e.date<=TIP_PAID_BASE))continue;/* payouts of the tips up to 11 Dec are not this period's */const pt=e.type==='tip_pay'?tipPeriodTo(e):null;/* a payout belongs to the period it pays, not the day it was paid */
-  if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;if(tipFixedDay(e)){for(const l of e.legs||[])if(l.a==='tipsheld'&&l.p&&l.v)fixE[e.date]=round2((fixE[e.date]||0)+l.v);continue}for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt)paid[n]=round2((paid[n]||0)-v)}}}
+  if(pt?(pt<from||pt>to):(e.date<from||e.date>to))continue;if(tipFixedDay(e)){for(const l of e.legs||[])if(l.a==='tipsheld'&&l.p&&l.v)fixE[e.date]=round2((fixE[e.date]||0)+l.v);continue}for(const l of e.legs||[]){if(l.a!=='tipsheld'||!l.p||!l.v)continue;for(const [n,v] of tipTo(l.p,l.v,e.date)){if(!pt&&(v>0||e.type==='tip_move')){earn[n]=earn[n]||{};earn[n][e.date]=round2((earn[n][e.date]||0)+v)}else if(pt||(e.type==='op_out'&&v<0))paid[n]=round2((paid[n]||0)-v)}}}
  tipFixedAdd(fixE,(n,v,d)=>{earn[n]=earn[n]||{};earn[n][d]=round2((earn[n][d]||0)+v)});
  tipDayMovesAdd(from,to,'',(n,v,d)=>{earn[n]=earn[n]||{};earn[n][d]=round2((earn[n][d]||0)+v)});
  const listed=new Set([...ts.pool,...ts.personal].flatMap(([,n])=>n.map(x=>x.toLowerCase())));
