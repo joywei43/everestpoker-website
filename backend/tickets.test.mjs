@@ -116,6 +116,13 @@ r = await call('/tournament/month?m=' + v.tourney.day.slice(0, 7), 'GET', null, 
 const mr = r.body.tournaments.find((x) => x.id === tid);
 assert.equal(mr.regFee, 200 + 200, 'cash buy-in fee + presale ticket fee (PAGCOR / CDC apply)'); assert.equal(mr.tickets, 4); assert.equal(mr.pagcor, 100);
 
+{ // Payout table: entries by free ticket are marked (no cash received); presale tickets were paid by the guest and are not.
+  sql.prepare("UPDATE tourneys SET status='finished' WHERE id=?").run(tid);
+  const p = (await call(`/tournament/payout-table?from=${v.tourney.day}&to=${v.tourney.day}`, 'GET', null, boss)).body.tournaments.find((x) => x.id === tid);
+  assert.deepEqual(p.tickets, { buyins: 1, rebuys: 0, addons: 1 });
+  sql.prepare('UPDATE tourneys SET status=? WHERE id=?').run(v.tourney.status, tid);
+}
+
 // Cancel a ticket buy-in: the ticket can be used again.
 const tx = v.tx.find((x) => x.note === 'Ticket ' + mk2);
 assert.equal((await call(`/tournament/${tid}/void`, 'POST', { tx_id: tx.id, reason: 'wrong player' }, maria)).status, 200);
