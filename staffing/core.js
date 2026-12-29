@@ -363,6 +363,10 @@ export function parseSheet(rows, people, templates, year, today) {
   const hi = rows.findIndex((r) => r.filter(dateOf).length >= 2);
   if (hi < 0) throw new Error('No dates found. Copy the table with its date row (e.g. 12/1, 12/2 …).');
   const cols = rows[hi].map(dateOf), days = cols.filter(Boolean);
+  // A weekday row next to the date row (fri, sat …) that does not match the dates: usually the wrong year.
+  const wdOf = (v) => { const m = String(v == null ? '' : v).trim().match(/^(sun|mon|tue|wed|thu|fri|sat)[a-z]*\.?$/i); return m ? WD.findIndex((w) => lc(w) === lc(m[1])) : -1; };
+  const wr = [rows[hi - 1], rows[hi + 1]].find((r) => r && cols.filter((d, i) => d && wdOf(r[i]) >= 0).length >= 2);
+  const weekdayOff = wr ? cols.map((d, i) => (d && wdOf(wr[i]) >= 0 && wdOf(wr[i]) !== weekday(d) ? { day: d, text: String(wr[i]).trim() } : null)).filter(Boolean) : [];
   const names = new Map(); for (const p of people) for (const n of [p.name, ...(p.aliases || [])]) if (n) names.set(lc(n), p);
   const codes = new Map((templates || []).map((t) => [lc(t.id), t.id]));
   // An old code that was renamed (DD → D19) reads as its new code once the new one exists.
@@ -378,7 +382,7 @@ export function parseSheet(rows, people, templates, year, today) {
       if (code && retired.has(code)) oldCodes.add(code);
       entries.push({ person: p, day: d, code }); });
   }
-  return { days: [...new Set(days)].sort(), entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes], oldCodes: [...oldCodes] };
+  return { days: [...new Set(days)].sort(), weekdayOff, entries, unknownNames, unknownRows, unknownCodes: [...unknownCodes], oldCodes: [...oldCodes] };
 }
 
 // ---------- Staff time vs tables open ----------
