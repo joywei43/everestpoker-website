@@ -53,7 +53,7 @@ label.f{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:50
 table{width:100%;border-collapse:collapse;font-size:13px}
 th{text-align:left;font-weight:600;color:var(--muted);padding:8px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
 td{padding:10px;border-bottom:1px solid var(--line2);vertical-align:top}
-tr.click{cursor:pointer}tr.click:hover td{background:#F6F8FB}
+.mlist td{vertical-align:middle}tr.click{cursor:pointer}tr.click:hover td{background:#F6F8FB}
 td.num,th.num{text-align:right;white-space:nowrap}
 .chip{display:inline-block;border-radius:6px;padding:2px 8px;font-size:12px;font-weight:600;background:var(--bg);color:#3A4554;white-space:nowrap}
 .chip.green{background:var(--green-l);color:var(--green)}.chip.red{background:var(--red-l);color:var(--red)}.chip.amber{background:var(--amber-l);color:var(--amber)}.chip.blue{background:var(--blue-l);color:#1F4F8A}.chip.dark{background:#2A3442;color:#fff}
@@ -261,6 +261,11 @@ function pager(page, pages) {
   for (const p of list) { if (p - prev > 1) out += '<span class="muted" style="padding:0 4px">…</span>'; out += `<button type="button" class="btn sm" data-page="${p}" ${p === page ? 'aria-current="page" style="background:var(--gold);border-color:var(--gold);color:#121212;font-weight:700"' : ''}>${p}</button>`; prev = p; }
   return `<nav class="row" aria-label="Pages" style="gap:4px;justify-content:center;margin-top:12px;flex-wrap:wrap"><button type="button" class="btn sm" data-page="${page - 1}" ${page === 1 ? 'disabled' : ''} aria-label="Previous page">‹</button>${out}<button type="button" class="btn sm" data-page="${page + 1}" ${page === pages ? 'disabled' : ''} aria-label="Next page">›</button></nav>`;
 }
+// "(Given Name, Family Name)" under the nickname. The given name is stored in the field called surname (see HEADER_MAP).
+function fullName(m) {
+  const full = [[m.surname, m.middle_name].filter(Boolean).join(' '), m.family_name].map((x) => String(x || '').trim()).filter(Boolean).join(', ');
+  return full && m.nickname && full.toLowerCase() !== m.nickname.trim().toLowerCase() ? `<div class="small muted">(${esc(full)})</div>` : '';
+}
 async function viewMembers(view) {
   const gs = await groups();
   const params = new URLSearchParams(location.hash.split('?')[1] || '');
@@ -279,9 +284,10 @@ async function viewMembers(view) {
     const q = view.querySelector('#q').value.trim(), g = view.querySelector('#g').value;
     const res = await api(`/members?limit=${PER_PAGE}&offset=${(page - 1) * PER_PAGE}&q=${encodeURIComponent(q)}&group=${encodeURIComponent(g)}&sort=${memberSort}`);
     const rows = res.members, pages = Math.max(1, Math.ceil(res.total / PER_PAGE));
-    view.querySelector('#list').innerHTML = `<p class="muted small">${res.total} member${res.total === 1 ? '' : 's'}${pages > 1 ? ` · page ${page} of ${pages}` : ''}</p><div class="tbl"><table><thead><tr><th>Member no.</th><th>Name</th><th>Nickname</th><th>Agent</th><th>Status</th><th>Last play</th><th>Telegram</th><th>Phone</th></tr></thead><tbody>
-      ${rows.map((m) => `<tr class="click" data-no="${esc(m.member_no)}" tabindex="0"><td class="mono">${esc(m.member_no)}</td><td><b>${esc(m.name)}</b></td><td>${esc(m.nick_label || m.nickname)}</td><td>${groupChip(m.group_name)}</td><td>${statusChip(m.status)}</td><td class="small" style="white-space:nowrap">${m.last_play ? fmt(m.last_play, { day: 'numeric', month: 'short' }) + ' ' + time(m.last_play) : '<span class="muted">—</span>'}</td><td>${esc(m.telegram)}</td><td>${esc(m.phone)}</td></tr>`).join('') || '<tr><td colspan="8" class="muted">No members yet. Import the Google Sheet or add one.</td></tr>'}
+    view.querySelector('#list').innerHTML = `<p class="muted small">${res.total} member${res.total === 1 ? '' : 's'}${pages > 1 ? ` · page ${page} of ${pages}` : ''}</p><div class="tbl mlist"><table><thead><tr><th style="width:92px"><span class="sr">Photo</span></th><th>Member no.</th><th>Nickname</th><th>Nationality</th><th>Status</th><th>Last play</th><th>Agent</th></tr></thead><tbody>
+      ${rows.map((m) => `<tr class="click" data-no="${esc(m.member_no)}" tabindex="0"><td><span class="av left" style="width:72px;height:72px;font-size:24px" ${m.has_photo ? `data-photo="${esc(m.member_no)}"` : ''}>${esc(initials(m.nickname || m.name))}</span></td><td class="mono">${esc(m.member_no)}</td><td><b style="font-size:20px;line-height:1.25">${esc(m.nickname || m.name)}</b>${fullName(m)}</td><td>${esc(m.nationality) || '<span class="muted">—</span>'}</td><td>${statusChip(m.status)}</td><td class="small" style="white-space:nowrap">${m.last_play ? fmt(m.last_play, { day: 'numeric', month: 'short' }) + ' ' + time(m.last_play) : '<span class="muted">—</span>'}</td><td>${groupChip(m.group_name)}</td></tr>`).join('') || '<tr><td colspan="7" class="muted">No members yet. Import the Google Sheet or add one.</td></tr>'}
       </tbody></table></div>${pager(page, pages)}`;
+    lazyPhotos(view.querySelector('#list'));
     view.querySelectorAll('tr.click').forEach((tr) => { const go = () => location.hash = '#/member/' + encodeURIComponent(tr.dataset.no); tr.onclick = go; tr.onkeydown = (e) => { if (e.key === 'Enter') go(); }; });
     view.querySelectorAll('[data-page]').forEach((b) => b.onclick = () => { load(Number(b.dataset.page)); view.querySelector('#list').scrollIntoView({ block: 'start' }); });
   };
@@ -447,11 +453,11 @@ async function viewMember(view, no) {
   view.querySelector('#phIn').onchange = async (e) => {
     const file = e.target.files[0]; if (!file) return;
     const msg = view.querySelector('#phMsg'); msg.textContent = 'Uploading…';
-    try { await api('/members/' + encodeURIComponent(no) + '/photo', 'PUT', { data: await squarePhoto(file) }); reload(); }
+    try { await api('/members/' + encodeURIComponent(no) + '/photo', 'PUT', { data: await squarePhoto(file) }); photoCache.delete(no); reload(); }
     catch (err) { msg.textContent = err.message; msg.style.color = 'var(--red)'; }
   };
   const rm = view.querySelector('#phRm');
-  if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; try { await api('/members/' + encodeURIComponent(no) + '/photo/remove', 'POST', {}); reload(); } catch (err) { alert(err.message); } };
+  if (rm) rm.onclick = async () => { if (!confirm('Remove this photo?')) return; try { await api('/members/' + encodeURIComponent(no) + '/photo/remove', 'POST', {}); photoCache.delete(no); reload(); } catch (err) { alert(err.message); } };
   const merge = view.querySelector('#merge');
   if (merge) merge.onclick = async () => {
     const into = (prompt(`Merge ${m.member_no} ${m.name} into which member?\nType the member number you want to KEEP (6 digits).\n\nGame records, rewards, photo and remark move there. Blank profile fields are filled from this one.\n${m.member_no} is removed and its number keeps working in PPM for the kept member.`) || '').trim();
@@ -834,6 +840,12 @@ function avatar(p, size = 40) {
   const m = p.member, label = m ? (m.nickname || m.name) : p.ref;
   const cls = 'av ' + (p.status === 'rest' ? 'rest' : 'on') + (m ? '' : ' guest');
   return `<span class="${cls}" style="width:${size}px;height:${size}px;font-size:${Math.round(size * 0.36)}px" ${m && m.has_photo ? `data-photo="${esc(m.member_no)}"` : ''}>${esc(initials(label))}</span>`;
+}
+// Long lists: each photo is asked for only when its row comes near the screen.
+function lazyPhotos(root) {
+  if (!window.IntersectionObserver) return loadPhotos(root);
+  const io = new IntersectionObserver((seen) => seen.forEach((x) => { if (x.isIntersecting) { io.unobserve(x.target); loadPhotos(x.target.parentElement); } }), { rootMargin: '200px' });
+  root.querySelectorAll('[data-photo]').forEach((el) => io.observe(el));
 }
 function loadPhotos(root) {
   root.querySelectorAll('[data-photo]').forEach(async (el) => {
