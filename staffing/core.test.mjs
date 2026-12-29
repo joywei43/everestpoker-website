@@ -141,6 +141,10 @@ assert.equal(workedHours(up, wk('21:30', '03:00', { status: 'absent' }), 'Naj'),
 assert.equal(actualOf(wk('22:00', '10:00').marks, 'Naj', code).to, 1440, 'to the end of the business day');
 assert.equal(lateOf(up, wk('21:00', '04:00'), 'Naj', '20:40').minutes, 40, 'late is measured against the plan');
 
+// A weekday row that does not match the dates (file made with last year's dates) is reported.
+const yr = (y) => parseSheet([['', 'fri', 'sat'], ['Name', `${y}-01-01`, `${y}-01-02`], ['Naj', '-', '-']], [{ name: 'Naj', roles: ['dealer'] }], [], 2026).weekdayOff;
+assert.deepEqual(yr(2026), [{ day: '2026-01-01', text: 'fri' }, { day: '2026-01-02', text: 'sat' }]); assert.deepEqual(yr(2027), []);
+
 // Tournament tables typed in: TT1 13:00–19:00, TT2 14:30–19:00 → counted like PPM tables.
 const tp = { ...up, extraTables: [{ name: 'Tournament 1', start: '13:00', end: '19:00' }, { name: 'Tournament 2', start: '14:30', end: '19:00' }] };
 assert.deepEqual(extraRuns(tp).map((r) => [r.from, r.to]), [[180, 540], [270, 540]]); assert.equal(extraHours(tp), 10.5);

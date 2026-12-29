@@ -16,6 +16,7 @@ const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const manilaNow = () => { const p = Object.fromEntries(new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(new Date()).map((x) => [x.type, x.value])); return { day: `${p.year}-${p.month}-${p.day}`, hour: +p.hour % 24, time: `${String(+p.hour % 24).padStart(2, '0')}:${p.minute}` }; };
 const bizToday = () => { const n = manilaNow(); return n.hour < 10 ? C.addDays(n.day, -1) : n.day; };
 const fmtDay = (d) => `${C.WD[C.weekday(d)]} ${+d.slice(8)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][+d.slice(5, 7) - 1]}`;
+const fmtDayY = (d) => `${fmtDay(d)} ${d.slice(0, 4)}`; // with the year: headings, uploads and PDFs
 const range = (from, to) => { const out = []; for (let d = from; d <= to; d = C.addDays(d, 1)) out.push(d); return out; };
 const slug = (s) => String(s || '').trim().replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'x' + Date.now().toString(36);
 const typeChip = (t) => ({ regular: '<span class="chip">Regular</span>', busy: '<span class="chip amber">Busy</span>', tournament: '<span class="chip blue">Tournament</span>', closed: '<span class="chip dark">Closed</span>' }[t] || '');
@@ -155,7 +156,7 @@ async function vToday(view) {
   const free = (roleId, info) => activePeople(day).filter((p) => C.canDo(p, roleId) && !C.availability(p, day, D.leaves).block && !(wm.get(C.lc(p.name)) || []).some((x) => x.from < info.to && info.from < x.to));
   const canMark = !readOnly();
   view.innerHTML = `${setupBanner()}
-    <div class="row between"><div><h1>Today · ${fmtDay(day)} ${typeChip(plan.type)}</h1><p class="sub">Business day ${day} (10:00 → 10:00). ${saved ? '' : '<b>No plan saved for this day</b> — showing the standard shifts with nobody assigned.'}</p></div>
+    <div class="row between"><div><h1>Today · ${fmtDayY(day)} ${typeChip(plan.type)}</h1><p class="sub">Business day ${day} (10:00 → 10:00). ${saved ? '' : '<b>No plan saved for this day</b> — showing the standard shifts with nobody assigned.'}</p></div>
     <div class="row noprint"><button class="btn sm" id="prev">‹ Prev</button><input type="date" id="dd" value="${day}"><button class="btn sm" id="next">Next ›</button><button class="btn sm" id="daypdf">Day PDF</button>${isManager() ? `<a class="btn sm" href="#/planner?w=${C.mondayOf(day)}">Edit in planner</a>` : ''}</div></div>
     <div class="grid">
       <div class="tile"><div class="k">Working today</div><div class="v">${wm.size}</div></div>
@@ -346,7 +347,7 @@ async function vGrid(view, mon, days) {
   const issues = Object.fromEntries(days.map((d) => [d, C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error')]));
   let lastRole = null;
   view.innerHTML = `${setupBanner()}
-    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
+    <div class="row between"><div><h1>Planner · week of ${fmtDayY(mon)}</h1><p class="sub">One shift code per person per day, like the Excel schedule. Times of each code are in Shifts &amp; rules. Saving updates Today${D.settings.tipSync ? ' and the cage tip schedule' : ''}.</p></div>
       <div class="row noprint">${modeSwitch(mon, 'person')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button><button class="btn sm" id="halfpdf">Half-month PDF</button></div></div>
     ${edit ? `<div class="row noprint"><button class="btn primary" id="upr" title="The days in the file are replaced: anyone not in the file is OFF">Upload template (replace)</button><button class="btn" id="upx">Upload Excel (add / change)</button><button class="btn" id="tpl">Download Excel template</button><button class="btn" id="imp">Paste from Excel / Google Sheets</button><button class="btn" id="copy">Copy last week</button>${codeLegend()}</div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="card" style="padding:10px"><div class="tbl"><table class="pgrid"><thead><tr><th>Name</th>${days.map((d) => { const p = plans[d]; return `<th class="${p.type === 'tournament' ? 'tour' : p.type === 'closed' ? 'closed' : ''}"><div><a href="#/today?d=${d}" title="Open the hour-by-hour chart">${C.WD[C.weekday(d)]} ${+d.slice(5, 7)}/${+d.slice(8)}</a></div>${dirty[d] ? '<div><span class="chip blue">changed</span></div>' : D.days[d] ? '' : '<div><span class="chip amber">not saved</span></div>'}
@@ -423,12 +424,17 @@ function importDialog(view, file, replace) {
   const show = (rows) => {
     try {
       parsed = C.parseSheet(rows, D.people, D.templates, year, bizToday()); const ppl = new Set(parsed.entries.map((x) => x.person.name));
-      dlg.querySelector('#iv').innerHTML = `<div class="msg ok">${parsed.days.length} days (${fmtDay(parsed.days[0])} → ${fmtDay(parsed.days[parsed.days.length - 1])}), ${ppl.size} people.</div>
+      // Wrong year (Jan 2026 typed for Jan 2027): days in the past, or a weekday row that does not match, need a tick before saving.
+      const past = parsed.days.filter((d) => d < bizToday()), wrong = parsed.weekdayOff;
+      const dateWarn = past.length || wrong.length ? `<div class="msg err" style="margin-top:6px"><b>Check the year in the file.</b> ${past.length ? `${past.length} of ${parsed.days.length} days are in the past (${fmtDayY(past[0])}${past.length > 1 ? ' → ' + fmtDayY(past[past.length - 1]) : ''}). ` : ''}${wrong.length ? `The weekdays in the file do not match the dates: ${wrong.slice(0, 2).map((x) => `${fmtDayY(x.day)} is written as ${esc(x.text)}`).join(', ')}${wrong.length > 2 ? '…' : ''}. ` : ''}Correct the dates in Excel and upload again.
+        <label style="display:block;margin-top:6px"><input type="checkbox" id="idok"> The dates are right, save to ${fmtDayY(parsed.days[0])} → ${fmtDayY(parsed.days[parsed.days.length - 1])}</label></div>` : '';
+      dlg.querySelector('#iv').innerHTML = `<div class="msg ok">${parsed.days.length} days (<b>${fmtDayY(parsed.days[0])} → ${fmtDayY(parsed.days[parsed.days.length - 1])}</b>), ${ppl.size} people.</div>${dateWarn}
         ${parsed.unknownRows.length ? `<div class="msg warn">Not in the staff list yet. Tick who to add (role from the DEPT column; untick anyone who should be left out):<div class="row" style="margin-top:6px">${parsed.unknownRows.map((u, k) => `<label><input type="checkbox" data-new="${k}" ${u.codes.some(([, c]) => c) ? 'checked' : ''}> ${esc(u.name)} <span class="small">(${esc(roleName(C.roleFromDept(u.dept)[0]))})</span></label>`).join('')}</div></div>` : ''}
         ${parsed.unknownCodes.length ? `<div class="msg warn">Unknown codes (counted as off): ${parsed.unknownCodes.map(esc).join(', ')}. Add them in Shifts &amp; rules first.</div>` : ''}
         ${parsed.oldCodes.length ? `<div class="msg warn">Old codes no longer used: ${parsed.oldCodes.map(esc).join(', ')}. They are saved with their old times; change them to the current codes (${C.SHIFT_CODES.map((c) => c.id).join(', ')}) if this is a new schedule.</div>` : ''}
         <p class="small muted">${replace ? `Replaces ${parsed.days.length} days. Anyone not in the file is OFF on those days.` : 'Only the people in the paste are changed on those days; everyone else stays as planned.'}</p>`;
-      dlg.querySelector('#iok').disabled = !parsed.entries.length && !parsed.unknownRows.length;
+      const tick = dlg.querySelector('#idok'), ready = () => { dlg.querySelector('#iok').disabled = (!parsed.entries.length && !parsed.unknownRows.length) || !!(tick && !tick.checked); };
+      if (tick) tick.onchange = ready; ready();
     } catch (er) { parsed = null; dlg.querySelector('#iv').innerHTML = `<div class="msg err">${esc(er.message)}</div>`; dlg.querySelector('#iok').disabled = true; }
   };
   if (file) dlg.querySelector('#if').onchange = async (e) => { const fl = e.target.files[0]; if (!fl) return;
@@ -450,7 +456,7 @@ function importDialog(view, file, replace) {
       for (const e of parsed.entries.filter((x) => x.day === d)) p = C.setPersonShift(p, e.person, e.code, D.templates);
       try { await save('day', d, p, v); } catch (er) { errs.push(fmtDay(d) + ': ' + er.message); }
     }
-    dlg.close(); dirty = {}; errs.length ? toast(errs.join(' · '), 'err') : toast(`${replace ? 'Replaced' : 'Saved'} ${parsed.days.length} days.`);
+    dlg.close(); dirty = {}; errs.length ? toast(errs.join(' · '), 'err') : toast(`${replace ? 'Replaced' : 'Saved'} ${parsed.days.length} days: ${fmtDayY(from)} → ${fmtDayY(to)}.`);
     location.hash = '#/planner?w=' + C.mondayOf(from) + '&m=person'; if (hashParts().q.get('w') === C.mondayOf(from)) render();
   };
 }
@@ -462,7 +468,7 @@ async function vSlots(view, mon, days) {
   const issueCount = days.reduce((a, d) => a + C.checkDay(d, plans[d], ctx()).filter((x) => x.level === 'error').length, 0);
   const tplOptions = (cur) => D.templates.filter((t) => !t.retired || t.id === cur).map((t) => `<option value="${esc(t.id)}" ${t.id === cur ? 'selected' : ''}>${esc(t.name)} ${esc(t.start)}–${esc(t.end)}</option>`).join('');
   view.innerHTML = `${setupBanner()}
-    <div class="row between"><div><h1>Planner · week of ${fmtDay(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. ${D.settings.tipSync ? 'Saving a day also updates the cage tip schedule.' : ''}</p></div>
+    <div class="row between"><div><h1>Planner · week of ${fmtDayY(mon)}</h1><p class="sub">Pick who works each place. Each shift needs the roles set in Shifts &amp; rules; dealers = tables + ${D.settings.dealerExtra}. ${D.settings.tipSync ? 'Saving a day also updates the cage tip schedule.' : ''}</p></div>
       <div class="row noprint">${modeSwitch(mon, 'shift')}<button class="btn sm" id="pw">‹ Week</button><input type="date" id="wd" value="${mon}"><button class="btn sm" id="nw">Week ›</button><button class="btn sm" id="print">Print</button></div></div>
     ${edit ? `<div class="row noprint"><button class="btn" id="auto">Auto-fill empty places</button><button class="btn" id="copy">Copy last week's people</button><button class="btn" id="tables">Suggest tables from history</button><span class="small muted" id="sugmsg"></span></div>` : '<div class="msg">Only managers can change the plan.</div>'}
     <div class="${issueCount ? 'msg err' : 'msg ok'}">${issueCount ? `${issueCount} problem(s) this week — shown in red under each day.` : 'Every place this week is covered.'}</div>
@@ -856,7 +862,7 @@ async function dayPdf(day) {
   const grid = hrs.map((h) => `<div style="position:absolute;left:${pct(h * 60)}%;top:0;bottom:0;border-left:1px solid #E1E6EC"></div>`).join('');
   let lastRole = null;
   const axis = `<div style="display:flex"><div style="width:190px"></div><div style="position:relative;flex:1;height:16px">${hrs.map((h) => `<div style="position:absolute;left:${pct(h * 60)}%;transform:translateX(-50%);font-size:10px;color:#666">${lab(h)}</div>`).join('')}</div></div>`;
-  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDay(day))}</h1><p class="sub">${esc(type)} · business day ${day} (10:00 to 10:00) · ${rows.length} on duty</p>
+  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDayY(day))}</h1><p class="sub">${esc(type)} · business day ${day} (10:00 to 10:00) · ${rows.length} on duty</p>
     ${plan.type === 'closed' ? '<p><b>Closed. Nobody is scheduled.</b></p>' : `${axis}${(() => { rows.sort((a, b) => roleRank(a.role) - roleRank(b.role) || span(a)[0] - span(b)[0] || a.n.localeCompare(b.n)); lastRole = null; return rows.map((x) => { const [a, b] = span(x), g = x.role !== lastRole ? `<div style="margin-top:8px;font-weight:700;color:#555;font-size:11px">${esc(roleName(x.role))}</div>` : ''; lastRole = x.role; return g + `<div style="display:flex;align-items:center;height:26px"><div style="width:190px;font-weight:600">${esc(x.n)}</div><div style="position:relative;flex:1;height:22px">${grid}<div style="position:absolute;left:${pct(a)}%;width:${pct(b) - pct(a)}%;top:2px;bottom:2px;background:${pdfFill(x.code)};border:1px solid rgba(0,0,0,.15);border-radius:4px;display:flex;align-items:center;justify-content:center;font-size:11px;white-space:nowrap;overflow:hidden"><b>${esc(x.code)}</b>&nbsp;${esc(x.start)}–${esc(x.end)}</div></div></div>`; }).join(''); })()}${axis}`}
     <p style="margin-top:12px"><b>Off:</b> ${off.map(esc).join(', ') || '—'}${leave.length ? `<br><b>On leave:</b> ${leave.map(esc).join(', ')}` : ''}</p>
     ${pdfLegend(new Set(rows.map((x) => x.code)))}<div class="foot">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))} · Everest Poker Room staffing</div></div>`;
@@ -870,7 +876,7 @@ function halfMonthDialog(mon) {
   const pick = opts.find(([a, b]) => mon >= a && mon <= b) || opts[0];
   const dlg = document.getElementById('dlg');
   dlg.innerHTML = `<form method="dialog"><h2>Half-month schedule PDF</h2><p class="sub">Everyone on the staff list, one column per day, with the codes and their hours. A4 landscape.</p>
-    <label class="f">Period<select name="per">${opts.map(([a, b]) => `<option value="${a}|${b}" ${a === pick[0] ? 'selected' : ''}>${fmtDay(a)} – ${fmtDay(b)}</option>`).join('')}</select></label><div id="hm"></div>
+    <label class="f">Period<select name="per">${opts.map(([a, b]) => `<option value="${a}|${b}" ${a === pick[0] ? 'selected' : ''}>${fmtDayY(a)} – ${fmtDayY(b)}</option>`).join('')}</select></label><div id="hm"></div>
     <div class="row between"><button class="btn" value="cancel" formnovalidate>Cancel</button><button class="btn primary" type="button" id="hok">Download PDF</button></div></form>`;
   dlg.showModal();
   dlg.querySelector('#hok').onclick = async (e) => { const [a, b] = dlg.querySelector('[name=per]').value.split('|'); e.target.disabled = true; dlg.querySelector('#hm').innerHTML = '<p class="small muted">Making the PDF…</p>';
@@ -884,7 +890,7 @@ async function halfPdf(from, to) {
     return g + `<tr><td class="l"><b>${esc(p.name)}</b></td>${days.map((d) => { const pl = plans[d]; if (pl && pl.type === 'closed') return '<td style="background:#E4E7EB;color:#777">—</td>'; const c = pl ? C.personCode(pl, p.name) : ''; if (c) { used.add(c); n++; } const t = c ? (pl.shifts || []).find((x) => x.tpl === c && Object.values(x.assign || {}).some((l) => (l || []).includes(p.name))) : null, i = t ? C.shiftInfo(t, r.templates, r.settings, pl.type) : null; return `<td style="background:${c ? pdfFill(c) : '#fff'};line-height:1.15">${c ? `<b>${esc(c)}</b>${i && i.start ? `<div style="font-size:9px;color:#333;white-space:nowrap">${esc(shortT(i.start))}-${esc(shortT(i.end))}</div>` : ''}` : '<span style="color:#999">OFF</span>'}</td>`; }).join('')}<td><b>${n}</b></td></tr>`; }).join('');
   const head = days.map((d) => { const pl = plans[d], t = pl && pl.type !== 'regular' ? `<div style="font-size:9px;font-weight:500">${pl.type === 'closed' ? 'Closed' : esc((C.DAY_TYPES.find((x) => x.id === pl.type) || { name: pl.type }).name.split(' ')[0])}</div>` : ''; return `<th style="${pl && pl.type === 'tournament' ? 'background:#F9D7D3' : ''}">${C.WD[C.weekday(d)]}<br>${+d.slice(5, 7)}/${+d.slice(8)}${t}</th>`; }).join('');
   const count = days.map((d) => `<td><b>${plans[d] && plans[d].type !== 'closed' ? C.workMap(plans[d], r.templates, r.settings).size : 0}</b></td>`).join('');
-  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDay(from))} – ${esc(fmtDay(to))}</h1><p class="sub">${people.length} staff · business days run 10:00 to 10:00${days.some((d) => !plans[d]) ? ' · days with no saved plan show as OFF' : ''}</p>
+  const html = `${pdfCss}<div class="pp"><h1>Everest staff schedule · ${esc(fmtDayY(from))} – ${esc(fmtDayY(to))}</h1><p class="sub">${people.length} staff · business days run 10:00 to 10:00${days.some((d) => !plans[d]) ? ' · days with no saved plan show as OFF' : ''}</p>
     <table><tr><th class="l">Name</th>${head}<th>Days</th></tr>${body}<tr><td class="l"><b>Head count</b></td>${count}<td></td></tr></table>
     ${pdfLegend(used)}<div class="foot">Printed ${esc(new Date().toLocaleString('en-PH', { timeZone: 'Asia/Manila' }))} · Everest Poker Room staffing</div></div>`;
   await savePdf(html, `Everest schedule ${from} to ${to}.pdf`, true);
