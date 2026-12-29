@@ -516,3 +516,15 @@ INSERT INTO audit_log(at,actor,action,member_id,detail)
  SELECT unixepoch(),'setup','ticket.edit',member_id,serial||': valid until 2027-03-24 → 2026-12-25 (ended with the Christmas Gift Tournament; owner, 27 Dec 2026)'
  FROM tickets WHERE serial IN ('26-12-021-A','26-12-022-N') AND status='issued' AND valid_to='2027-03-24';
 UPDATE tickets SET valid_to='2026-12-25' WHERE serial IN ('26-12-021-A','26-12-022-N') AND status='issued' AND valid_to='2027-03-24';
+
+-- 30 Dec 2026 (owner): the schedule for 1–15 Jan 2027 was uploaded with 2026 dates. Take those 15 days (plan, attendance and the
+-- cage tip schedule copied from them) off again. Rows are only marked deleted; their data stays. Runs once, and only for rows saved since 29 Dec 2026.
+UPDATE cage_meta SET rev=rev+1 WHERE id=1 AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='staffing.wrong-year-2026-12-30')
+ AND EXISTS (SELECT 1 FROM cage_docs WHERE coll='shifts' AND id BETWEEN '2026-01-01' AND '2026-01-15' AND deleted=0 AND updated>=1798473600);
+UPDATE cage_docs SET deleted=1,version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch(),updated_by='setup'
+ WHERE coll='shifts' AND id BETWEEN '2026-01-01' AND '2026-01-15' AND deleted=0 AND updated>=1798473600 AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='staffing.wrong-year-2026-12-30');
+UPDATE staffing_docs SET deleted=1,version=version+1,updated=unixepoch(),updated_by='setup'
+ WHERE kind IN ('day','attend') AND id BETWEEN '2026-01-01' AND '2026-01-15' AND deleted=0 AND updated>=1798473600 AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='staffing.wrong-year-2026-12-30');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT unixepoch(),'setup','staffing.wrong-year-2026-12-30',NULL,(SELECT COUNT(*) FROM staffing_docs WHERE kind='day' AND id BETWEEN '2026-01-01' AND '2026-01-15' AND deleted=1)||' day plans of 1–15 Jan 2026 removed (uploaded with the wrong year)'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='staffing.wrong-year-2026-12-30');
