@@ -528,3 +528,16 @@ UPDATE staffing_docs SET deleted=1,version=version+1,updated=unixepoch(),updated
 INSERT INTO audit_log(at,actor,action,member_id,detail)
  SELECT unixepoch(),'setup','staffing.wrong-year-2026-12-30',NULL,(SELECT COUNT(*) FROM staffing_docs WHERE kind='day' AND id BETWEEN '2026-01-01' AND '2026-01-15' AND deleted=1)||' day plans of 1–15 Jan 2026 removed (uploaded with the wrong year)'
  WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='staffing.wrong-year-2026-12-30');
+
+-- 30 Dec 2026 (owner): the cage shows each player's nationality after the name. Copy it once from the member profiles to the cage players
+-- (names, accounts and money unchanged); from now on Admin keeps it in step. Runs once.
+UPDATE cage_meta SET rev=rev+1 WHERE id=1 AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='cage.nationality-2026-12-30')
+ AND EXISTS (SELECT 1 FROM cage_docs WHERE coll='players' AND deleted=0);
+UPDATE cage_docs SET data=json_set(data,'$.nat',(SELECT m.nationality FROM members m WHERE m.member_no='EV-'||printf('%06d',CAST(replace(replace(upper(trim(json_extract(cage_docs.data,'$.no'))),'#',''),'EV-','') AS INTEGER)))),
+ version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=unixepoch(),updated_by='setup'
+ WHERE coll='players' AND deleted=0 AND json_valid(data) AND json_extract(data,'$.no') IS NOT NULL
+ AND EXISTS (SELECT 1 FROM members m WHERE m.member_no='EV-'||printf('%06d',CAST(replace(replace(upper(trim(json_extract(cage_docs.data,'$.no'))),'#',''),'EV-','') AS INTEGER)) AND trim(m.nationality)<>'' AND m.nationality IS NOT json_extract(cage_docs.data,'$.nat'))
+ AND NOT EXISTS (SELECT 1 FROM audit_log WHERE action='cage.nationality-2026-12-30');
+INSERT INTO audit_log(at,actor,action,member_id,detail)
+ SELECT unixepoch(),'setup','cage.nationality-2026-12-30',NULL,'Nationality copied from the member profiles to the cage players'
+ WHERE NOT EXISTS (SELECT 1 FROM audit_log WHERE action='cage.nationality-2026-12-30');

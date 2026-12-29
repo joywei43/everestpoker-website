@@ -168,9 +168,12 @@ const fxLine=f=>FX_CUR.filter(c=>Math.abs((f[c]||{}).amt||0)>0.001).map(c=>`${c}
 const settings=()=>({...DEFAULT_SETTINGS,...(S.settings||{}),open:{...DEFAULT_SETTINGS.open,...((S.settings||{}).open||{})}});
 const pouchName=k=>(POUCHES.find(p=>p.k===k)||{}).l||k;
 const playerName=id=>{const p=S.players.find(p=>p.id===id);return p?p.name+pTag(p):'(deleted player)'};
-/* Same name twice (Joshua, Joshua): show the nationality, e.g. "Joshua (US)". */
+/* The nationality comes from the member's profile and always stands after the name, e.g. "CRIS · KR" (user, 30 Dec 2026), so nobody has to write it in the nickname.
+   A name used twice without a nationality shows the member number instead. */
+const NAT_CODE={'south korea':'KR',korea:'KR',taiwan:'TW',philippines:'PH',japan:'JP','hong kong':'HK',macau:'MO',china:'CN',singapore:'SG',thailand:'TH',indonesia:'ID',malaysia:'MY',vietnam:'VN',india:'IN','united states':'US',usa:'US',us:'US',canada:'CA',australia:'AU','united kingdom':'UK',uk:'UK'};
+const natTag=n=>{const t=String(n||'').trim();return t?NAT_CODE[t.toLowerCase()]||t:''};
 let _dupK='',_dup={};function dupNames(){const k=S.players.length+':'+S.players.map(x=>x.name).join('|').length;if(k!==_dupK){_dupK=k;_dup={};for(const x of S.players){const n=nkey(x.name);if(n)_dup[n]=(_dup[n]||0)+1}}return _dup}
-const pTag=p=>p&&dupNames()[nkey(p.name)]>1?` (${p.nat||(p.no?'#'+p.no:'?')})`:'';
+const pTag=p=>{if(!p)return '';const n=natTag(p.nat||p.nationality);if(n)return ' · '+n;return dupNames()[nkey(p.name)]>1?` (${p.no?'#'+p.no:'?'})`:''};
 
 /* ---------- money logic ---------- */
 function liveEntries(){return S.entries.filter(e=>!e.voided)}
@@ -1277,7 +1280,7 @@ function bindCounts(){const q=$;
 const lname=s=>String(s||'').trim().toLowerCase();
 const normNo=x=>String(x||'').trim().replace(/^#/,'').replace(/^EV-/i,'').replace(/^0+(?=\d)/,'');
 const pLabel=p=>p.name+pTag(p)+(p.no?' #'+p.no:'');
-function findPlayer(name){const r=findPlayer0(name);if(r)return r;const hasNo=/#\s*\S+$/.test(String(name||''));const k=nkey(String(name||'').replace(/\s*#\s*\S+$/,'').replace(/\s*\([^)]*\)\s*$/,''));if(!k)return null;const L=S.players.filter(p=>nkey(p.name)===k&&!(hasNo&&p.no));return L.find(p=>p.no)||L[0]||null}
+function findPlayer(name){const r=findPlayer0(name);if(r)return r;const hasNo=/#\s*\S+$/.test(String(name||''));const k=nkey(String(name||'').replace(/\s*#\s*\S+$/,'').replace(/\s+·\s[^·#]*$/,'').replace(/\s*\([^)]*\)\s*$/,''));if(!k)return null;const L=S.players.filter(p=>nkey(p.name)===k&&!(hasNo&&p.no));return L.find(p=>p.no)||L[0]||null}
 function findPlayer0(name){const n=lname(name).replace(/\s*#\s*/,' #');const m=n.match(/#(\S+)$/);return S.players.find(p=>lname(p.name)===n||lname(pLabel(p))===n)||(m?(S.players.find(p=>p.no&&normNo(p.no)===normNo(m[1]))||S.players.find(p=>!p.no&&lname(p.name)===n.replace(/\s*#\S+$/,''))):null)}
 const isAcct=p=>!!(p&&p.account);
 /* Only 1,000 and 100 chips have value in the chip float. The part of an amount under 100 (e.g. 48,175 → 75) is paid in house 25 chips, which have no value, so it is left out of the chip float (from 2026-11-24; count differences stay exact). */
@@ -1718,7 +1721,7 @@ function qaBuild(){const q=S.qa,a=num(q.amount),day=bizDay();const E={legs:[],su
   case 'xfer':{if(!p)fail('Choose who gives the chips (they must be in the cage records).');if(!q.to.trim())fail('Enter who receives the chips.');needAmt();
    const m=q.toMember;let to=(m&&S.players.find(x=>x.no&&normNo(x.no)===normNo(m.member_no)))||findPlayer(q.to);
    if(to&&to.id===p.id)fail('From and To are the same player.');
-   if(!to)E.toNew=m?{name:m.nickname||m.name,no:m.member_no,group:m.group_name||''}:{name:q.to.trim()};
+   if(!to)E.toNew=m?{name:m.nickname||m.name,no:m.member_no,group:m.group_name||'',nat:m.nationality||''}:{name:q.to.trim()};
    to=to||{id:null,name:E.toNew.name};E.legs=[];E.typeOverride='chip_transfer';E.to=to.id;E.summary=`Chip transfer ${pesoE(a)} · ${p.name} → ${to.name}${cageDay(day,p.id).credit?' · giver bought in on credit today':''}`;break}
   case 'chip_hold':{const hp=(q.hp&&S.players.find(x=>x.id===q.hp))||p;if(!hp)fail('Choose who stands up. 請選擇誰離桌。');needAmt();
    E.legs=[];E.forPlayer=hp.id;E.summary=`Chips on hold ${pesoE(a)} · ${hp.name} stood up · chips kept in the hold tray (PPM cash-out, no cash)`;break}
