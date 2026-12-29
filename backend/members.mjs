@@ -1,7 +1,7 @@
 import { managerApproval, cageSupervisor } from './cardauth.mjs';
 import { issueFreeTickets, ticketFields, TICKET_REASONS_FREE } from './tickets.mjs';
 import { redeemOne, promoCampaign } from './promo.mjs';
-import { businessDay, runsAround, dayOpenFromRuns, lastWinLoss } from './operation.mjs';
+import { businessDay, runsAround, dayOpenFromRuns } from './operation.mjs';
 // Everest member system — staff API (phase 1).
 // Members, player groups, group history, PPM play time and rewards.
 // All routes here run after the staff session check in worker.mjs, except /register.
@@ -673,9 +673,7 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
     const rows = await all(env.DB.prepare(`SELECT members.*, EXISTS(SELECT 1 FROM member_photos p WHERE p.member_id=members.id) AS has_photo, (SELECT MAX(end_at) FROM play_sessions ps WHERE ps.member_id=members.id) AS last_play FROM members ${sqlWhere} ${order} LIMIT ? OFFSET ?`).bind(...args, ...(q ? [q, normNo(q), q] : []), limit, offset));
     const total = await env.DB.prepare(`SELECT COUNT(*) n FROM members ${sqlWhere}`).bind(...args).first();
     const dups = await dupNicknames(env);
-    // wl=1 (Members page only, not the search boxes): win / loss of the last visit.
-    const wl = url.searchParams.get('wl') === '1' ? await lastWinLoss(env, rows) : null;
-    return reply({ members: rows.map((m) => ({ ...publicMember(m, groups, dups), last_play: m.last_play ?? null, ...(wl ? { last_win_loss: wl.get(m.id) ?? null } : {}) })), total: total.n });
+    return reply({ members: rows.map((m) => ({ ...publicMember(m, groups, dups), last_play: m.last_play ?? null })), total: total.n });
   }
   if (parts[0] === 'members' && parts.length === 1 && method === 'POST') {
     const b = await readJson(req);

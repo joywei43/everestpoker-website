@@ -89,16 +89,6 @@ assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.
   assert.equal(oc.money.source, 'cage'); assert.equal(oc.money.buy_in_total, 52000); assert.equal(oc.money.buy_credit, 15000); assert.equal(oc.money.buy_cash, 37000);
   assert.equal(oc.money.cash_out, 39000); assert.equal(oc.money.not_in_ppm, 1); assert.equal(oc.money.ppm.buy_in_total, 58000, 'PPM numbers kept for reference');
   const w = oc.visitor_list.find((v) => v.member_no === 'EV-000001'); assert.equal(w.buy_in, 35000); assert.equal(w.cash_out, 30000); assert.equal(w.win_loss, null, 'still playing: no W/L yet'); assert.equal(w.ppm_buy_in, 35000);
-  // Members list: W/L of the last visit. Only when asked for; never while the player is still in the game.
-  const wlOf = async (no) => (await call('/members?wl=1&q=' + no, 'GET', null, boss)).body.members[0].last_win_loss;
-  assert.equal('last_win_loss' in (await call('/members?q=EV-000001', 'GET', null, boss)).body.members[0], false);
-  assert.equal(await wlOf('EV-000001'), null, 'still playing'); assert.equal(await wlOf('EV-000002'), null, 'no cash-out known');
-  { const seat = sql.prepare('SELECT data FROM ppm WHERE id=1').get().data, d = JSON.parse(seat); d[0].seats[0] = { id: 1, status: 'idle', memberId: '' };
-    sql.prepare('UPDATE ppm SET data=? WHERE id=1').run(JSON.stringify(d));
-    assert.equal(await wlOf('EV-000001'), -5000, 'left: cage cash-out 30,000 − cage buy-ins 35,000, both games of the day');
-    sql.prepare("UPDATE cage_docs SET deleted=1 WHERE id IN ('c1','c2')").run();
-    assert.equal(await wlOf('EV-000001'), 12000, 'no buy-in at the cage that day: PPM 32,000 − 20,000');
-    sql.prepare("UPDATE cage_docs SET deleted=0 WHERE id IN ('c1','c2')").run(); sql.prepare('UPDATE ppm SET data=? WHERE id=1').run(seat); }
   const b = oc.visitor_list.find((v) => v.ref === 'Bob'); assert.equal(b.buy_in, 10000); assert.equal(b.busted, 1); assert.equal(b.win_loss, -10000);
   const z = oc.visitor_list.find((v) => v.name === 'Zed'); assert.equal(z.no_ppm, true, 'bought in at the cage, never seated in PPM'); assert.equal(z.win_loss, 2000); assert.equal(z.sessions, 0);
   assert.equal(oc.visitor_list.find((v) => v.member_no === 'EV-000002').no_cage, true, 'PPM buy-in with no cage entry is flagged');
@@ -113,14 +103,12 @@ assert.equal(vl[0].sessions, 2, 'Wei left and came back: two sessions'); assert.
   sql.prepare("INSERT INTO ppm_waiting(id,member_id,member_no,name,amount,status,created_at,created_by) VALUES(900,?,'EV-000002','Jiho',6050,'waiting',?,'t')").run(jid, held);
   j = await jiho(); assert.equal(j.busted, 0, 'bought in again, waiting for a seat'); assert.equal(j.win_loss, null); assert.equal(j.waiting_seat, true); assert.equal(j.on_hold, 0);
   sql.prepare("INSERT INTO ppm_holds(waiting_id,member_id,member_no,cage_player,amount,hold_entry,created_at,created_by) VALUES(900,?,'EV-000002','pj',6050,'h',?,'t')").run(jid, held);
-  assert.equal(await wlOf('EV-000002'), null, 'chips on hold: no W/L yet');
   j = await jiho(); assert.equal(j.busted, 0, 'chips on hold'); assert.equal(j.win_loss, null); assert.equal(j.with_cash_out, 0); assert.equal(j.on_hold, 6050);
   // Hold released (sat back the next day): the day it was held still is not a bust, because he left with chips.
   sql.prepare("UPDATE ppm_waiting SET status='seated' WHERE id=900").run(); sql.prepare("UPDATE ppm_holds SET release_entry='r' WHERE waiting_id=900").run();
   const js = sql.prepare("SELECT id FROM play_sessions WHERE member_id=? ORDER BY start_at DESC LIMIT 1").get(jid).id;
   sql.prepare("INSERT INTO session_results(session_id,cash_out,busted,entered_by,updated_at) VALUES(?,6050,0,'cage',0)").run(js);
   j = await jiho(); assert.equal(j.busted, 0); assert.equal(j.on_hold, undefined);
-  assert.equal(await wlOf('EV-000002'), 1050, 'left with 6,050 chips, not cashed out that day: not a 5,000 loss');
   // Bought in at the cage but not at a table yet: not busted, no W/L.
   doc('players', 'pd', { name: 'Da Pao' }); ent('c10', 'buyin', 'pd', 20000, 'cash', '21:50');
   let dp = await call('/operation', 'GET', null, boss); const bustedBefore = dp.body.money.busted; dp = dp.body.visitor_list.find((v) => v.name === 'Da Pao');
