@@ -343,16 +343,16 @@ async function cageFollow(env, from, to, now, by) {
 }
 
 // Nickname or nationality changed in Admin: the cage keeps its own copy of the player, so it follows. The cage name is only replaced
-// when it was the old nickname; a name the cage chose itself stays.
+// when it was the old nickname (or the full name of a member without one); a name the cage chose itself stays.
 async function cageRename(env, m, fields, now, by) {
-  const nick = 'nickname' in fields && fields.nickname && fields.nickname !== m.nickname, nat = 'nationality' in fields && fields.nationality !== m.nationality;
+  const label = (x) => (x.nickname || '').trim() || displayName(x), was = label(m), is = label({ ...m, ...fields }), nick = is !== was, nat = 'nationality' in fields && fields.nationality !== m.nationality;
   if (!nick && !nat) return [];
   const key = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), stmts = [];
   for (const r of await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND deleted=0"))) {
     let d; try { d = JSON.parse(r.data); } catch { continue; }
     if (!d || !d.no || normNo(String(d.no).trim().replace(/^#/, '')) !== m.member_no) continue;
     // json_set on the two fields only: the account settings the cage may be saving at this moment are not touched.
-    if (nick && key(d.name) === key(m.nickname)) stmts.push(env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.name',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='players' AND id=?").bind(fields.nickname, now, by, r.id));
+    if (nick && key(d.name) === key(was)) stmts.push(env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.name',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='players' AND id=?").bind(is, now, by, r.id));
     if (nat) stmts.push(env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.nat',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='players' AND id=?").bind(fields.nationality, now, by, r.id));
   }
   return stmts.length ? [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'), ...stmts] : [];
