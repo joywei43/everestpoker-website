@@ -74,10 +74,13 @@ export async function businessDay(env, now, wanted) {
 
 // Cage buy-ins and cash-outs of business days (the money in the cage close report), by player.
 // Credit / account buy-ins and cash-outs back to an account count too; split out as credit / account.
-export async function cageMoney(env, fromDay, toDay) {
+// onlyDays: just these days (a list), instead of the whole range.
+export async function cageMoney(env, fromDay, toDay, onlyDays = null) {
   const players = new Map();
   for (const r of await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players'"))) { try { players.set(r.id, JSON.parse(r.data) || {}); } catch {} }
-  const rows = await all(env.DB.prepare("SELECT data FROM cage_docs WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.date')>=? AND json_extract(data,'$.date')<=? AND json_extract(data,'$.type') IN ('buyin','cashout')").bind(fromDay, toDay));
+  const rows = await all(onlyDays
+    ? env.DB.prepare("SELECT c.data FROM json_each(?) j CROSS JOIN cage_docs c WHERE c.coll='entries' AND c.deleted=0 AND json_extract(c.data,'$.date')=j.value AND json_extract(c.data,'$.type') IN ('buyin','cashout')").bind(JSON.stringify(onlyDays))
+    : env.DB.prepare("SELECT data FROM cage_docs WHERE coll='entries' AND deleted=0 AND json_extract(data,'$.date')>=? AND json_extract(data,'$.date')<=? AND json_extract(data,'$.type') IN ('buyin','cashout')").bind(fromDay, toDay));
   const days = {};
   for (const r of rows) {
     let e; try { e = JSON.parse(r.data); } catch { continue; }
@@ -94,6 +97,42 @@ export async function cageMoney(env, fromDay, toDay) {
     if (Number.isFinite(at)) { x.first_at = x.first_at == null ? at : Math.min(x.first_at, at); x.last_at = Math.max(x.last_at || 0, at); }
   }
   return days;
+}
+
+// Win / loss of each member's last visit = the business day of his last finished game (Members list, under "Last play").
+// rows: [{ id, member_no, last_play }]. The cage's money for that day, as in Live Operation; PPM's numbers when the cage
+// does not tell the whole story (no buy-in there that day, or he left with chips that were not cashed out that day).
+// Left out while that visit is not over: at a table, chips on hold, or bought in again and waiting for a seat.
+export async function lastWinLoss(env, rows) {
+  const out = new Map(), list = rows.filter((r) => r.last_play);
+  if (!list.length) return out;
+  const games = await all(env.DB.prepare(`SELECT ps.member_id, ps.start_at, ps.end_at, ps.buy_in, sr.cash_out FROM json_each(?) j JOIN play_sessions ps ON ps.member_id=json_extract(j.value,'$[0]') AND ps.start_at>json_extract(j.value,'$[1]')
+    LEFT JOIN session_results sr ON sr.session_id=ps.id`).bind(JSON.stringify(list.map((r) => [r.id, r.last_play - 3 * DAY]))));
+  if (!games.length) return out;
+  const lo = addDays(localDate(Math.min(...games.map((g) => g.start_at))), -1), hi = localDate(Math.max(...list.map((r) => r.last_play)));
+  const runs = await runsAround(env, lo, hi), opens = new Map();
+  const openOf = (d) => { if (!opens.has(d)) opens.set(d, dayOpenFromRuns(d, runs)); return opens.get(d); };
+  const dayOf = (t) => { let d = localDate(t); for (let i = 0; i < 3 && t < openOf(d); i++) d = addDays(d, -1); return d; };
+  const byMember = new Map();
+  for (const g of games) { if (!byMember.has(g.member_id)) byMember.set(g.member_id, []); byMember.get(g.member_id).push(g); }
+  const visits = [];
+  for (const r of list) {
+    const gs = (byMember.get(r.id) || []).sort((a, b) => a.end_at - b.end_at); if (!gs.length) continue;
+    const last = gs[gs.length - 1], day = dayOf(last.start_at);
+    visits.push({ r, last, day, games: gs.filter((g) => dayOf(g.start_at) === day) });
+  }
+  const live = new Map((await liveSeats(env)).filter((x) => x.member_id && x.started != null).map((x) => [x.member_id, x.started]));
+  const waits = await all(env.DB.prepare("SELECT w.member_id, w.created_at, h.amount hold_amount FROM ppm_waiting w LEFT JOIN ppm_holds h ON h.waiting_id=w.id AND h.release_entry IS NULL WHERE w.status='waiting'"));
+  const days = [...new Set(visits.map((v) => v.day))];
+  const cage = await cageMoney(env, null, null, days);
+  for (const { r, last, day, games: gs } of visits) {
+    if (live.has(r.id) && live.get(r.id) < openOf(addDays(day, 1))) continue;
+    if (waits.some((w) => w.member_id === r.id && (w.hold_amount || (w.created_at >= openOf(day) && w.created_at < openOf(addDays(day, 1)))))) continue;
+    const c = cage[day] && cage[day].players.get('m:' + r.member_no);
+    if (c && c.buy_in > 0 && (c.cash_out > 0 || !(last.cash_out > 0))) out.set(r.id, c.cash_out - c.buy_in);
+    else if (last.cash_out != null && last.buy_in != null) out.set(r.id, gs.filter((g) => g.cash_out != null).reduce((s, g) => s + g.cash_out - (g.buy_in || 0), 0));
+  }
+  return out;
 }
 
 // How many are waiting per game: the waiting list, plus players who bought in at the cage and still wait for a seat in PPM.
