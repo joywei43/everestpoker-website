@@ -129,7 +129,7 @@ const T = {
     pots: 'Pots', main: 'Main', side1: '1st Side', side2: '2nd Side', add: '+ Side pot', remove: 'Remove', potAmt: 'Pot amount', inPot: 'In pot',
     pickHint: 'Tap a slot, then tap the card. The next empty slot is picked for you.', needCards: 'Enter both cards of every player and the flop.', leads: 'leads', tie: 'Tied now — no insurance.',
     outs: 'Outs', odds: 'Odds', max: 'Max buy', capped: 'capped at 1000 BB', none: 'No outs — nothing to insure.', tooMany: 'More than 15 outs — not sold.', buyAmt: 'Amount', fillMax: 'MAX', even: 'EVEN', confirm: 'Confirm', seat: 'Seat', evenHint: 'EVEN = own share of the pot ÷ odds',
-    float: 'Insurance float', capital: 'Starting capital', profit: 'Profit since start', dayNet: 'This day', since: 'Counted from', save: 'Save', cancel: 'Cancel', asOf: 'end of',
+    float: 'Insurance float', capital: 'Starting capital', profit: 'Profit since start', dayNet: 'This day', since: 'Counted from', from: 'From', to: 'To', todayBtn: 'Today', weekBtn: 'This week', monthBtn: 'This month', byDay: 'By day', save: 'Save', cancel: 'Cancel', asOf: 'end of',
     pays: 'Pays', sell: 'Confirm', sold: 'Sold', settleHint: 'When the next card is dealt, tap it in the blue slot to settle.', hitMsg: 'OUT hit — pay', noPremium: 'no premium taken', netLbl: 'net', premium: 'premium', newLeader: 'New leader — can buy River insurance', missMsg: 'Missed — premium taken', newHand: 'New hand', clearAll: 'Clear all', cleared: 'Cleared — ready for the next hand.', undo: 'Undo',
     pending: 'Pending', hit: 'Paid out', miss: 'Kept', void: 'Void', net: 'House result', soldT: 'Sold', paidT: 'Paid out', tickets: 'Tickets', time: 'Time', pot: 'Pot', amount: 'Bought', result: 'Result',
     voidBtn: 'Void', reason: 'Reason for voiding this ticket:', signin: 'Sign in', user: 'Username', pass: 'Password', signout: 'Sign out', clear: 'Clear', day: 'Business day', overMax: 'Above the max.',
@@ -141,7 +141,7 @@ const T = {
     pots: '底池', main: 'Main', side1: '1st Side', side2: '2nd Side', add: '+ 邊池', remove: '移除', potAmt: '底池金額', inPot: '池內玩家',
     pickHint: '先點空格，再點牌；會自動跳到下一個空格。', needCards: '請輸入每位玩家的兩張手牌和 Flop。', leads: '領先', tie: '目前平手，不賣保險。',
     outs: 'Outs', odds: '賠率', max: '最多可買', capped: '已達 1000 BB 上限', none: '沒有 outs，不需保險。', tooMany: '超過 15 outs，不賣。', buyAmt: '購買金額', fillMax: '最大', even: '保本', confirm: '確認', seat: '座位', evenHint: '保本 = 自己在池內的份額 ÷ 賠率',
-    float: '保險庫存', capital: '起始金', profit: '累計盈虧', dayNet: '本日', since: '起算日', save: '儲存', cancel: '取消', asOf: '截至',
+    float: '保險庫存', capital: '起始金', profit: '累計盈虧', dayNet: '本日', since: '起算日', from: '從', to: '到', todayBtn: '今天', weekBtn: '本週', monthBtn: '本月', byDay: '每日', save: '儲存', cancel: '取消', asOf: '截至',
     pays: '賠付', sell: '確認', sold: '已賣', settleHint: '發下一張牌時，在藍框點那張牌即自動結算。', hitMsg: '中 OUT，賠付', noPremium: '不收保費', netLbl: '實拿', premium: '保費', newLeader: '領先者換人 — 可以買 River 保險', missMsg: '沒中，保費入帳', newHand: '新的一手', clearAll: '全部清除', cleared: '已清除，可以開始下一手。', undo: '復原',
     pending: '待開', hit: '已賠付', miss: '保費入帳', void: '作廢', net: '保險盈虧', soldT: '賣出總額', paidT: '賠付總額', tickets: '張數', time: '時間', pot: '池', amount: '購買', result: '結果',
     voidBtn: '作廢', reason: '作廢原因：', signin: '登入', user: '帳號', pass: '密碼', signout: '登出', clear: '清除', day: '營業日', overMax: '超過最大可買額。',
@@ -481,9 +481,16 @@ async function pick(c, main) {
   if (settling && boardCount() === 5 && H.tickets.length && !H.tickets.some((x) => x.result === 'pending')) setTimeout(() => showSummary(main), 600);
 }
 
-async function renderToday(main, day) {
+// Business day of the last load without dates: "Today", "This week" (Mon–Sun) and "This month" start from it.
+let bizDay = '';
+const addDay = (s, k) => new Date(Date.parse(s + 'T00:00:00Z') + k * 864e5).toISOString().slice(0, 10);
+async function renderToday(main, from, to) {
+  if (from && !to) to = from;
+  const path = !from ? '/insurance' : from === to ? '/insurance?day=' + from : `/insurance/range?from=${from}&to=${to}`;
   main.innerHTML = `<section class="panel"><div class="hint">…</div></section>`;
-  let d, pend = []; try { [d, pend] = await Promise.all([api('/insurance' + (day ? '?day=' + day : '')), api('/insurance/corrections?status=pending').then((r) => r.corrections || []).catch(() => [])]); } catch (err) { main.innerHTML = `<section class="panel bad">${esc(err.message)}</section>`; return; }
+  let d, pend = []; try { [d, pend] = await Promise.all([api(path), api('/insurance/corrections?status=pending').then((r) => r.corrections || []).catch(() => [])]); } catch (err) { main.innerHTML = `<section class="panel bad">${esc(err.message)}</section>`; return; }
+  if (d.day) { d.from = d.to = d.day; if (!from) bizDay = d.day; }
+  const many = d.from !== d.to, days = d.days || [];
   const corrs = d.corrections || [], rn = (r) => t(r), chg = (c) => ['result', 'amount', 'payout'].filter((k) => c.after[k] !== c.before[k]).map((k) => k === 'result' ? `${t('result')}: <b>${rn(c.before.result)} → ${rn(c.after.result)}</b>` : `${t(k === 'amount' ? 'corrAmount' : 'corrPayout')}: <b>${fmt(c.before[k])} → ${fmt(c.after[k])}</b>`).join(' · ');
   const tm = (s) => new Date(s * 1000).toLocaleString('en-GB', { timeZone: 'Asia/Manila', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' });
   const tt = d.totals, fl = d.float;
@@ -492,7 +499,9 @@ async function renderToday(main, day) {
     ${pend.length ? pend.map((c) => `<div class="tcard"><div class="row" style="gap:8px;flex-wrap:wrap"><b>${esc(c.day)} · ${esc(c.table_name || '')} ${esc(c.pot || '')} #${c.ticket_id}</b><span class="hint" style="margin:0">${c.street === 'flop' ? 'Flop→Turn' : 'Turn→River'} · ${c.outs} × ${c.odds}</span></div>
       <div style="margin-top:6px">${chg(c)}</div><div class="hint" style="margin-top:4px">${t('askedBy')} ${esc(c.requested_by)} · ${tm(c.requested_at)} — “${esc(c.reason)}”</div>
       ${canDec ? `<div class="row" style="gap:8px;margin-top:8px;flex-wrap:wrap"><input data-cnote="${c.id}" placeholder="${t('ownerNote')}" style="flex:1;min-width:200px"><button class="btn gold sm" data-cdec="${c.id}" data-ok="1">${t('approve')}</button><button class="btn ghost sm" data-cdec="${c.id}" data-ok="0">${t('reject')}</button></div>` : `<div class="hint warn">${t('corrOwnerOnly')}</div>`}</div>`).join('') : `<div class="hint">${t('corrNone')}</div>`}</section>` : '';
-  main.innerHTML = reqPanel + `<section class="panel"><div class="row"><div><div class="lbl">${t('day')}</div><input type="date" id="day" value="${d.day}" style="min-height:44px"></div>
+  main.innerHTML = reqPanel + `<section class="panel"><div class="row" style="align-items:flex-start"><div><div class="lbl">${t('day')}</div>
+        <div class="row"><label class="hint" style="margin:0">${t('from')} <input type="date" id="dFrom" value="${d.from}" style="min-height:44px"></label><label class="hint" style="margin:0">${t('to')} <input type="date" id="dTo" value="${d.to}" style="min-height:44px"></label></div>
+        <div class="row" style="margin-top:8px"><button class="btn ghost sm" data-span="day">${t('todayBtn')}</button><button class="btn ghost sm" data-span="week">${t('weekBtn')}</button><button class="btn ghost sm" data-span="month">${t('monthBtn')}</button></div></div>
       <button class="btn ghost" id="out" style="margin-left:auto">${t('signout')}</button></div>
     <div class="big" style="margin-top:12px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
       <div class="stat"><div class="k">${t('soldT')}</div><div class="v">${fmt(tt.sold)}</div></div>
@@ -500,14 +509,15 @@ async function renderToday(main, day) {
       <div class="stat"><div class="k">${t('net')}</div><div class="v ${tt.net >= 0 ? 'good' : 'bad'}">${tt.net >= 0 ? '+' : '−'}${fmt(Math.abs(tt.net))}</div></div>
       <div class="stat"><div class="k">${t('tickets')}</div><div class="v">${tt.tickets}</div><div class="hint" style="margin:0">${tt.hits} ${t('hit')} · ${tt.misses} ${t('miss')}${tt.pending ? ` · <span class="warn">${tt.pending} ${t('pending')} (${fmt(tt.pending_amount)})</span>` : ''}</div></div>
     </div></section>
-    <section class="panel"><div class="row"><div class="lbl" style="margin:0">${t('float')} · ${t('asOf')} ${esc(d.day)}</div></div>
+    <section class="panel"><div class="row"><div class="lbl" style="margin:0">${t('float')} · ${t('asOf')} ${esc(d.to)}</div></div>
       ${fl ? `<div class="big" style="margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
         <div class="stat"><div class="k">${t('float')}</div><div class="v gold">${fmt(fl.balance)}</div><div class="hint" style="margin:0">${t('since')} ${esc(fl.opening_day)}</div></div>
         <div class="stat"><div class="k">${t('capital')}</div><div class="v">${fmt(fl.capital)}</div></div>
         <div class="stat"><div class="k">${t('profit')}</div><div class="v ${fl.balance - fl.capital >= 0 ? 'good' : 'bad'}">${fl.balance - fl.capital >= 0 ? '+' : '−'}${fmt(Math.abs(fl.balance - fl.capital))}</div></div></div>`
       : `<div class="hint">—</div>`}</section>
+    ${many && days.length ? `<section class="panel"><div class="lbl" style="margin:0">${t('byDay')}</div>${days.map((x) => `<div class="row" style="gap:10px;margin-top:8px"><button class="btn ghost sm" data-goday="${esc(x.day)}">${esc(x.day)}</button><span class="hint" style="margin:0">${x.tickets} ${t('tickets')} · ${t('soldT')} ${fmt(x.sold)} · ${t('paidT')} ${fmt(x.paid)}</span><span style="margin-left:auto;font-weight:800" class="${x.net >= 0 ? 'good' : 'bad'}">${x.net >= 0 ? '+' : '−'}${fmt(Math.abs(x.net))}</span></div>`).join('')}</section>` : ''}
     <section class="panel">${groupHands(d.tickets).map((h) => `<div class="tcard">
-      <div class="row"><b>${esc(h.table)}</b><span class="hint" style="margin:0">${new Date(h.at * 1000).toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })} · ${esc(h.blinds)} · ${esc(h.board.join(' '))}</span>
+      <div class="row"><b>${esc(h.table)}</b><span class="hint" style="margin:0">${many ? esc(h.list[0].day) + ' · ' : ''}${new Date(h.at * 1000).toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })} · ${esc(h.blinds)} · ${esc(h.board.join(' '))}</span>
         ${h.live ? `<span style="margin-left:auto;font-weight:800" class="${h.net >= 0 ? 'good' : 'bad'}">${h.net >= 0 ? '+' : '−'}${fmt(Math.abs(h.net))}</span>` : ''}</div>
       <div class="row" style="gap:10px;margin-top:8px;flex-wrap:wrap;align-items:center">${h.players.map((x) => `<span style="display:inline-flex;gap:3px;align-items:center"><span class="hint" style="margin:0 2px 0 0">${x.p}${x.seat ? ' #' + x.seat.seat + ' ' + esc(short(x.seat.name)) : ''}</span>${x.cards.map(mini).join('')}</span>`).join('')}
         ${h.board.length ? `<span style="display:inline-flex;gap:3px;align-items:center"><span class="hint" style="margin:0 2px 0 6px">Board</span>${h.board.map(parseCard).filter((c) => c != null).map(mini).join('')}</span>` : ''}
@@ -519,13 +529,18 @@ async function renderToday(main, day) {
         ${(role === 'admin' || role === 'master') && x.result !== 'void' ? `<button class="btn ghost sm" data-void="${x.id}">${t('voidBtn')}</button>` : ''}${corrs.some((c) => c.ticket_id === x.id && c.status === 'pending') || role === 'senior' || role === 'dealer' ? '' : `<button class="btn ghost sm" data-corr="${x.id}">${t('corrBtn')}</button>`}${x.result === 'void' ? `<span class="hint" style="margin:0">${lang === 'zh' ? '已作廢' : 'Voided'}${x.settled_by ? (lang === 'zh' ? '（' + esc(x.settled_by) + '）' : ' by ' + esc(x.settled_by)) : ''}${x.void_reason ? ': ' + esc(x.void_reason) : ''}</span>` : x.void_reason ? `<span class="hint" style="margin:0">${esc(x.void_reason)}</span>` : ''}</div>
         ${corrs.filter((c) => c.ticket_id === x.id).map((c) => `<div class="hint" style="margin:4px 0 0 8px"><span class="chip ${c.status === 'pending' ? 'pending' : c.status === 'approved' ? 'miss' : 'void'}">${t(c.status === 'pending' ? 'corrPending' : c.status === 'approved' ? 'corrApproved' : 'corrRejected')}</span> ${chg(c)} · ${t('askedBy')} ${esc(c.requested_by)}: “${esc(c.reason)}”${c.status !== 'pending' ? ` · ${esc(c.decided_by || '')}: “${esc(c.decision_note || '')}”` : ''}</div>`).join('')}
         <div data-corrform="${x.id}"></div>`).join('')}</div>`).join('') || `<div class="hint">—</div>`}</section>`;
-  main.querySelector('#day').onchange = (e) => renderToday(main, e.target.value);
+  const dF = main.querySelector('#dFrom'), dT = main.querySelector('#dTo');
+  dF.onchange = () => { if (dF.value) renderToday(main, dF.value, dT.value < dF.value ? dF.value : dT.value); };
+  dT.onchange = () => { if (dT.value) renderToday(main, dF.value > dT.value ? dT.value : dF.value, dT.value); };
+  main.querySelectorAll('[data-span]').forEach((b) => b.onclick = () => { const k = b.dataset.span, w = (new Date(bizDay + 'T00:00:00Z').getUTCDay() + 6) % 7;
+    if (k === 'day') renderToday(main); else renderToday(main, k === 'week' ? addDay(bizDay, -w) : bizDay.slice(0, 8) + '01', bizDay); });
+  main.querySelectorAll('[data-goday]').forEach((b) => b.onclick = () => renderToday(main, b.dataset.goday));
   const hands = groupHands(d.tickets);
   main.querySelectorAll('[data-sum]').forEach((b) => b.onclick = () => { const h = hands.find((x) => String(x.list[0].id) === b.dataset.sum); if (!h) return;
     openSummary({ tickets: h.list.filter((x) => x.result !== 'void'), table: h.table, blinds: h.blinds, players: h.players, board: h.board.map(parseCard).filter((c) => c != null) }, null); });
   main.querySelector('#out').onclick = async () => { try { await api('/logout', 'POST', {}); } catch {} token = ''; sessionStorage.removeItem('ins-token'); render(); };
   main.querySelectorAll('[data-cdec]').forEach((b) => b.onclick = async () => { const note = main.querySelector(`[data-cnote="${b.dataset.cdec}"]`).value.trim(); if (!note) { toast(t('ownerNote'), 'bad'); return; }
-    b.disabled = true; try { await api(`/insurance/corrections/${b.dataset.cdec}/decide`, 'POST', { approve: b.dataset.ok === '1', note }); renderToday(main, d.day); } catch (err) { b.disabled = false; toast(esc(err.message), 'bad'); } });
+    b.disabled = true; try { await api(`/insurance/corrections/${b.dataset.cdec}/decide`, 'POST', { approve: b.dataset.ok === '1', note }); renderToday(main, d.from, d.to); } catch (err) { b.disabled = false; toast(esc(err.message), 'bad'); } });
   main.querySelectorAll('[data-corr]').forEach((b) => b.onclick = () => { const x = d.tickets.find((k) => String(k.id) === b.dataset.corr), slot = main.querySelector(`[data-corrform="${x.id}"]`);
     if (slot.innerHTML) { slot.innerHTML = ''; return; }
     slot.innerHTML = `<form class="pot" style="margin:8px 0"><div class="lbl" style="margin:0">${t('corrTitle')} · #${x.id}</div>
@@ -538,9 +553,9 @@ async function renderToday(main, day) {
     f.amount.oninput = () => { if (!payTouched) { const a = num(f.amount.value); if (Number.isFinite(a)) f.payout.value = fmt(Math.round(a * x.odds)); } };
     slot.querySelector('[data-x]').onclick = () => { slot.innerHTML = ''; };
     f.onsubmit = async (e) => { e.preventDefault(); const reason = f.reason.value.trim(); if (!reason) { toast(t('corrReason'), 'bad'); return; }
-      try { await api(`/insurance/${x.id}/correct`, 'POST', { result: f.result.value, amount: num(f.amount.value), payout: num(f.payout.value), reason }); toast(t('corrSent'), 'good'); renderToday(main, d.day); } catch (err) { toast(esc(err.message), 'bad'); } };
+      try { await api(`/insurance/${x.id}/correct`, 'POST', { result: f.result.value, amount: num(f.amount.value), payout: num(f.payout.value), reason }); toast(t('corrSent'), 'good'); renderToday(main, d.from, d.to); } catch (err) { toast(esc(err.message), 'bad'); } };
   });
-  main.querySelectorAll('[data-void]').forEach((b) => b.onclick = async () => { const reason = prompt(t('reason')); if (!reason) return; try { await api(`/insurance/${b.dataset.void}/void`, 'POST', { reason }); renderToday(main, d.day); } catch (err) { toast(esc(err.message), 'bad'); } });
+  main.querySelectorAll('[data-void]').forEach((b) => b.onclick = async () => { const reason = prompt(t('reason')); if (!reason) return; try { await api(`/insurance/${b.dataset.void}/void`, 'POST', { reason }); renderToday(main, d.from, d.to); } catch (err) { toast(esc(err.message), 'bad'); } });
 }
 
 async function boot() {

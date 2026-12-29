@@ -54,7 +54,7 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
     return reply({ odds: ODDS, cap_bb: CAP_BB, chip: CHIP, tables });
   }
 
-  // Date range for the admin console: tickets, totals, a line per day and the float at the end of the range.
+  // Date range for the admin console and the insurance page: tickets, totals, a line per day and the float at the end of the range.
   if (path === '/insurance/range' && method === 'GET') {
     const q = new URL(req.url).searchParams, ok = (d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '');
     const to = ok(q.get('to')) ? q.get('to') : (await businessDay(env, now)).day, from = ok(q.get('from')) && q.get('from') <= to ? q.get('from') : to;
@@ -70,7 +70,8 @@ export async function handleInsurance(req, env, path, now, reply, user, role) {
       float = { opening_day: f.day, opening: f.balance, capital: f.capital, balance: f.balance + (to > f.day ? await net(to) : 0) };
       for (const d of days) d.float_end = d.day > f.day ? f.balance + await net(d.day) : null;
     }
-    return reply({ from, to, tickets: rows, totals: totals(rows), days, float });
+    const corrections = rows.length ? (await all(env.DB.prepare('SELECT * FROM insurance_corrections WHERE day>=? AND day<=? ORDER BY id').bind(from, to))).map(fixCorr) : [];
+    return reply({ from, to, tickets: rows, totals: totals(rows), days, float, corrections, can_decide: canDecideCorrection(user, role) });
   }
   if (path === '/insurance' && method === 'GET') {
     const url = new URL(req.url);
