@@ -26,17 +26,18 @@ export const DEFAULT_TEMPLATES = [
 // Operation team (Floor, Cage, Admin / Reception, Service) work as their main job; dealer codes always work as Dealer.
 // Changes on the day (acting Floor, swaps) are made in Today, not with extra codes.
 export const SHIFT_CODES = [
-  { id: 'O', name: 'Opening (tournament open)', start: '12:30', end: '20:30', open: true, team: 'ops' },
+  { id: 'O', name: 'Opening (tournament open)', start: '13:30', end: '21:30', open: true, team: 'ops' },
   { id: 'A', name: 'Afternoon', start: '15:00', end: '23:00', open: true, team: 'ops' },
   { id: 'E', name: 'Evening (cash open)', start: '18:30', end: '02:30', open: true, team: 'ops' },
   { id: 'N', name: 'Night', start: '20:00', end: '04:00', open: true, team: 'ops' },
   // Floor codes (17 Dec 2026): whoever is on FO / FE / FN is that day's Floor and takes the Floor tip share
   // (someone outside the Floor tip group, e.g. Wilmer when Cey is off, goes to the cage as acting Floor).
-  { id: 'FO', name: 'Floor opening', start: '12:30', end: '20:30', open: true, team: 'floor', role: 'floor' },
+  { id: 'FO', name: 'Floor opening', start: '13:30', end: '21:30', open: true, team: 'floor', role: 'floor' },
   { id: 'FE', name: 'Floor evening', start: '18:30', end: '02:30', open: true, team: 'floor', role: 'floor' },
   { id: 'FN', name: 'Floor night', start: '20:00', end: '04:00', open: true, team: 'floor', role: 'floor' },
-  // Dealer codes are named by their start hour (17 Dec 2026): D13 and D15 for tournaments, D17–D21 for the cash game.
-  { id: 'D13', name: 'Dealer 13:00', start: '13:00', end: '21:00', open: true, team: 'dealer', role: 'dealer' },
+  // Dealer codes are named by their start hour (17 Dec 2026): D14 and D15 for tournaments, D17–D21 for the cash game.
+  // From 1 Jan 2027 tournaments start at 14:00: D13 became D14, and the Opening codes O / FO start 13:30 (12:30 before).
+  { id: 'D14', name: 'Dealer 14:00', start: '14:00', end: '22:00', open: true, team: 'dealer', role: 'dealer' },
   { id: 'D15', name: 'Dealer 15:00', start: '15:00', end: '23:00', open: true, team: 'dealer', role: 'dealer' },
   { id: 'D17', name: 'Dealer 17:00', start: '17:00', end: '01:00', open: true, team: 'dealer', role: 'dealer' },
   { id: 'D18', name: 'Dealer 18:00', start: '18:00', end: '02:00', open: true, team: 'dealer', role: 'dealer' },
@@ -44,9 +45,9 @@ export const SHIFT_CODES = [
   { id: 'D20', name: 'Dealer 20:00', start: '20:00', end: '04:00', open: true, team: 'dealer', role: 'dealer' },
   { id: 'D21', name: 'Dealer 21:00', start: '21:00', end: '05:00', open: true, team: 'dealer', role: 'dealer' },
 ];
-// Codes replaced by another code with the same hours: days from SHIFT_CODES_FROM that use them are moved to the new code.
-export const CODE_RENAMES = { DA: 'D13', DB: 'D15', DC: 'D17', DD: 'D19', DE: 'D21' };
-export const SHIFT_CODES_FROM = '2026-12-16';
+// Codes replaced by another code (same hours, except D13 → D14, an hour later): days from SHIFT_CODES_FROM that use them are moved to the new code.
+export const CODE_RENAMES = { DA: 'D14', D13: 'D14', DB: 'D15', DC: 'D17', DD: 'D19', DE: 'D21' };
+export const SHIFT_CODES_FROM = '2027-01-01';
 export const TEAMS = [{ id: 'floor', name: 'Floor' }, { id: 'ops', name: 'Operation team' }, { id: 'dealer', name: 'Dealers' }];
 // From SHIFT_CODES_FROM, a Floor on an Operation code moves to the Floor code with the same hours.
 export const FLOOR_CODES = { O: 'FO', E: 'FE', N: 'FN' };
@@ -485,7 +486,7 @@ export const extraHours = (plan) => Math.round(extraRuns(plan).reduce((s, r) => 
 // ---------- Excel template ----------
 // The schedule as rows for xlsx.js writeXlsx: title, weekday row, date row, one row per person (Dept, Name, a code per day),
 // a head count, and a second sheet with the codes. Days already planned show OFF for whoever is not working. The planner's Excel upload reads the same layout back.
-export const CODE_FILL = { FO: '#6FBF86', FE: '#5DAFC8', FN: '#D49494', O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', D13: '#C6E9CF', D15: '#BFE0F7', D17: '#FDE9B0', D18: '#F3E2C7', D19: '#E3D3F2', D20: '#D9D2F0', D21: '#F6C8B5' };
+export const CODE_FILL = { FO: '#6FBF86', FE: '#5DAFC8', FN: '#D49494', O: '#9BD3A8', A: '#F8E08E', E: '#8CC9DC', N: '#E7B7B7', D13: '#C6E9CF', D14: '#C6E9CF', D15: '#BFE0F7', D17: '#FDE9B0', D18: '#F3E2C7', D19: '#E3D3F2', D20: '#D9D2F0', D21: '#F6C8B5' };
 export function scheduleTemplate({ days, people, plans, templates, settings }) {
   const S = settingsOf(settings), codes = (templates || []).filter((t) => t.open && !t.retired);
   const roleOrder = (p) => { const r = (p.roles || [])[0]; return r === 'dealer' ? 100 : Math.max(0, S.roles.findIndex((x) => x.id === r)); };
