@@ -129,7 +129,7 @@ const T = {
     pots: 'Pots', main: 'Main', side1: '1st Side', side2: '2nd Side', add: '+ Side pot', remove: 'Remove', potAmt: 'Pot amount', inPot: 'In pot',
     pickHint: 'Tap a slot, then tap the card. The next empty slot is picked for you.', needCards: 'Enter both cards of every player and the flop.', leads: 'leads', tie: 'Tied now — no insurance.',
     outs: 'Outs', odds: 'Odds', max: 'Max buy', capped: 'capped at 1000 BB', none: 'No outs — nothing to insure.', tooMany: 'More than 15 outs — not sold.', buyAmt: 'Amount', fillMax: 'MAX', even: 'EVEN', confirm: 'Confirm', seat: 'Seat', evenHint: 'EVEN = own share of the pot ÷ odds',
-    float: 'Insurance float', capital: 'Starting capital', profit: 'Profit since start', dayNet: 'This day', setFloat: 'Set float', closeDay: 'Closing day', closeBal: 'Closing balance', save: 'Save', cancel: 'Cancel', asOf: 'end of',
+    float: 'Insurance float', capital: 'Starting capital', profit: 'Profit since start', dayNet: 'This day', since: 'Counted from', save: 'Save', cancel: 'Cancel', asOf: 'end of',
     pays: 'Pays', sell: 'Confirm', sold: 'Sold', settleHint: 'When the next card is dealt, tap it in the blue slot to settle.', hitMsg: 'OUT hit — pay', noPremium: 'no premium taken', netLbl: 'net', premium: 'premium', newLeader: 'New leader — can buy River insurance', missMsg: 'Missed — premium taken', newHand: 'New hand', clearAll: 'Clear all', cleared: 'Cleared — ready for the next hand.', undo: 'Undo',
     pending: 'Pending', hit: 'Paid out', miss: 'Kept', void: 'Void', net: 'House result', soldT: 'Sold', paidT: 'Paid out', tickets: 'Tickets', time: 'Time', pot: 'Pot', amount: 'Bought', result: 'Result',
     voidBtn: 'Void', reason: 'Reason for voiding this ticket:', signin: 'Sign in', user: 'Username', pass: 'Password', signout: 'Sign out', clear: 'Clear', day: 'Business day', overMax: 'Above the max.',
@@ -141,7 +141,7 @@ const T = {
     pots: '底池', main: 'Main', side1: '1st Side', side2: '2nd Side', add: '+ 邊池', remove: '移除', potAmt: '底池金額', inPot: '池內玩家',
     pickHint: '先點空格，再點牌；會自動跳到下一個空格。', needCards: '請輸入每位玩家的兩張手牌和 Flop。', leads: '領先', tie: '目前平手，不賣保險。',
     outs: 'Outs', odds: '賠率', max: '最多可買', capped: '已達 1000 BB 上限', none: '沒有 outs，不需保險。', tooMany: '超過 15 outs，不賣。', buyAmt: '購買金額', fillMax: '最大', even: '保本', confirm: '確認', seat: '座位', evenHint: '保本 = 自己在池內的份額 ÷ 賠率',
-    float: '保險庫存', capital: '起始金', profit: '累計盈虧', dayNet: '本日', setFloat: '設定庫存', closeDay: '關帳日', closeBal: '關帳金額', save: '儲存', cancel: '取消', asOf: '截至',
+    float: '保險庫存', capital: '起始金', profit: '累計盈虧', dayNet: '本日', since: '起算日', save: '儲存', cancel: '取消', asOf: '截至',
     pays: '賠付', sell: '確認', sold: '已賣', settleHint: '發下一張牌時，在藍框點那張牌即自動結算。', hitMsg: '中 OUT，賠付', noPremium: '不收保費', netLbl: '實拿', premium: '保費', newLeader: '領先者換人 — 可以買 River 保險', missMsg: '沒中，保費入帳', newHand: '新的一手', clearAll: '全部清除', cleared: '已清除，可以開始下一手。', undo: '復原',
     pending: '待開', hit: '已賠付', miss: '保費入帳', void: '作廢', net: '保險盈虧', soldT: '賣出總額', paidT: '賠付總額', tickets: '張數', time: '時間', pot: '池', amount: '購買', result: '結果',
     voidBtn: '作廢', reason: '作廢原因：', signin: '登入', user: '帳號', pass: '密碼', signout: '登出', clear: '清除', day: '營業日', overMax: '超過最大可買額。',
@@ -500,15 +500,12 @@ async function renderToday(main, day) {
       <div class="stat"><div class="k">${t('net')}</div><div class="v ${tt.net >= 0 ? 'good' : 'bad'}">${tt.net >= 0 ? '+' : '−'}${fmt(Math.abs(tt.net))}</div></div>
       <div class="stat"><div class="k">${t('tickets')}</div><div class="v">${tt.tickets}</div><div class="hint" style="margin:0">${tt.hits} ${t('hit')} · ${tt.misses} ${t('miss')}${tt.pending ? ` · <span class="warn">${tt.pending} ${t('pending')} (${fmt(tt.pending_amount)})</span>` : ''}</div></div>
     </div></section>
-    <section class="panel"><div class="row"><div class="lbl" style="margin:0">${t('float')} · ${t('asOf')} ${esc(d.day)}</div>${role === 'master' ? `<button class="btn ghost sm" id="setFloat" style="margin-left:auto">${t('setFloat')}</button>` : ''}</div>
+    <section class="panel"><div class="row"><div class="lbl" style="margin:0">${t('float')} · ${t('asOf')} ${esc(d.day)}</div></div>
       ${fl ? `<div class="big" style="margin-top:8px;grid-template-columns:repeat(auto-fit,minmax(130px,1fr))">
-        <div class="stat"><div class="k">${t('float')}</div><div class="v gold">${fmt(fl.balance)}</div><div class="hint" style="margin:0">${t('closeDay')} ${esc(fl.opening_day)}: ${fmt(fl.opening)}</div></div>
+        <div class="stat"><div class="k">${t('float')}</div><div class="v gold">${fmt(fl.balance)}</div><div class="hint" style="margin:0">${t('since')} ${esc(fl.opening_day)}</div></div>
         <div class="stat"><div class="k">${t('capital')}</div><div class="v">${fmt(fl.capital)}</div></div>
         <div class="stat"><div class="k">${t('profit')}</div><div class="v ${fl.balance - fl.capital >= 0 ? 'good' : 'bad'}">${fl.balance - fl.capital >= 0 ? '+' : '−'}${fmt(Math.abs(fl.balance - fl.capital))}</div></div></div>`
-      : `<div class="hint">${role === 'master' ? t('setFloat') + ' →' : '—'}</div>`}
-      <form id="floatForm" hidden class="row" style="margin-top:10px"><label>${t('closeDay')}<br><input type="date" name="day" value="${esc(fl ? fl.opening_day : '')}" required></label>
-        <label>${t('closeBal')}<br><input inputmode="numeric" name="balance" value="${fl ? fmt(fl.opening) : ''}" required></label><label>${t('capital')}<br><input inputmode="numeric" name="capital" value="${fl ? fmt(fl.capital) : ''}" required></label>
-        <button class="btn gold">${t('save')}</button></form></section>
+      : `<div class="hint">—</div>`}</section>
     <section class="panel">${groupHands(d.tickets).map((h) => `<div class="tcard">
       <div class="row"><b>${esc(h.table)}</b><span class="hint" style="margin:0">${new Date(h.at * 1000).toLocaleTimeString('en-GB', { timeZone: 'Asia/Manila', hour: '2-digit', minute: '2-digit' })} · ${esc(h.blinds)} · ${esc(h.board.join(' '))}</span>
         ${h.live ? `<span style="margin-left:auto;font-weight:800" class="${h.net >= 0 ? 'good' : 'bad'}">${h.net >= 0 ? '+' : '−'}${fmt(Math.abs(h.net))}</span>` : ''}</div>
@@ -526,9 +523,6 @@ async function renderToday(main, day) {
   const hands = groupHands(d.tickets);
   main.querySelectorAll('[data-sum]').forEach((b) => b.onclick = () => { const h = hands.find((x) => String(x.list[0].id) === b.dataset.sum); if (!h) return;
     openSummary({ tickets: h.list.filter((x) => x.result !== 'void'), table: h.table, blinds: h.blinds, players: h.players, board: h.board.map(parseCard).filter((c) => c != null) }, null); });
-  const sf = main.querySelector('#setFloat'), ff = main.querySelector('#floatForm');
-  if (sf) sf.onclick = () => { ff.hidden = !ff.hidden; };
-  ff.onsubmit = async (e) => { e.preventDefault(); try { await api('/insurance/float', 'PUT', { day: ff.day.value, balance: num(ff.balance.value), capital: num(ff.capital.value) }); renderToday(main, d.day); } catch (err) { toast(esc(err.message), 'bad'); } };
   main.querySelector('#out').onclick = async () => { try { await api('/logout', 'POST', {}); } catch {} token = ''; sessionStorage.removeItem('ins-token'); render(); };
   main.querySelectorAll('[data-cdec]').forEach((b) => b.onclick = async () => { const note = main.querySelector(`[data-cnote="${b.dataset.cdec}"]`).value.trim(); if (!note) { toast(t('ownerNote'), 'bad'); return; }
     b.disabled = true; try { await api(`/insurance/corrections/${b.dataset.cdec}/decide`, 'POST', { approve: b.dataset.ok === '1', note }); renderToday(main, d.day); } catch (err) { b.disabled = false; toast(esc(err.message), 'bad'); } });
