@@ -342,6 +342,22 @@ async function cageFollow(env, from, to, now, by) {
   return [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'), ...stmts];
 }
 
+// Nickname or nationality changed in Admin: the cage keeps its own copy of the player, so it follows. The cage name is only replaced
+// when it was the old nickname; a name the cage chose itself stays.
+async function cageRename(env, m, fields, now, by) {
+  const nick = 'nickname' in fields && fields.nickname && fields.nickname !== m.nickname, nat = 'nationality' in fields && fields.nationality !== m.nationality;
+  if (!nick && !nat) return [];
+  const key = (s) => String(s || '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, ''), stmts = [];
+  for (const r of await all(env.DB.prepare("SELECT id,data FROM cage_docs WHERE coll='players' AND deleted=0"))) {
+    let d; try { d = JSON.parse(r.data); } catch { continue; }
+    if (!d || !d.no || normNo(String(d.no).trim().replace(/^#/, '')) !== m.member_no) continue;
+    // json_set on the two fields only: the account settings the cage may be saving at this moment are not touched.
+    if (nick && key(d.name) === key(m.nickname)) stmts.push(env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.name',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='players' AND id=?").bind(fields.nickname, now, by, r.id));
+    if (nat) stmts.push(env.DB.prepare("UPDATE cage_docs SET data=json_set(data,'$.nat',?),version=version+1,rev=(SELECT rev FROM cage_meta WHERE id=1),updated=?,updated_by=? WHERE coll='players' AND id=?").bind(fields.nationality, now, by, r.id));
+  }
+  return stmts.length ? [env.DB.prepare('UPDATE cage_meta SET rev=rev+1 WHERE id=1'), ...stmts] : [];
+}
+
 async function renumberWaitlist(env, from, to) {
   const room = await env.DB.prepare('SELECT version,data FROM room WHERE id=1').first();
   if (!room || !room.data.includes(from)) return;
@@ -981,7 +997,8 @@ export async function handleMembersApi(req, env, path, now, reply, user, role = 
       const changed = keys.filter((k) => fields[k] !== m[k]);
       await env.DB.batch([
         env.DB.prepare(`UPDATE members SET ${keys.map((k) => k + '=?').join(',')},updated_at=? WHERE id=?`).bind(...keys.map((k) => fields[k]), now, m.id),
-        audit(env, now, who(b), 'member.update', m.id, changed.join(', '))
+        audit(env, now, who(b), 'member.update', m.id, changed.map((k) => k === 'nickname' ? `nickname (${m.nickname || '—'} → ${fields.nickname || '—'})` : k).join(', ')),
+        ...await cageRename(env, m, fields, now, who(b))
       ]);
       return reply({ ok: true });
     }

@@ -712,4 +712,20 @@ assert.equal((await call('/members/EV-444444', 'GET', null, boss.token)).body.me
   }
   const roles = o.groups.map((g) => g.role); assert.deepEqual(roles, [...roles].sort((a, b) => ['operator', 'agent', 'house', 'none', 'guest'].indexOf(a) - ['operator', 'agent', 'house', 'none', 'guest'].indexOf(b)), 'operators first');
 }
+// A new nickname / nationality follows to the cage's own player record; accounts and a name the cage chose itself stay. The one-time nationality copy.
+{
+  const no = (await call('/members', 'POST', { nickname: 'ZED KOREAN', nationality: 'South Korea', confirm_duplicate: true }, token)).body.member_no;
+  const doc = (id, d) => sql.prepare("INSERT INTO cage_docs(coll,id,data,deleted,version,rev,updated) VALUES('players',?,?,0,1,1,0)").run(id, JSON.stringify(d));
+  const get = (id) => { const r = sql.prepare("SELECT * FROM cage_docs WHERE coll='players' AND id=?").get(id); return { ...r, d: JSON.parse(r.data) }; };
+  doc('zed', { name: 'Zed Korean', no, account: true, openDep: 500 }); doc('own', { name: 'MR ZED', no: no.replace('EV-', '#') }); doc('oth', { name: 'ZED KOREAN', no: '' });
+  sql.exec("DELETE FROM audit_log WHERE action='cage.nationality-2026-12-30'");
+  const schema = readFileSync(new URL('./schema.sql', import.meta.url), 'utf8'), block = schema.slice(schema.indexOf("-- 30 Dec 2026 (owner): the cage shows each player's nationality"));
+  sql.exec(block); assert.equal(get('zed').d.nat, 'South Korea'); assert.equal(get('own').d.nat, 'South Korea'); assert.equal(get('oth').d.nat, undefined);
+  const v = get('zed').version; sql.exec(block); assert.equal(get('zed').version, v, 'runs once');
+  assert.equal((await call('/members/' + no, 'PUT', { nickname: 'ZED', nationality: 'Taiwan' }, token)).status, 200);
+  assert.deepEqual(get('zed').d, { name: 'ZED', no, account: true, openDep: 500, nat: 'Taiwan' }); assert.equal(get('own').d.name, 'MR ZED'); assert.equal(get('own').d.nat, 'Taiwan'); assert.equal(get('oth').d.name, 'ZED KOREAN');
+  assert.equal(get('zed').rev, sql.prepare('SELECT rev FROM cage_meta WHERE id=1').get().rev, 'cage pages pick it up');
+  const v2 = get('zed').version; await call('/members/' + no, 'PUT', { phone: '1' }, token); assert.equal(get('zed').version, v2, 'other fields do not touch the cage');
+  sql.exec("DELETE FROM cage_docs WHERE id IN ('zed','own','oth')");
+}
 console.log('PASS members: auth, groups, create, import, PPM play time by number and nickname, no duplicates, group change keeps past hours, rewards by group at time, void, summary, unmatched link, audit, online registration closed, search, staff accounts, staff/manager roles with reward approval, photos, staff account management, master/manager/staff, member number change, six-digit numbers, link players still at the table, nationality, link guards and undo, cash-out and W/L, group members and corrections, nickname + nationality, smallest free number, remark on create, duplicate guard, merge, delete, delete session, edit session, sort by last play, move session, recover from PPM CSV, sync report + scheduled check, busy night (D1 100-parameter limit), retired group hidden, PPM name check, close-table check, manager edits need master approval, junket label, quick add from PPM');
